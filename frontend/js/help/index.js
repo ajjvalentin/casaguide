@@ -465,4 +465,33 @@ export const HELP_INDEX = [
     ],
     target: { route: "#/properties/:id/calendrier", label: "Calendrier" },
   },
+  {
+    id: "lieux-a-verifier",
+    step: null,
+    question: "Un lieu « À vérifier » : le retirer, le garder ou fusionner ?",
+    keywords: ["à vérifier", "lieux à vérifier", "lieu à vérifier", "retirer du guide",
+      "garder", "garder le lieu", "fusionner les deux fiches", "fusionner", "fusion",
+      "lieu fermé", "lieu disparu", "n'existe plus", "a fermé", "changé de nature",
+      "hors critères", "deux fois", "en double", "doublon de lieu", "autre fiche",
+      "n'est plus suivi par sa source", "plus suivi", "revérification"],
+    steps: [
+      "Chaque semaine, Holaguia revérifie vos lieux auprès de leur source ; ceux qui ont changé apparaissent dans « À vérifier ».",
+      "« Garder » laisse le lieu dans le guide ; « Retirer du guide » l'enlève (vous pouvez le reprendre depuis « Rejetés »).",
+      "« Fusionner les deux fiches » rattache votre fiche à la nouvelle fiche du même lieu, sans toucher à vos textes.",
+      "Tant que vous n'avez pas répondu, le lieu reste affiché dans votre guide.",
+    ],
+    target: { route: "#/properties/:id/pois", label: "Lieux suggérés" },
+  },
+  {
+    id: "lieux-retires-automatiquement",
+    step: null,
+    question: "Un lieu a été retiré automatiquement : comment le rétablir ?",
+    keywords: ["retirés automatiquement", "retiré automatiquement", "rétablir",
+      "rétablir un lieu", "lieu disparu du guide", "annuler un retrait", "remettre un lieu"],
+    steps: [
+      "La section « Retirés automatiquement » liste les lieux retirés ces 30 derniers jours, avec le motif et la date.",
+      "« Rétablir » remet le lieu dans votre guide tel qu'il était.",
+    ],
+    target: { route: "#/properties/:id/pois", label: "Lieux suggérés" },
+  },
 ];

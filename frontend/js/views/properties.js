@@ -93,7 +93,7 @@ export async function renderProperties(view) {
       el("div", { class: "actions" },
         el("button", { class: "btn btn-sm", onClick: () => navigate(`#/properties/${p.id}/calendrier`) },
           icon("calendar-days", 16), "Calendrier"),
-        el("button", { class: "btn btn-sm", onClick: () => navigate(`#/properties/${p.id}/pois`) },
+        el("button", { class: "btn btn-sm pois-door", onClick: () => navigate(`#/properties/${p.id}/pois`) },
           icon("map-pin-check", 16), "Lieux suggérés"),
         el("button", { class: "btn btn-sm",
           title: "Holaguia repère automatiquement les lieux utiles autour de votre adresse : commerces, plages, restaurants, urgences…",
@@ -202,8 +202,23 @@ export async function renderProperties(view) {
     // fil, rendu en synchrone depuis p.journey). On ne garde ici que les pastilles
     // de POI, chargées à part car issues de l'endpoint /stats.
     const slot = card.querySelector(".stats-slot");
+    // V2-95 : demandes de la file de validation en attente — sur l'accès à la vue
+    // des lieux ET en pastille. Rien à zéro.
+    const nReview = s.reviews_pending || 0;
+    const door = card.querySelector(".pois-door");
+    if (door) {
+      door.querySelector(".review-n")?.remove();
+      if (nReview) door.append(el("span", { class: "chip-n review-n",
+        "aria-label": `${nReview} lieu(x) à vérifier` }, String(nReview)));
+    }
     mount(slot,
       el("div", { class: "poi-counts" },
+        nReview
+          ? el("a", { class: "badge badge-suggested badge-link review-badge",
+            href: `#/properties/${p.id}/pois`,
+            "aria-label": `Vérifier ${nReview} lieu(x) qui ont changé` },
+            nReview + (nReview > 1 ? " lieux à vérifier" : " lieu à vérifier"))
+          : null,
         // Pastilles cliquables (V2-11) → écran « Lieux suggérés » avec le bon
         // filtre. Libellés reformulés et NEUTRES (V2-31) : une suggestion n'est
         // pas une alerte (« 96 lieux suggérés », jamais « 96 à valider » orange).

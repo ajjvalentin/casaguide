@@ -62,7 +62,29 @@ const PROP = {
   },
 };
 const STATS = { completion_pct: 40, pois_suggested: 12, pois_approved: 30,
-  pois_edited: 2, pois_total: 44 };
+  pois_edited: 2, pois_total: 44, reviews_pending: 2 };
+
+// File de validation (V2-95) : une demande avec fusion possible + une demande simple,
+// et un retrait automatique récent → TOUS les boutons du panneau sont rendus et
+// collectés (« Fusionner les deux fiches », « Retirer du guide », « Garder »,
+// « Rétablir », titres « À vérifier » / « Retirés automatiquement »).
+const REVIEW_BASE = { kind: "removal", must_ask_owner: true, guards: [], judge: null,
+  replacement: null, replacement_poi: null, replacement_has_human_fields: false,
+  source_state_since: null, days_since: 9, poi_status: "approved", resolved_by: null,
+  resolved_at: null, can_accept: true, can_dismiss: true, can_merge: false, can_undo: false };
+const REVIEWS_PENDING = [
+  { ...REVIEW_BASE, id: 1, poi_id: "q2", poi_name: "Farmacia", category_code: "pharmacy",
+    reason: "missing", state: "pending", can_merge: true,
+    replacement_poi: { id: "q9", name: "Farmacia Central", status: "rejected", relation: "unretained" },
+    judge: { verdict: "keep", confidence: 0.8, reason: "Avis récents.", evidence_url: "https://x.example" } },
+  { ...REVIEW_BASE, id: 2, poi_id: "q2", poi_name: "Farmacia", category_code: "pharmacy",
+    reason: "criteria", state: "pending" },
+];
+const REVIEWS_AUTO = [
+  { ...REVIEW_BASE, id: 3, poi_id: "q1", poi_name: "Mercadona", category_code: "supermarket",
+    reason: "closed", state: "auto_applied", poi_status: "rejected", resolved_by: "judge",
+    resolved_at: NOW.toISOString(), can_accept: false, can_dismiss: false, can_undo: true },
+];
 
 // Sections d'éditeur (guest) — minimales mais réalistes (field_schema léger).
 const SECTIONS = {
@@ -145,6 +167,8 @@ window.fetch = async (path, opts = {}) => {
   if (path === "/api/properties/p1/secrets" && method === "GET") return json({});
   if (path === "/api/properties/p1/translation-status") return json({ total: 12, up_to_date: true, outdated: 0 });
   if (path.startsWith("/api/properties/p1/media")) return json([]);
+  if (path === "/api/properties/p1/reviews?state=pending") return json(REVIEWS_PENDING);
+  if (path === "/api/properties/p1/reviews?state=auto_applied") return json(REVIEWS_AUTO);
   if (path.startsWith("/api/properties/p1/pois") && method === "GET") return json(POIS);
   if (path === "/api/properties/p1/calendar") return json(CAL);
   if (path === "/api/properties/p1/request-types") return json(CATALOG);

@@ -74,8 +74,12 @@ WHERE pois.id = todo.id
 ALTER TABLE pois ENABLE TRIGGER trg_pois_updated;
 
 -- ADD
+-- V2-95 : `deploy.sh` REJOUE toutes les migrations à chaque déploiement. Cette
+-- contrainte porte donc l'ensemble FINAL des valeurs (+ 'system', migration 047) : un
+-- rejeu ne doit jamais la rétrécir, sinon le déploiement suivant échoue dès qu'une
+-- fiche porte `status_by='system'` (doublon retiré automatiquement).
 ALTER TABLE pois ADD CONSTRAINT pois_status_by_check
-    CHECK (status_by IN ('owner', 'judge'));
+    CHECK (status_by IN ('owner', 'judge', 'system'));
 ALTER TABLE pois ADD CONSTRAINT pois_human_fields_check
     CHECK (human_fields <@ ARRAY['category_code', 'name', 'address', 'locality',
                                  'phone', 'website', 'opening_hours', 'cuisine',

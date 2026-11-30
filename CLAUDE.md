@@ -545,7 +545,16 @@ patron des secrets). NULL = pas de surcharge → code du logement (zéro backfil
     V2-94b (migration 046) : `requalified` = OSM a CHANGÉ (deux relevés comparés) ;
     hors critères ⇒ demande `criteria`, une fois par fiche, sans juge, jamais
     appliquée automatiquement.
-    Détail : `docs/ops.md` § 6. Couvert par `test_reviews.py`, `test_criteria.py`.
+    V2-95 (migration 047) : règle SYMÉTRIQUE — `keep` ≥ `CASAGUIDE_REVIEW_KEEP_THRESHOLD`
+    clôt la demande (`dismissed`, `resolved_by='judge'`, fiche intouchée, sans journal),
+    quel que soit AUTO_APPLY et malgré les gardes de retrait, JAMAIS avec une garde de
+    remplaçant (`replacement_existing`, `duplicate`). Doublon appliqué ⇒
+    `status_by='system'`. Fusion `POST …/reviews/{id}/merge` (fiche non retenue supprimée,
+    `source_ref` repris, demande `merged` ; 409 si saisie humaine). Écran « À vérifier » /
+    « Retirés automatiquement » (`js/components/reviews.js`) : boutons = actions permises
+    renvoyées par le serveur, jamais décidées par le front.
+    Détail : `docs/ops.md` § 6. Couvert par `test_reviews.py`, `test_criteria.py`,
+    `test_review_queue.py` et le harnais `frontend-tests/reviews-harness.html`.
 
 ## Commandes
 
@@ -597,6 +606,7 @@ psql -d casaguide -f db/migrations/043_content_changes.sql # journal daté des m
 psql -d casaguide -f db/migrations/044_poi_source_check.sql # revérification planifiée : pois.last_checked_at / source_state / source_state_since (V2-93)
 psql -d casaguide -f db/migrations/045_poi_reviews.sql # lieux disparus/requalifiés : pois.last_attempt_at, 'requalified', source_ref journalisé, file poi_reviews (V2-94)
 psql -d casaguide -f db/migrations/046_poi_source_tags.sql # requalification = OSM a changé : pois.source_tags, motif 'criteria' (V2-94b)
+psql -d casaguide -f db/migrations/047_review_merge.sql # file de validation : état 'merged', status_by 'system' (V2-95)
 
 # Backend
 cd backend
@@ -723,6 +733,14 @@ exposé, peer auth).
 
 ## Pièges connus
 
+- **Les migrations sont REJOUÉES à chaque déploiement (V2-95)** : `deploy.sh` passe
+  `db/migrations/*.sql` en entier, dans l'ordre, à chaque fois. Une migration ancienne
+  qui fait `DROP CONSTRAINT … ADD CONSTRAINT` avec une liste de valeurs RECRÉE cette
+  liste à chaque déploiement : si une migration plus récente l'a élargie et qu'une ligne
+  porte une nouvelle valeur, le rejeu de l'ancienne ÉCHOUE et bloque tout déploiement.
+  Élargir une contrainte = élargir AUSSI la migration ancienne qui la recrée (cas
+  `pois_status_by_check` : 042 porte désormais 'system'). Vérifier par un rejeu complet
+  sur une copie qui contient la nouvelle valeur.
 - Requalification (V2-94b) : comparer une fiche aux règles du jour ne dit PAS que la
   source a changé — nos règles se durcissent (V2-44 aéroports, M-01 marchés…). Il faut
   comparer DEUX relevés de la source (`pois.source_tags` vs relevé du contrôle, règles

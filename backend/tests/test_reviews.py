@@ -421,7 +421,9 @@ def test_auto_apply_on_removes_journals_and_undo_restores(conn, prop, auto_apply
 @pytest.mark.parametrize("answer", [
     {"verdict": "remove", "confidence": 0.89, "reason": "Peut-être fermé.",
      "evidence_url": None},
-    {"verdict": "keep", "confidence": 0.99, "reason": "Toujours ouvert.",
+    # V2-95 : un `keep` AU-DESSUS du seuil clôt la demande (test_judge_keep.py) ; sous
+    # le seuil, le propriétaire décide.
+    {"verdict": "keep", "confidence": 0.80, "reason": "Peut-être toujours ouvert.",
      "evidence_url": "https://x.example"},
 ])
 def test_below_threshold_or_keep_stays_pending(conn, prop, auto_apply, answer):

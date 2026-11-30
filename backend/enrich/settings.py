@@ -281,6 +281,11 @@ class Settings:
     # Seuil de confiance d'un verdict `remove` pour un retrait automatique.
     review_remove_threshold: float = float(
         os.getenv("CASAGUIDE_REVIEW_REMOVE_THRESHOLD", "0.90"))
+    # V2-95 : verdict `keep` à confiance ≥ ce seuil ⇒ demande close par le juge
+    # (`dismissed`, `resolved_by='judge'`), sans solliciter le propriétaire — quel que
+    # soit AUTO_APPLY (rien n'est retiré), sauf garde liée à un remplaçant.
+    review_keep_threshold: float = float(
+        os.getenv("CASAGUIDE_REVIEW_KEEP_THRESHOLD", "0.90"))
     # Retrait automatique DÉSACTIVÉ par défaut : le verdict est enregistré
     # (`evidence.would_auto_apply`), rien n'est retiré tant que le propriétaire n'a pas
     # d'écran pour voir et annuler un retrait.

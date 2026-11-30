@@ -26,8 +26,18 @@ il est enregistré (`evidence.would_auto_apply`), et RIEN n'est retiré.
    PAR PASSAGE (`ReviewBudget`).
 5. Application (`apply_outcome`) : AUTO_APPLY=1, aucune garde, `remove` ≥ seuil ⇒ fiche
    `rejected` (`status_by='judge'`), demande `auto_applied`, journalisé et annulable.
-   Sinon la demande reste `pending` et la fiche reste affichée.
-6. Décisions du propriétaire (`accept` / `dismiss` / `undo`) : l'API les expose.
+   Un DOUBLON (constat factuel, sans juge) appliqué ⇒ `status_by='system'`, journal
+   `system` (V2-95). Sinon la demande reste `pending` et la fiche reste affichée.
+5bis. Clôture par le juge (V2-95, règle symétrique) : verdict `keep` à confiance ≥
+   `CASAGUIDE_REVIEW_KEEP_THRESHOLD` ⇒ demande `dismissed`, `resolved_by='judge'`, fiche
+   intouchée, aucune ligne de journal — QUEL QUE SOIT AUTO_APPLY (rien n'est retiré) et
+   MALGRÉ les gardes `human_fields` / catégorie vitale / dernière de sa catégorie (elles
+   protègent d'un retrait, pas d'une conservation). JAMAIS quand une garde liée à un
+   remplaçant s'applique (`replacement_existing`, motif `duplicate`) : là, une action du
+   propriétaire est attendue (fusion, retrait). Vaut pour l'épisode (comme un « garder »
+   du propriétaire : `dismissed_episodes`).
+6. Décisions du propriétaire (`accept` / `dismiss` / `undo` / `merge`) : l'API les
+   expose, avec les actions permises calculées ici (`allowed_actions`).
 7. Hors critères (V2-94b, motif `criteria`) : fiche retenue autrefois, que les règles
    du jour écartent, sans que la source ait changé. Question posée UNE fois au
    propriétaire (`must_ask_owner`), le jour même, SANS juge (aucun appel IA), jamais
@@ -55,6 +65,10 @@ CRITERIA = "criteria"
 # de pertinence posée au seul propriétaire — V2-94b).
 NO_JUDGE_REASONS = ("duplicate", CRITERIA)
 RETAINED = ("approved", "edited")
+UNRETAINED = ("suggested", "rejected")
+# Gardes qui attendent une ACTION du propriétaire (fusion, retrait du doublon) : ni
+# retrait automatique, ni clôture par le juge (V2-95).
+REPLACEMENT_GUARDS = ("replacement_existing", "duplicate")
 
 # Catégories VITALES : la liste du plancher vital (V2-80), réutilisée telle quelle.
 from .pipeline import _VITAL_CATEGORIES as VITAL_CATEGORIES  # noqa: E402
@@ -360,14 +374,28 @@ def decide(verdict: judge.RemovalVerdict | None, g: list[str], *,
             and verdict.confidence >= settings.review_remove_threshold)
 
 
+def decide_keep(verdict: judge.RemovalVerdict | None, g: list[str], *,
+                reason: str | None = None) -> bool:
+    """Vrai si le juge CLÔT la demande sans le propriétaire (V2-95) : verdict `keep` à
+    confiance ≥ `review_keep_threshold`, et aucune garde liée à un remplaçant. Les
+    autres gardes n'empêchent pas une conservation. PURE."""
+    if reason in REPLACEMENT_GUARDS or any(x in REPLACEMENT_GUARDS for x in g):
+        return False
+    return (verdict is not None and verdict.verdict == "keep"
+            and verdict.confidence >= settings.review_keep_threshold)
+
+
 def remove_poi(conn, poi_id: str, *, actor: str) -> int | None:
-    """Passe la fiche `rejected` (`status_by='judge'`) ; renvoie l'id de la ligne de
-    journal `status` (pour l'annulation), ou None si la fiche n'était plus retenue."""
+    """Passe la fiche `rejected` (`status_by` = `actor` : `judge`, ou `system` pour un
+    doublon — V2-95) ; renvoie l'id de la ligne de journal `status` (pour
+    l'annulation), ou None si la fiche n'était plus retenue."""
+    if actor not in ("judge", "system"):
+        raise ValueError(f"Retrait automatique : auteur inattendu {actor!r}")
     with journal.acting(conn, actor):
         row = conn.execute(
-            "UPDATE pois SET status = 'rejected', status_by = 'judge', status_at = now() "
+            "UPDATE pois SET status = 'rejected', status_by = %s, status_at = now() "
             "WHERE id = %s AND status IN ('approved', 'edited') RETURNING id",
-            (poi_id,)).fetchone()
+            (actor, poi_id)).fetchone()
     if row is None:
         return None
     ch = _rows(conn, "SELECT id FROM content_changes WHERE entity_id = %s "
@@ -379,8 +407,8 @@ def apply_outcome(conn, review: dict, outcome: JudgeOutcome | None, *,
                   property_id: str, job_id: str | None,
                   factual: bool = False) -> dict[str, Any]:
     """Enregistre l'avis du juge (ou le constat factuel) et applique s'il y a lieu.
-    Sans valider. Renvoie {judged, would_remove, removed}."""
-    res = {"judged": 0, "would_remove": 0, "removed": 0}
+    Sans valider. Renvoie {judged, would_remove, removed, kept}."""
+    res = {"judged": 0, "would_remove": 0, "removed": 0, "kept": 0}
     if review.get("reason") == CRITERIA:
         return res       # V2-94b : jamais de juge, jamais d'application automatique
     if outcome is not None and outcome.attempts and job_id is not None:
@@ -405,6 +433,20 @@ def apply_outcome(conn, review: dict, outcome: JudgeOutcome | None, *,
         res["judged"] = 1
         patch["judge"] = {"evidence_url": verdict.evidence_url,
                           "cost_cts": outcome.cost_cts}
+    if not factual and decide_keep(verdict, g, reason=review.get("reason")):
+        # V2-95 : le juge conclut « garder » — demande close, fiche INTOUCHÉE (aucune
+        # écriture sur `pois`, donc aucune ligne de journal), quel que soit AUTO_APPLY.
+        patch["closed_by_judge"] = True
+        conn.execute(
+            """UPDATE poi_reviews SET evidence = evidence || %(p)s::jsonb,
+                   judge_verdict = %(v)s, judge_confidence = %(c)s, judge_reason = %(r)s,
+                   must_ask_owner = FALSE, state = 'dismissed', resolved_at = now(),
+                   resolved_by = 'judge'
+               WHERE id = %(id)s AND state = 'pending'""",
+            {"p": json.dumps(patch), "id": rid, "v": verdict.verdict,
+             "c": verdict.confidence, "r": verdict.reason})
+        res["kept"] = 1
+        return res
     if can and not settings.review_auto_apply:
         res["would_remove"] = 1
     applied = None
@@ -434,13 +476,16 @@ def apply_outcome(conn, review: dict, outcome: JudgeOutcome | None, *,
 
 class ReviewError(Exception):
     """Décision impossible. `code` : not_found | not_pending | not_auto_applied |
-    poi_not_retained | revert_conflict."""
+    poi_not_retained | revert_conflict | no_replacement | replacement_has_human_fields |
+    source_mismatch."""
 
     def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
 
 
+# Le remplaçant présent comme AUTRE fiche du logement (`replacement_existing`, ou
+# `duplicate_of` pour un doublon) est relu à l'état COURANT : nom, statut, saisies.
 _LIST_SQL = """
     SELECT r.id, r.poi_id, r.kind, r.reason, r.state, r.source_state_since,
            r.judge_verdict, r.judge_confidence, r.judge_reason, r.must_ask_owner,
@@ -448,8 +493,12 @@ _LIST_SQL = """
            p.name AS poi_name, p.category_code, p.status AS poi_status,
            p.source_ref,
            CASE WHEN r.source_state_since IS NULL THEN NULL
-                ELSE (current_date - r.source_state_since::date) END AS days_since
+                ELSE (current_date - r.source_state_since::date) END AS days_since,
+           o.id AS other_id, o.name AS other_name, o.status AS other_status,
+           o.human_fields AS other_human_fields
     FROM poi_reviews r JOIN pois p ON p.id = r.poi_id
+         LEFT JOIN pois o ON o.property_id = r.property_id AND o.id::text = COALESCE(
+             r.evidence #>> '{replacement_existing,poi_id}', r.evidence ->> 'duplicate_of')
     WHERE r.property_id = %(pid)s
 """
 
@@ -457,6 +506,35 @@ _LIST_SQL = """
 def list_reviews(conn, property_id: str, state: str | None = None) -> list[dict]:
     sql = _LIST_SQL + (" AND r.state = %(st)s" if state else "") + " ORDER BY r.id"
     return _rows(conn, sql, {"pid": property_id, "st": state})
+
+
+def pending_count(conn, property_id: str) -> int:
+    return _rows(conn, "SELECT count(*) AS n FROM poi_reviews WHERE property_id = %s "
+                       "AND state = 'pending'", (property_id,))[0]["n"]
+
+
+def allowed_actions(r: dict) -> dict[str, bool]:
+    """Actions permises sur une demande (ligne de `list_reviews`), calculées sur l'état
+    COURANT — l'écran n'affiche que celles-ci. PURE.
+
+    - `accept` (retirer du guide) : demande en attente, fiche encore retenue ;
+    - `dismiss` (garder) : demande en attente ;
+    - `merge` (fusionner) : demande en attente dont le remplaçant est une AUTRE fiche
+      NON RETENUE du logement, sans saisie humaine (sinon la fusion est refusée) ;
+    - `undo` (rétablir) : retrait automatique tracé au journal."""
+    ev = r.get("evidence") or {}
+    pending = r.get("state") == "pending"
+    rep = ev.get("replacement_existing") or None
+    mergeable = (pending and rep is not None and r.get("other_id") is not None
+                 and r.get("other_status") in UNRETAINED
+                 and not (r.get("other_human_fields") or []))
+    return {
+        "can_accept": pending and r.get("poi_status") in RETAINED,
+        "can_dismiss": pending,
+        "can_merge": bool(mergeable),
+        "can_undo": (r.get("state") == "auto_applied"
+                     and ev.get("applied_change_id") is not None),
+    }
 
 
 def _get(conn, property_id: str, review_id: int, *, lock: bool = True) -> dict:
@@ -496,6 +574,59 @@ def dismiss(conn, property_id: str, review_id: int) -> dict:
     if rv["state"] != "pending":
         raise ReviewError("not_pending", "Cette demande n'est plus en attente")
     _resolve(conn, review_id, "dismissed")
+    return _get(conn, property_id, review_id, lock=False)
+
+
+def merge(conn, property_id: str, review_id: int) -> dict:
+    """Fusion (V2-95) : le remplaçant de la fiche retenue existe déjà comme AUTRE fiche
+    NON RETENUE (`suggested` | `rejected`) du logement. Dans la transaction courante
+    (sans valider) :
+      1. la fiche non retenue est supprimée (non retenue : le déclencheur ne journalise
+         rien) ;
+      2. la fiche retenue prend son `source_ref` (journalisé, auteur `owner`) ; état de
+         la source `ok`, `source_state_since` / `last_checked_at` = maintenant,
+         `source_tags` = ceux de la fiche supprimée (NULL si jamais relevés — jamais
+         ceux de l'ancien objet, qui fausseraient la prochaine requalification) ;
+      3. la demande passe `merged`, `resolved_by='owner'`.
+    Rien d'autre ne change sur la fiche retenue. Refus si la fiche non retenue porte une
+    saisie humaine (`human_fields`) : on ne détruit pas une saisie, le propriétaire
+    tranche à la main."""
+    rv = _get(conn, property_id, review_id)
+    if rv["state"] != "pending":
+        raise ReviewError("not_pending", "Cette demande n'est plus en attente")
+    rep = (rv["evidence"] or {}).get("replacement_existing") or None
+    if not rep or not rep.get("poi_id"):
+        raise ReviewError("no_replacement",
+                          "Aucune autre fiche de ce lieu à fusionner pour cette demande")
+    other = _rows(conn, "SELECT id, status, source, source_ref, source_tags, human_fields "
+                        "FROM pois WHERE id = %s AND property_id = %s FOR UPDATE",
+                  (rep["poi_id"], property_id))
+    if not other or other[0]["status"] not in UNRETAINED:
+        raise ReviewError("no_replacement",
+                          "L'autre fiche de ce lieu n'existe plus ou est déjà dans le guide")
+    other = other[0]
+    if other["human_fields"]:
+        raise ReviewError("replacement_has_human_fields",
+                          "L'autre fiche contient des informations que vous avez saisies : "
+                          "fusion impossible automatiquement. Reportez-les à la main, "
+                          "puis retirez la fiche en trop.")
+    target = _rows(conn, "SELECT id, status, source FROM pois WHERE id = %s "
+                         "AND property_id = %s FOR UPDATE", (rv["poi_id"], property_id))
+    if not target or target[0]["status"] not in RETAINED:
+        raise ReviewError("poi_not_retained", "Ce lieu n'est plus affiché dans le guide")
+    if target[0]["source"] != other["source"] or not other["source_ref"]:
+        raise ReviewError("source_mismatch",
+                          "Les deux fiches ne proviennent pas de la même source")
+    conn.execute("DELETE FROM pois WHERE id = %s", (other["id"],))
+    with journal.acting(conn, "owner"):
+        conn.execute(
+            "UPDATE pois SET source_ref = %s, source_state = 'ok', "
+            "source_state_since = now(), last_checked_at = now(), "
+            "last_attempt_at = now(), source_tags = %s::jsonb WHERE id = %s",
+            (other["source_ref"],
+             None if other["source_tags"] is None else json.dumps(other["source_tags"]),
+             target[0]["id"]))
+    _resolve(conn, review_id, "merged")
     return _get(conn, property_id, review_id, lock=False)
 
 

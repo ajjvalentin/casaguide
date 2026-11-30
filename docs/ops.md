@@ -525,7 +525,8 @@ propriétaire, pas au juge.
 | `pending` | en attente (une seule par fiche, garanti par un index unique) ; la fiche reste affichée |
 | `auto_applied` | retirée par le juge (AUTO_APPLY=1) ; annulable (`undo`) |
 | `accepted` | retrait accepté par le propriétaire |
-| `dismissed` | le propriétaire garde le lieu — vaut pour CET épisode (`source_state_since`) : pas de réouverture tant que l'épisode dure ; un nouvel épisode rouvre |
+| `dismissed` | le lieu est gardé — par le propriétaire (`resolved_by='owner'`) ou par le juge (`'judge'`, V2-95) ; vaut pour CET épisode (`source_state_since`) : pas de réouverture ni d'appel au juge tant que l'épisode dure ; un nouvel épisode rouvre |
+| `merged` | (V2-95, migration 047) le propriétaire a fusionné la fiche avec son remplaçant présent comme fiche non retenue |
 | `obsolete` | l'état est redevenu `ok`, ou la fiche n'est plus retenue (`resolved_by='system'`) |
 
 **Gardes** (`evidence.guards`, `must_ask_owner`) — demande TOUJOURS posée au propriétaire,
@@ -542,7 +543,27 @@ demande `pending` sans avis (`evidence.judge_error`) — rien n'est retiré. Co�
 **Application.** `remove` à confiance ≥ `CASAGUIDE_REVIEW_REMOVE_THRESHOLD` (0,90), sans
 garde : avec AUTO_APPLY=1, fiche `rejected` (`status_by='judge'`, journal `judge`),
 demande `auto_applied` ; avec AUTO_APPLY=0, `evidence.would_auto_apply=true` et rien
-d'autre. Une demande `duplicate` sans garde suit la même règle (journal `system`).
+d'autre. Une demande `duplicate` sans garde suit la même règle, au nom du système :
+`status_by='system'`, journal `system` (V2-95, migration 047 ; le juge n'y intervient pas).
+
+**Clôture par le juge (V2-95, règle symétrique).** `keep` à confiance ≥
+`CASAGUIDE_REVIEW_KEEP_THRESHOLD` (0,90) ⇒ demande `dismissed`, `resolved_by='judge'`,
+`evidence.closed_by_judge=true` ; la fiche n'est pas touchée, aucune ligne de journal ; le
+propriétaire n'est pas sollicité. **Quel que soit AUTO_APPLY** (rien n'est retiré) et
+**malgré** les gardes `human_fields` / catégorie vitale / dernière de sa catégorie (elles
+protègent d'un retrait). **Jamais** avec une garde de remplaçant (`replacement_existing`,
+motif `duplicate`) : une action du propriétaire est attendue. `keep` ou `remove` sous leur
+seuil ⇒ `pending`. Bilan : `reviews_kept`.
+
+**Fusion (V2-95).** `POST …/reviews/{rid}/merge`, pour une demande dont le remplaçant
+existe comme AUTRE fiche `suggested`/`rejected` du logement. Une transaction : fiche non
+retenue supprimée (non journalisée : elle n'était pas dans le guide) ; la fiche retenue
+prend son `source_ref` (journal `owner`), `source_state='ok'`, `source_state_since` /
+`last_checked_at` = maintenant, `source_tags` = ceux de la fiche supprimée (NULL s'ils
+n'ont jamais été relevés — jamais ceux de l'ancien objet) ; demande `merged`. Rien d'autre
+ne change. 409 si la fiche non retenue porte des `human_fields`, s'il n'y a pas de
+remplaçant de ce type, si la demande n'est plus `pending`. Un remplaçant RETENU (motif
+`duplicate`) ne se fusionne pas : `accept` retire l'ancienne fiche.
 
 | Réglage | Défaut |
 |---|---|
@@ -553,6 +574,7 @@ d'autre. Une demande `duplicate` sans garde suit la même règle (journal `syste
 | `CASAGUIDE_REVIEW_MAX_AI_CALLS` | 20 (par passage) |
 | `CASAGUIDE_REVIEW_MAX_SEARCHES` | 4 (recherches web par appel) |
 | `CASAGUIDE_REVIEW_REMOVE_THRESHOLD` | 0.90 |
+| `CASAGUIDE_REVIEW_KEEP_THRESHOLD` | 0.90 (V2-95) |
 | `CASAGUIDE_REVIEW_AUTO_APPLY` | 0 |
 
 ### Lire la file
@@ -566,8 +588,15 @@ FROM poi_reviews r JOIN pois p ON p.id = r.poi_id
 WHERE r.state = 'pending' ORDER BY r.created_at;
 ```
 
-API propriétaire (aucun écran dans V2-94) : `GET /api/properties/{id}/reviews?state=pending`,
-`POST …/reviews/{rid}/accept | dismiss | undo`.
+Écran (V2-95) : panneau « À vérifier » et section « Retirés automatiquement » de la vue
+des lieux (`frontend/js/components/reviews.js`) ; compteur sur la carte du logement
+(`/stats` → `reviews_pending`) et sur l'accès « Lieux suggérés ».
+
+API propriétaire : `GET /api/properties/{id}/reviews?state=pending` (avec les actions
+permises `can_accept` / `can_dismiss` / `can_merge` / `can_undo`, calculées côté serveur, et
+`replacement_poi` : nom et statut de l'autre fiche), `GET …/reviews/summary` (`{pending}`),
+`POST …/reviews/{rid}/accept | dismiss | merge | undo`. La liste des fiches expose
+`source_state` et `last_checked_at` (mention « N'est plus suivi par sa source »).
 
 ### Passage à blanc
 
@@ -579,7 +608,8 @@ plus récent que 7 jours, poser `CASAGUIDE_REVIEW_MIN_DAYS=0` le temps de la com
 
 ### Activer le retrait automatique
 
-Seulement quand l'écran propriétaire (voir et annuler un retrait) existe, et après
+L'écran existe depuis V2-95 (« Retirés automatiquement », bouton « Rétablir »). Activer
+reste une décision séparée, après
 lecture des avis accumulés (`would_auto_apply`) pendant la période d'observation :
 `CASAGUIDE_REVIEW_AUTO_APPLY=1` dans `backend/.env`. Revenir à 0 suffit à l'arrêter ;
 un retrait appliqué s'annule par `POST …/reviews/{rid}/undo` (ou

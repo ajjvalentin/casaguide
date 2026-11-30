@@ -391,6 +391,7 @@ def test_dry_run_writes_nothing_same_report(conn, prop):
                            "requalified": 0, "relinked": 0, "reviews_opened": 0,
                            "reviews_judged": 0, "would_remove": 0, "removed": 0,
                            "reviews_obsolete": 0,
+                           "reviews_kept": 0,   # V2-95
                            # V2-94b : hors critères, recherches de remplaçant, motifs.
                            "criteria": 0, "rematch_searches": 1,
                            "reviews_opened_by_reason": {}}

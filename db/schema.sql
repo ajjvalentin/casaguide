@@ -548,7 +548,7 @@ CREATE TABLE pois (
                                                 'weekday', 'weekday_note', 'description_md',
                                                 'owner_comment', 'geom']::text[]),
     status_by      TEXT CONSTRAINT pois_status_by_check
-                   CHECK (status_by IN ('owner', 'judge')),   -- NULL = suggested (personne n'a statué)
+                   CHECK (status_by IN ('owner', 'judge', 'system')),   -- NULL = suggested (personne n'a statué) ; system : doublon retiré (047)
     status_at      TIMESTAMPTZ,                    -- date de la dernière décision de statut
     -- Revérification planifiée (V2-93, migration 044) : dernier contrôle par identifiant
     -- auprès de la source (fetched_at = date de moisson) et ce que la source en dit.
@@ -879,7 +879,7 @@ CREATE TABLE IF NOT EXISTS poi_reviews (
     state              TEXT NOT NULL DEFAULT 'pending'
                        CONSTRAINT poi_reviews_state_check
                        CHECK (state IN ('pending', 'auto_applied', 'accepted', 'dismissed',
-                                        'obsolete')),
+                                        'obsolete', 'merged')),   -- merged : V2-95 (047)
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     resolved_at        TIMESTAMPTZ,
     resolved_by        TEXT CONSTRAINT poi_reviews_resolved_by_check

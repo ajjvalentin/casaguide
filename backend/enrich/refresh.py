@@ -189,6 +189,8 @@ class PropertyReport:
     would_remove: int = 0
     removed: int = 0
     reviews_obsolete: int = 0
+    # V2-95 — demandes closes par le juge (« garder » au-dessus du seuil).
+    reviews_kept: int = 0
     # V2-94b — hors critères (règles du jour) ≠ requalifiée (OSM a changé).
     criteria: int = 0
     rematch_searches: int = 0                           # recherches de remplaçant lancées
@@ -213,6 +215,7 @@ class PropertyReport:
                 "reviews_judged": self.reviews_judged,
                 "would_remove": self.would_remove, "removed": self.removed,
                 "reviews_obsolete": self.reviews_obsolete,
+                "reviews_kept": self.reviews_kept,
                 "criteria": self.criteria, "rematch_searches": self.rematch_searches,
                 "reviews_opened_by_reason": dict(sorted(
                     self.reviews_opened_by_reason.items()))}
@@ -436,7 +439,9 @@ def refresh_property(conn, property_id: str, *, osm_fetch: OsmFetch | None = Non
                     if oc.verdict is not None:
                         rep.reviews_judged += 1
                         g = list(((rv.get("evidence") or {}).get("guards")) or [])
-                        if reviews.decide(oc.verdict, g):
+                        if reviews.decide_keep(oc.verdict, g, reason=rv.get("reason")):
+                            rep.reviews_kept += 1
+                        elif reviews.decide(oc.verdict, g):
                             rep.would_remove += 1
                     continue
                 res = reviews.apply_outcome(conn, rv, oc, property_id=property_id,
@@ -444,6 +449,7 @@ def refresh_property(conn, property_id: str, *, osm_fetch: OsmFetch | None = Non
                 rep.reviews_judged += res["judged"]
                 rep.would_remove += res["would_remove"]
                 rep.removed += res["removed"]
+                rep.reviews_kept += res["kept"]
         if not dry_run:
             db.job_step(conn, rep.job_id, "refresh", rep.steps())
             db.job_finish(conn, rep.job_id, "done")

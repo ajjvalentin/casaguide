@@ -185,6 +185,13 @@ export const api = {
   setPoiStatus: (id, poi, status) => request("POST", `/api/properties/${id}/pois/${poi}/status`, { body: { status } }),
   editPoi:    (id, poi, b) => request("PATCH", `/api/properties/${id}/pois/${poi}`, { body: b }),
   // Ajout manuel de lieux (M-22)
+  // File de validation des lieux (V2-95).
+  listReviews:   (id, state) =>
+    request("GET", `/api/properties/${id}/reviews` + (state ? `?state=${state}` : "")),
+  acceptReview:  (id, rid) => request("POST", `/api/properties/${id}/reviews/${rid}/accept`),
+  dismissReview: (id, rid) => request("POST", `/api/properties/${id}/reviews/${rid}/dismiss`),
+  mergeReview:   (id, rid) => request("POST", `/api/properties/${id}/reviews/${rid}/merge`),
+  undoReview:    (id, rid) => request("POST", `/api/properties/${id}/reviews/${rid}/undo`),
   poiCategories: (id) => request("GET", `/api/properties/${id}/pois/categories`),
   searchPois: (id, q) => request("GET", `/api/properties/${id}/pois/search?q=${encodeURIComponent(q)}`),
   createPoi:  (id, b) => request("POST", `/api/properties/${id}/pois`, { body: b }),

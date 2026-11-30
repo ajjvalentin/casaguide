@@ -13,6 +13,7 @@ import {
 } from "../ui.js";
 import { navigate } from "../nav.js";
 import { chapterMeta } from "../constants.js";
+import { mountReviewPanel, recentAutoApplied } from "../components/reviews.js";
 
 const FILTERS = [
   ["suggested", "À valider", (p) => p.status === "suggested"],
@@ -59,9 +60,13 @@ const STATUS_BADGE = {
 export async function renderPois(view, pid, initialFilter) {
   mount(view, el("div", { class: "page" }, loadingBlock("Chargement des suggestions…")));
 
-  let property, pois;
+  let property, pois, pendingReviews, autoReviews;
+  // File de validation (V2-95) : un échec de chargement ne bloque jamais l'écran.
+  const reviewsOf = (state) => api.listReviews(pid, state)
+    .then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
   try {
-    [property, pois] = await Promise.all([api.getProperty(pid), api.listPois(pid)]);
+    [property, pois, pendingReviews, autoReviews] = await Promise.all([
+      api.getProperty(pid), api.listPois(pid), reviewsOf("pending"), reviewsOf("auto_applied")]);
   } catch (err) {
     return mount(view, el("div", { class: "page" },
       el("div", { class: "errbox" }, err.message || "Impossible de charger les suggestions.")));
@@ -85,6 +90,7 @@ export async function renderPois(view, pid, initialFilter) {
   }
 
   const filterBar = el("div", { class: "filters" });
+  const reviewHost = el("div", { class: "reviews-host" });
   const listCol = el("div", {});
   const mapEl = el("div", { id: "poi-map" });
   const summary = el("div", { class: "muted", style: { fontSize: "13px", marginTop: "10px" } });
@@ -102,6 +108,7 @@ export async function renderPois(view, pid, initialFilter) {
           icon("plus", 16), "Ajouter un lieu"),
         el("button", { class: "btn btn-sm", onClick: () => navigate(`#/properties/${pid}/editor`) },
           icon("arrow-left", 16), "Retour à l'éditeur"))),
+    reviewHost,
     filterBar,
     el("div", { class: "pois-layout" },
       el("div", { class: "pois-list-col" }, listCol),
@@ -145,6 +152,31 @@ export async function renderPois(view, pid, initialFilter) {
   function highlightCard(id, on) {
     const c = cardsById.get(id); if (c) c.classList.toggle("hi", on);
   }
+
+  // ── File de validation (V2-95) ──────────────────────────────────────────────
+  // Panneau « À vérifier » (visible seulement s'il y a des demandes en attente) et
+  // « Retirés automatiquement » (30 derniers jours). Après une action, la liste des
+  // lieux est relue depuis l'API (une fusion supprime une fiche, un retrait en
+  // change le statut) — sans rechargement de page.
+  const categoryName = (code) => {
+    const p = pois.find((x) => x.category_code === code);
+    return p ? t(p.category_name, code) : code;
+  };
+  async function refreshPoisAfterReview() {
+    try {
+      const fresh = await api.listPois(pid);
+      const ids = new Set(fresh.map((p) => p.id));
+      for (const [id, m] of markers) if (!ids.has(id)) { map.removeLayer(m); markers.delete(id); }
+      const known = new Set(pois.map((p) => p.id));
+      pois.splice(0, pois.length, ...fresh);
+      for (const p of fresh) if (!known.has(p.id)) addMarker(p);
+    } catch (_) { /* la liste reste celle d'avant ; la carte de demande a disparu */ }
+    renderFilters(); renderList();
+  }
+  mountReviewPanel(reviewHost, {
+    pid, pending: pendingReviews, autoApplied: recentAutoApplied(autoReviews),
+    categoryName, onResolved: refreshPoisAfterReview,
+  });
 
   // ── Filtres ───────────────────────────────────────────────────────────────
   function renderFilters() {
@@ -262,6 +294,12 @@ export async function renderPois(view, pid, initialFilter) {
           el("h4", {}, p.name),
           el("span", { class: "badge " + badgeCls }, badgeLbl)),
         p.address ? el("div", { class: "sub" }, p.address) : null,
+        // V2-95 : fiche retenue dont l'objet a disparu de sa source — ses horaires
+        // et contacts ne se mettent plus à jour seuls.
+        (p.status === "approved" || p.status === "edited") && p.source_state === "missing"
+          ? el("div", { class: "sub poi-untracked", title: "Ses horaires et contacts ne se mettent plus à jour automatiquement." },
+            icon("unlink", 13), " N'est plus suivi par sa source")
+          : null,
         p.cuisine ? el("div", { class: "sub" }, "🍽 " + p.cuisine) : null,
         p.description_md ? el("p", {}, p.description_md) : null,
         p.owner_comment ? el("div", { class: "fav" }, icon("heart", 14), el("span", {}, p.owner_comment)) : null,

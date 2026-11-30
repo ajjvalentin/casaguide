@@ -461,6 +461,7 @@ class PropertyStatsOut(BaseModel):
     pois_approved: int
     pois_edited: int
     pois_rejected: int
+    reviews_pending: int = 0   # V2-95 : file de validation en attente
 
 
 class RecomputeOut(BaseModel):

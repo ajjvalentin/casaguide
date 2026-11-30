@@ -1048,7 +1048,9 @@ _POI_SELECT = (
     "p.owner_comment, p.price_level, "
     "p.dist_walk_m, p.walk_min, p.dist_drive_m, p.drive_min, "
     "p.source, p.source_ref, p.status, p.fetched_at, "
-    "p.human_fields, p.status_by "
+    "p.human_fields, p.status_by, "
+    # V2-95 : suivi par la source (mention « N'est plus suivi par sa source »).
+    "p.source_state, p.last_checked_at "
     "FROM pois p JOIN poi_categories c ON c.code = p.category_code "
     "WHERE p.property_id = %s")
 
@@ -1145,6 +1147,10 @@ def property_stats(conn, property_id: str) -> dict:
         "pois_approved": by_status.get("approved", 0),
         "pois_edited": by_status.get("edited", 0),
         "pois_rejected": by_status.get("rejected", 0),
+        # V2-95 : demandes de la file de validation en attente (compteur de la carte).
+        "reviews_pending": conn.execute(
+            "SELECT count(*) AS n FROM poi_reviews WHERE property_id = %s "
+            "AND state = 'pending'", (property_id,)).fetchone()["n"],
     }
 
 
