@@ -1,0 +1,176 @@
+"""Garde structurelle (V2-95b) : le REJEU des migrations ne doit jamais rétrécir une
+contrainte à liste de valeurs.
+
+`deploy.sh` rejoue `db/migrations/*.sql` EN ENTIER, dans l'ordre, à chaque déploiement.
+Une migration ancienne qui recrée une contrainte (`DROP CONSTRAINT … ADD CONSTRAINT`)
+avec une liste périmée fait échouer le déploiement dès qu'une ligne porte une valeur
+ajoutée plus tard (cas réels : 042 sans 'system', 044 sans 'requalified').
+
+Le test construit une base jetable (schema.sql + seed.sql, comme une base neuve), y pose
+AU MOINS une ligne pour CHAQUE valeur admise par CHAQUE contrainte CHECK à liste de
+valeurs des tables `pois` et `poi_reviews` — listes LUES dans le catalogue, pas recopiées :
+une valeur ajoutée demain est couverte d'office —, puis rejoue toutes les migrations comme
+`deploy.sh` (psql, ON_ERROR_STOP). Il échoue si l'une d'elles casse.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+
+import psycopg
+import pytest
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = sorted((ROOT / "db" / "migrations").glob("*.sql"))
+TABLES = ("pois", "poi_reviews")
+
+# Contraintes à liste attendues aujourd'hui (le test vérifie qu'il les reconnaît toutes :
+# un format de catalogue non compris ne doit pas passer en silence).
+EXPECTED = {
+    "pois_source_state_check", "pois_status_by_check", "pois_human_fields_check",
+    "poi_reviews_kind_check", "poi_reviews_reason_check", "poi_reviews_state_check",
+    "poi_reviews_resolved_by_check", "poi_reviews_judge_verdict_check",
+}
+# Contraintes CHECK de ces tables qui ne sont PAS des listes (bornes numériques).
+NOT_LISTS = {"pois_weekday_check", "poi_reviews_judge_confidence_check"}
+
+_ANY = re.compile(r"^CHECK \(\((\w+) = ANY \(ARRAY\[(.*)\]\)\)\)$")
+_EQ = re.compile(r"^CHECK \(\((\w+) = '([^']*)'::text\)\)$")
+_SUBSET = re.compile(r"^CHECK \(\((\w+) <@ ARRAY\[(.*)\]\)\)$")
+_LIT = re.compile(r"'([^']*)'::text")
+
+
+def parse_list_check(defn: str) -> tuple[str, str, list[str]] | None:
+    """(colonne, mode, valeurs) d'une contrainte à liste ; mode « one » (col = valeur) ou
+    « subset » (tableau ⊂ liste). None si ce n'est pas une liste de valeurs."""
+    for rx, mode in ((_ANY, "one"), (_SUBSET, "subset")):
+        m = rx.match(defn)
+        if m:
+            return m.group(1), mode, _LIT.findall(m.group(2))
+    m = _EQ.match(defn)
+    if m:
+        return m.group(1), "one", [m.group(2)]
+    return None
+
+
+def test_parse_list_check():
+    assert parse_list_check(
+        "CHECK ((state = ANY (ARRAY['pending'::text, 'merged'::text])))") == (
+        "state", "one", ["pending", "merged"])
+    assert parse_list_check("CHECK ((kind = 'removal'::text))") == ("kind", "one", ["removal"])
+    assert parse_list_check(
+        "CHECK ((human_fields <@ ARRAY['name'::text, 'geom'::text]))") == (
+        "human_fields", "subset", ["name", "geom"])
+    assert parse_list_check("CHECK (((weekday >= 1) AND (weekday <= 7)))") is None
+
+
+def _psql(dsn: str, path: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(["psql", dsn, "-v", "ON_ERROR_STOP=1", "-q", "-f", str(path)],
+                          capture_output=True, text=True)
+
+
+@pytest.fixture
+def scratch_db():
+    if not shutil.which("psql"):
+        pytest.skip("psql absent : le rejeu se fait comme deploy.sh, par psql")
+    base = os.environ.get("CASAGUIDE_DB", "postgresql://localhost/casaguide")
+    name = f"casaguide_replay_{uuid.uuid4().hex[:10]}"
+    admin = make_conninfo(base, dbname="postgres")
+    with psycopg.connect(admin, autocommit=True) as c:
+        c.execute(f'CREATE DATABASE "{name}"')
+    dsn = make_conninfo(base, dbname=name)
+    try:
+        yield dsn
+    finally:
+        with psycopg.connect(admin, autocommit=True) as c:
+            c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def _list_checks(conn) -> dict[str, tuple[str, str, str, list[str]]]:
+    rows = conn.execute(
+        "SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid) "
+        "FROM pg_constraint WHERE contype = 'c' AND conrelid = ANY(%s::regclass[])",
+        (list(TABLES),)).fetchall()
+    out = {}
+    for table, name, defn in rows:
+        parsed = parse_list_check(defn)
+        if parsed is None:
+            assert name in NOT_LISTS, f"contrainte non reconnue : {name} {defn}"
+            continue
+        out[name] = (table, *parsed)
+    return out
+
+
+def _populate(conn, checks) -> int:
+    """Une ligne par valeur admise, pour chaque contrainte à liste. Renvoie le nombre
+    de lignes posées."""
+    owner = conn.execute(
+        "INSERT INTO owners (email, full_name) VALUES (%s, 'Rejeu') RETURNING id",
+        (f"replay-{uuid.uuid4().hex[:8]}@example.invalid",)).fetchone()[0]
+    prop = conn.execute(
+        "INSERT INTO properties (owner_id, name, address_line1, city, country_code) "
+        "VALUES (%s, 'Rejeu', 'Rue 1', 'Sion', 'CH') RETURNING id", (owner,)).fetchone()[0]
+
+    def new_poi(**cols) -> str:
+        names = ["property_id", "category_code", "name", "geom", "source", *cols]
+        vals = [prop, "restaurant", "Fiche rejeu", None, "osm", *cols.values()]
+        ph = ["%s", "%s", "%s", "ST_SetSRID(ST_MakePoint(7.36, 46.23), 4326)", "%s"] + \
+             ["%s"] * len(cols)
+        del vals[3]
+        return conn.execute(
+            f"INSERT INTO pois ({', '.join(names)}) VALUES ({', '.join(ph)}) RETURNING id",
+            vals).fetchone()[0]
+
+    n = 0
+    for table, col, mode, values in checks.values():
+        for v in values:
+            if table == "pois":
+                new_poi(**{col: [v] if mode == "subset" else v})
+            else:
+                cols = {"reason": "missing", col: v}
+                if col == "state" and v != "pending":
+                    cols.setdefault("resolved_by", "system")
+                names = ["property_id", "poi_id", *cols]
+                conn.execute(
+                    f"INSERT INTO poi_reviews ({', '.join(names)}) "
+                    f"VALUES ({', '.join(['%s'] * len(names))})",
+                    [prop, new_poi(), *cols.values()])
+            n += 1
+        if mode == "subset":       # et une fiche qui les porte TOUTES à la fois
+            new_poi(**{col: values})
+            n += 1
+    return n
+
+
+def test_replay_keeps_every_allowed_value(scratch_db):
+    for f in (ROOT / "db" / "schema.sql", ROOT / "db" / "seed.sql"):
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+
+    with psycopg.connect(scratch_db) as conn:
+        checks = _list_checks(conn)
+        assert EXPECTED <= set(checks), f"contraintes non vues : {EXPECTED - set(checks)}"
+        n = _populate(conn, checks)
+        conn.commit()
+    assert n >= sum(len(v[3]) for v in checks.values())
+
+    for f in MIGRATIONS:
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, (
+            f"le rejeu de {f.name} échoue sur une base qui porte toutes les valeurs "
+            f"admises — une contrainte y est recréée avec une liste périmée :\n"
+            f"{r.stderr[-800:]}")
+
+    # Après le rejeu, les contraintes admettent toujours chaque valeur (aucun
+    # rétrécissement, même sans ligne pour le révéler).
+    with psycopg.connect(scratch_db) as conn:
+        after = _list_checks(conn)
+    for name, (_t, _c, _m, values) in checks.items():
+        assert name in after, f"{name} a disparu au rejeu"
+        assert set(values) <= set(after[name][3]), f"{name} rétrécie au rejeu"

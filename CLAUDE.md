@@ -739,8 +739,12 @@ exposé, peer auth).
   liste à chaque déploiement : si une migration plus récente l'a élargie et qu'une ligne
   porte une nouvelle valeur, le rejeu de l'ancienne ÉCHOUE et bloque tout déploiement.
   Élargir une contrainte = élargir AUSSI la migration ancienne qui la recrée (cas
-  `pois_status_by_check` : 042 porte désormais 'system'). Vérifier par un rejeu complet
-  sur une copie qui contient la nouvelle valeur.
+  `pois_status_by_check` : 042 porte désormais 'system' ; `pois_source_state_check` :
+  044 porte 'requalified', V2-95b). Garde : `tests/test_migrations_replay.py` pose une
+  ligne par valeur admise de chaque CHECK à liste de `pois` / `poi_reviews` (listes lues
+  dans le catalogue) puis rejoue toutes les migrations comme `deploy.sh`. Une contrainte
+  posée seulement « si absente » (`IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`) ne
+  pose pas ce problème.
 - Requalification (V2-94b) : comparer une fiche aux règles du jour ne dit PAS que la
   source a changé — nos règles se durcissent (V2-44 aéroports, M-01 marchés…). Il faut
   comparer DEUX relevés de la source (`pois.source_tags` vs relevé du contrôle, règles

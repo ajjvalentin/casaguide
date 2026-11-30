@@ -589,7 +589,10 @@ WHERE r.state = 'pending' ORDER BY r.created_at;
 ```
 
 Écran (V2-95) : panneau « À vérifier » et section « Retirés automatiquement » de la vue
-des lieux (`frontend/js/components/reviews.js`) ; compteur sur la carte du logement
+des lieux (`frontend/js/components/reviews.js`). Pour une demande `criteria`, la règle
+(`evidence.criteria.rule`, exposée en `criteria_rule`) s'affiche en clair sous le constat
+(V2-95b) : `airport_not_public`, `no_category_tag`, `disqualified` ont un libellé ;
+`specific_rule` ou une règle inconnue n'ajoutent rien ; compteur sur la carte du logement
 (`/stats` → `reviews_pending`) et sur l'accès « Lieux suggérés ».
 
 API propriétaire : `GET /api/properties/{id}/reviews?state=pending` (avec les actions

@@ -344,6 +344,28 @@ def test_api_undo_flag_on_auto_applied(api, monkeypatch):
                 item["can_undo"]) == (False, False, False, True)
 
 
+@pytest.mark.parametrize("evidence, expected", [
+    ({"criteria": {"rule": "airport_not_public", "tags": {"military": "airfield"}}},
+     "airport_not_public"),
+    ({"criteria": {"tags": {}}}, None),
+    ({}, None),
+])
+def test_api_exposes_criteria_rule_not_tags(api, evidence, expected):
+    """V2-95b : la règle `criteria` est exposée pour l'écran ; les étiquettes brutes non."""
+    import json
+    h, oid = api.register()
+    with refresh.db.connect() as conn:
+        pid = _property(oid)
+        poi = _poi(conn, pid, name="Base Aérea", status="approved")
+        conn.execute("INSERT INTO poi_reviews (property_id, poi_id, reason, evidence, "
+                     "must_ask_owner) VALUES (%s, %s, 'criteria', %s::jsonb, TRUE)",
+                     (pid, poi, json.dumps(evidence)))
+        conn.commit()
+    item = api.get(f"/api/properties/{pid}/reviews?state=pending", headers=h).json()[0]
+    assert item["reason"] == "criteria" and item["criteria_rule"] == expected
+    assert "military" not in json.dumps(item)
+
+
 def test_migration_047_and_schema():
     from tests.test_refresh import ROOT
     for path in (ROOT / "db" / "migrations" / "047_review_merge.sql",
@@ -355,3 +377,6 @@ def test_migration_047_and_schema():
     # contrainte (sinon un déploiement échoue dès qu'une fiche porte 'system').
     t042 = (ROOT / "db" / "migrations" / "042_poi_provenance.sql").read_text()
     assert "('owner', 'judge', 'system')" in t042
+    # Idem pour la 044 (V2-95b) : 'requalified' ajouté par la 045.
+    t044 = " ".join((ROOT / "db" / "migrations" / "044_poi_source_check.sql").read_text().split())
+    assert "('ok', 'closed', 'missing', 'requalified')" in t044

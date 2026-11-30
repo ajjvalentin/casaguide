@@ -41,6 +41,22 @@ export function reviewFinding(rv) {
   }
 }
 
+// La règle qui écarte une fiche « criteria » (backend : overpass.category_mismatch,
+// exposée par l'API en `criteria_rule`), en clair. Une règle absente d'ici n'ajoute RIEN
+// (`specific_rule` est trop générale pour une phrase utile ; une règle future aussi).
+export const CRITERIA_RULE_TEXT = {
+  airport_not_public: "Ce n'est pas un aéroport ouvert au public.",
+  no_category_tag: "Sa source ne le classe plus dans cette catégorie.",
+  disqualified: "Sa source le décrit comme un autre type de lieu.",
+};
+
+/** La raison en clair d'une demande « criteria », ou null. */
+export function criteriaReason(rv) {
+  if (!rv || rv.reason !== "criteria" || !rv.criteria_rule) return null;
+  return Object.hasOwn(CRITERIA_RULE_TEXT, rv.criteria_rule)
+    ? CRITERIA_RULE_TEXT[rv.criteria_rule] : null;
+}
+
 // En dessous de cette confiance, l'avis du juge se dit « Incertain » (choix V2-95 :
 // au-dessus, le sens du verdict est lisible ; en dessous, il ne l'est pas).
 export const JUDGE_UNCERTAIN_BELOW = 0.6;
@@ -105,6 +121,9 @@ export function mountReviewPanel(host, { pid, pending, autoApplied, categoryName
           String(open.length))),
       el("p", { class: "review-intro" },
         "Holaguia revérifie vos lieux chaque semaine. Ceux-ci ont changé : dites-nous quoi en faire."),
+      // V2-95b : une seule fois, en tête du panneau (vaut pour chaque carte).
+      el("p", { class: "review-keep" },
+        "Ce lieu reste affiché dans votre guide tant que vous n'avez pas répondu."),
       list);
   }
 
@@ -121,11 +140,13 @@ export function mountReviewPanel(host, { pid, pending, autoApplied, categoryName
     const opinion = judgeOpinion(rv.judge);
     const src = rv.judge ? safeHttpUrl(rv.judge.evidence_url) : null;
     const rep = rv.replacement_poi;
+    const why = criteriaReason(rv);
     const card = el("article", { class: "review-card", dataset: { reviewId: String(rv.id), reason: rv.reason } },
       el("div", { class: "review-title" },
         el("h4", {}, rv.poi_name || "Lieu"),
         el("span", { class: "review-cat" }, categoryName(rv.category_code))),
       el("p", { class: "review-finding" }, reviewFinding(rv)),
+      why ? el("p", { class: "review-why" }, why) : null,
       rep ? el("p", { class: "review-rep" }, "Autre fiche : « ", el("b", {}, rep.name || "sans nom"),
         " » (" + (STATUS_WORD[rep.status] || rep.status) + ")") : null,
       opinion ? el("div", { class: "review-judge" },
@@ -137,7 +158,6 @@ export function mountReviewPanel(host, { pid, pending, autoApplied, categoryName
         ? el("p", { class: "review-note" },
           "L'autre fiche contient des informations que vous avez saisies : reportez-les à la main si besoin.")
         : null,
-      el("p", { class: "review-keep" }, "Ce lieu reste affiché dans votre guide tant que vous n'avez pas répondu."),
       err,
       el("div", { class: "review-actions" },
         rv.can_merge ? act("Fusionner les deux fiches", "merge", "btn-primary", api.mergeReview, "merge") : null,

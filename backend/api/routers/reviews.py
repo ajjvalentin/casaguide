@@ -61,6 +61,9 @@ def _out(r: dict) -> dict:
             "relation": ("unretained" if ev.get("replacement_existing")
                          else "retained")}),
         "replacement_has_human_fields": bool(r.get("other_human_fields")),
+        # V2-95b : la règle qui écarte une fiche `criteria` (overpass.category_mismatch),
+        # pour un libellé en clair à l'écran ; jamais les étiquettes brutes.
+        "criteria_rule": (ev.get("criteria") or {}).get("rule"),
         "created_at": r.get("created_at"), "resolved_at": r.get("resolved_at"),
         "resolved_by": r.get("resolved_by"),
         **engine.allowed_actions(r),

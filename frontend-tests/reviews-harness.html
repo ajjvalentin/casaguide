@@ -14,7 +14,7 @@
 import { renderPois } from "/frontend/js/views/pois.js";
 import { renderProperties } from "/frontend/js/views/properties.js";
 import { setToken, setOwner } from "/frontend/js/store.js";
-import { reviewFinding, judgeOpinion, safeHttpUrl, recentAutoApplied }
+import { reviewFinding, judgeOpinion, safeHttpUrl, recentAutoApplied, criteriaReason }
   from "/frontend/js/components/reviews.js";
 
 const leafletStub = () => {
@@ -121,7 +121,8 @@ try {
     { ...base, id: 1, poi_id: "a", poi_name: "Casa Pepe", reason: "missing", days_since: 12 },
     { ...base, id: 2, poi_id: "b", poi_name: "Bar Sol", reason: "closed", can_accept: false },
     { ...base, id: 3, poi_id: "c", poi_name: "Café Luz", reason: "requalified" },
-    { ...base, id: 4, poi_id: "d", poi_name: "Tienda", reason: "criteria" },
+    { ...base, id: 4, poi_id: "d", poi_name: "Tienda", reason: "criteria",
+      criteria_rule: "airport_not_public" },
     { ...base, id: 5, poi_id: "e", poi_name: "Aéroport de Sion", reason: "missing", can_merge: true,
       replacement_poi: { id: "x", name: "Aéroport de Sion (nouveau)", status: "rejected", relation: "unretained" },
       judge: { verdict: "keep", confidence: 0.95, reason: "Toujours en service.",
@@ -151,9 +152,22 @@ try {
     chk(q(".review-finding", card(id))?.textContent === txt, `12 · demande ${id} : « ${txt} »`);
   }
   chk(/Restaurants/.test(q(".review-cat", card(1))?.textContent || ""), "12 · la catégorie est affichée");
-  chk(qa(".review-keep").length === 6 && qa(".review-keep").every((n) =>
-    n.textContent === "Ce lieu reste affiché dans votre guide tant que vous n'avez pas répondu."),
-    "12 · mention « reste affiché… tant que vous n'avez pas répondu » sur chaque carte");
+  chk(qa(".review-keep").length === 1
+      && q(".review-panel > .review-keep")?.textContent
+        === "Ce lieu reste affiché dans votre guide tant que vous n'avez pas répondu."
+      && !qa(".review-card .review-keep").length,
+    "V2-95b · mention « reste affiché… » UNE fois, en tête du panneau, sur aucune carte");
+  chk(q(".review-finding + .review-why", card(4))?.textContent === "Ce n'est pas un aéroport ouvert au public.",
+    "V2-95b · criteria airport_not_public ⇒ raison en clair sous le constat");
+  chk(qa(".review-why").length === 1, "V2-95b · aucune raison « criteria » sur les autres motifs");
+  chk(criteriaReason({ reason: "criteria", criteria_rule: "specific_rule" }) === null
+      && criteriaReason({ reason: "criteria", criteria_rule: "regle_inconnue" }) === null
+      && criteriaReason({ reason: "criteria", criteria_rule: "toString" }) === null
+      && criteriaReason({ reason: "criteria" }) === null
+      && criteriaReason({ reason: "missing", criteria_rule: "airport_not_public" }) === null
+      && criteriaReason({ reason: "criteria", criteria_rule: "no_category_tag" })
+        === "Sa source ne le classe plus dans cette catégorie.",
+    "V2-95b · règle sans libellé (specific_rule, inconnue, absente) ⇒ rien de plus");
   chk(/Aéroport de Sion \(nouveau\)/.test(q(".review-rep", card(5))?.textContent || "")
       && /écartée/.test(q(".review-rep", card(5)).textContent),
     "5 · le remplaçant est nommé avec le statut de sa fiche");

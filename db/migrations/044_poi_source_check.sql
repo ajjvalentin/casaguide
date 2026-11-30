@@ -24,8 +24,12 @@ ALTER TABLE pois ADD COLUMN IF NOT EXISTS source_state       TEXT;
 ALTER TABLE pois ADD COLUMN IF NOT EXISTS source_state_since TIMESTAMPTZ;
 
 ALTER TABLE pois DROP CONSTRAINT IF EXISTS pois_source_state_check;
+-- V2-95b : `deploy.sh` REJOUE toutes les migrations à chaque déploiement. La contrainte
+-- porte donc l'ensemble FINAL des valeurs (+ 'requalified', migration 045) : un rejeu ne
+-- doit jamais la rétrécir, sinon le déploiement suivant échoue dès qu'une fiche porte
+-- `source_state='requalified'` (garde : tests/test_migrations_replay.py).
 ALTER TABLE pois ADD CONSTRAINT pois_source_state_check
-    CHECK (source_state IN ('ok', 'closed', 'missing'));
+    CHECK (source_state IN ('ok', 'closed', 'missing', 'requalified'));
 
 -- Sélection nocturne : fiches retenues revérifiables, les plus anciennement contrôlées.
 CREATE INDEX IF NOT EXISTS idx_pois_refresh_due
