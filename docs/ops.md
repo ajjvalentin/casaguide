@@ -592,8 +592,8 @@ WHERE r.state = 'pending' ORDER BY r.created_at;
 Écran (V2-95) : panneau « À vérifier » et section « Retirés automatiquement » de la vue
 des lieux (`frontend/js/components/reviews.js`). Pour une demande `criteria`, la règle
 (`evidence.criteria.rule`, exposée en `criteria_rule`) s'affiche en clair sous le constat
-(V2-95b) : `airport_not_public`, `airport_no_scheduled` (V2-96 : « Cet aéroport n'a pas
-de vols réguliers. »), `no_category_tag`, `disqualified` ont un libellé ;
+(V2-95b) : `airport_not_public`, `airport_no_scheduled` (V2-96c : « Cet aéroport n'a pas,
+ou presque pas, de vols réguliers. »), `no_category_tag`, `disqualified` ont un libellé ;
 `specific_rule` ou une règle inconnue n'ajoutent rien ; compteur sur la carte du logement
 (`/stats` → `reviews_pending`) et sur l'accès « Lieux suggérés ».
 
@@ -623,7 +623,8 @@ un retrait appliqué s'annule par `POST …/reviews/{rid}/undo` (ou
 
 ## 7. Aéroports utiles et rubrique chicha suspendue (V2-96)
 
-Règle des aéroports, source OurAirports et rafraîchissement : `docs/aeroports.md`.
+Règle des aéroports, sources (OurAirports pour les vols réguliers, Wikidata pour la
+fréquentation, V2-96c) et rafraîchissement : `docs/aeroports.md`.
 
 Rubrique chicha : `CASAGUIDE_SHISHA_ENABLED` (défaut `0`) est la SEULE source de vérité.
 À 0 : la passe web `shisha_bars` ne tourne pas (aucun appel IA, aucune ligne

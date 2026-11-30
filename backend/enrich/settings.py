@@ -410,6 +410,10 @@ class Settings:
     airport_major_radius_km: float = float(
         os.getenv("CASAGUIDE_AIRPORT_MAJOR_RADIUS_KM", "250"))
     airport_second_ratio: float = float(os.getenv("CASAGUIDE_AIRPORT_SECOND_RATIO", "1.3"))
+    # V2-96c : grands aéroports à ≤ N min de route ordonnés par FRÉQUENTATION (pax),
+    # pas par proximité ; fenêtre vide ⇒ règle V2-96 (le plus proche, second au ratio).
+    airport_major_window_min: float = float(
+        os.getenv("CASAGUIDE_AIRPORT_MAJOR_WINDOW_MIN", "90"))
     airport_regional_max_min: float = float(
         os.getenv("CASAGUIDE_AIRPORT_REGIONAL_MAX_MIN", "60"))
     airport_fallback_radius_km: float = float(

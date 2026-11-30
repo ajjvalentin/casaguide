@@ -169,8 +169,8 @@ try {
         === "Sa source ne le classe plus dans cette catégorie.",
     "V2-95b · règle sans libellé (specific_rule, inconnue, absente) ⇒ rien de plus");
   chk(criteriaReason({ reason: "criteria", criteria_rule: "airport_no_scheduled" })
-        === "Cet aéroport n'a pas de vols réguliers.",
-    "V2-96 · criteria airport_no_scheduled ⇒ « Cet aéroport n'a pas de vols réguliers. »");
+        === "Cet aéroport n'a pas, ou presque pas, de vols réguliers.",
+    "V2-96c · criteria airport_no_scheduled ⇒ « Cet aéroport n'a pas, ou presque pas, de vols réguliers. »");
   chk(/Aéroport de Sion \(nouveau\)/.test(q(".review-rep", card(5))?.textContent || "")
       && /écartée/.test(q(".review-rep", card(5)).textContent),
     "5 · le remplaçant est nommé avec le statut de sa fiche");

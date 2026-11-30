@@ -323,7 +323,7 @@ SION = {"name": "Aéroport de Sion", "aeroway": "aerodrome", "iata": "SIR"}
 def test_existing_unscheduled_airport_opens_one_criteria_request(conn, prop, owner):
     """Sion (SIR) n'a pas de vols réguliers selon OurAirports : la fiche d'un guide
     propriétaire existant ouvre UNE demande `criteria`, règle `airport_no_scheduled`
-    (libellé « Cet aéroport n'a pas de vols réguliers. ») ; un guide voyageur, lui, est
+    (libellé « Cet aéroport n'a pas, ou presque pas, de vols réguliers. ») ; un guide voyageur, lui, est
     figé (hors périmètre de la revérification)."""
     from tests.test_refresh import _property
     poi = _poi(conn, prop, category_code="airport", name="Aéroport de Sion")

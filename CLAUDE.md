@@ -1350,6 +1350,15 @@ exposé, peer auth).
   figés. Le réel contredit l'intuition : depuis La Zenia, Murcie (44 min) passe devant
   Alicante (50). Leçon générale : mesurer le temps réel avant d'écrire l'attendu d'un test.
   Détail : `docs/aeroports.md`.
+- **Aéroports : PROCHE ≠ PRINCIPAL (V2-96c)** : le type OurAirports ne distingue pas Murcie
+  (< 1 M passagers) d'Alicante (~20 M). Colonnes `pax`/`pax_year` du fichier versionné,
+  tirées de Wikidata (P3872 « patronage », CC0) par UNE requête SPARQL dans
+  `ops/airports_refresh.py` seulement. **Piège** : la moitié des mesures P3872 sont
+  MENSUELLES (précision 10) — ne lire que la précision année, sinon Bali « fait » 0,7 M.
+  Règle : grands aéroports à ≤ `CASAGUIDE_AIRPORT_MAJOR_WINDOW_MIN` (90) min classés par
+  `pax` (inconnu après), puis temps ; fenêtre vide ⇒ règle V2-96. La Zenia : ALC puis RMU ;
+  Tokyo : HND puis NRT. La liste courte ajoute les grands à portée de la fenêtre (LAX
+  depuis Ontario est le 7e à vol d'oiseau).
 - **Rubrique chicha suspendue (V2-96)** : `CASAGUIDE_SHISHA_ENABLED` (défaut 0) est la
   SEULE source de vérité ; à 0, passe web coupée, catégorie `shisha` filtrée à la LECTURE
   partout (`api/repo.hidden_categories`, `refresh`, `reviews`), données intouchées, aucune

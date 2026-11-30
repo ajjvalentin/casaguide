@@ -1,4 +1,4 @@
-# Aéroports utiles au voyageur (V2-96)
+# Aéroports utiles au voyageur (V2-96, V2-96c)
 
 **Proche ≠ utile.** Jusqu'à V2-96, le guide proposait les trois aérodromes les plus
 proches en temps de route (V2-44). À La Zenia, cela donnait six terrains inutiles au
@@ -20,12 +20,44 @@ réguliers**, d'après OurAirports.
   du 09/10/2026). C'est une donnée **communautaire, sans garantie** : un aéroport
   peut gagner ou perdre ses lignes avant que la source ne suive.
 
+## 1 bis. Source de la fréquentation : Wikidata (V2-96c)
+
+Le type OurAirports ne dit pas l'importance d'un aéroport : Murcie (RMU, < 1 M de
+passagers) est `large_airport` comme Alicante (ALC, ~20 M). La fréquentation vient de
+**Wikidata**, **licence CC0** (aucune attribution exigée ; on la donne quand même).
+
+- Propriété **P3872** « patronage » (*number of passengers, patrons or visitors in
+  specified time period*, type quantité) des éléments portant **P238** (code IATA),
+  qualificatif **P585** « point in time » à la précision **année** (9). Vérifié le
+  30/11/2026 sur `wikidata.org/wiki/Special:EntityData/P3872.json`.
+- **UNE requête SPARQL groupée** à `query.wikidata.org` (POST, ~50 Mo de JSON, ~40 s),
+  User-Agent `Holaguia-ops/1.0`, uniquement dans `ops/airports_refresh.py`.
+- Règles de lecture (`best_measure`, `attach_pax`) :
+  - mesures **mensuelles** ignorées (≈ la moitié des mesures de P3872 ; Calcutta n'a
+    que des mois), comme les mesures sans date (Dublin) et celles restreintes à une
+    partie du trafic (P518 autre que « everything », par ex. « reste du monde ») ;
+  - année **antérieure à 2015** ou **non achevée** (≥ année d'extraction) : ignorée ;
+  - ordre de grandeur impossible (< 100 ou > 200 M passagers par an : des 0, 2, 4…
+    saisis pour 874 aéroports, surtout de petits terrains américains) : ignoré et listé ;
+  - l'année la plus récente gagne ; à année égale, le rang *preferred*, puis la plus
+    grande valeur ;
+  - code IATA porté par plusieurs éléments : départagé par le code OACI (P239 =
+    `ident`), sinon laissé vide (5 cas le 30/11/2026 : CAL, LEA, PAS, SWA, ZHA).
+- Couverture au 30/11/2026 : **955 des 1 150** `large_airport` à vols réguliers
+  (83,0 %) ; 3 580 aéroports en tout.
+- **Limite** : l'année retenue varie d'un aéroport à l'autre (Denpasar 2018, Murcie et
+  Bordeaux 2022, Alicante 2025) ; une mesure de 2020-2021 sous-estime un aéroport face
+  à un voisin mesuré en 2024. Sans effet sur les cas réels testés (écarts d'un facteur
+  2 à 20).
+
 ## 2. Fichier réduit versionné
 
 `ops/data/airports.csv` : seulement les lignes à **code IATA** (9 054 le 30/11/2026), et
-les colonnes `iata,type,scheduled,name,lat,lon,country,municipality,ident`. La première
-ligne dit la source et la **date d'extraction**. Le pipeline ne lit QUE ce fichier :
-aucune génération de guide n'appelle OurAirports.
+les colonnes `iata,type,scheduled,name,lat,lon,country,municipality,ident,pax,pax_year`
+(`pax` = passagers annuels, `pax_year` = année de la mesure, vides si inconnus ; un
+ancien fichier sans ces colonnes reste lisible). La première ligne dit les sources,
+leurs licences et la **date d'extraction**. Le pipeline ne lit QUE ce fichier : aucune
+génération de guide n'appelle OurAirports ni Wikidata.
 
 Rafraîchir (geste d'André, puis commit du fichier) :
 
@@ -35,7 +67,14 @@ python ops/airports_refresh.py             # écrit ops/data/airports.csv
 ```
 
 Garde : une source à moins de 5 000 lignes à code IATA (ou sans les colonnes
-attendues) est **refusée** (code 2), le fichier existant reste intact.
+attendues) est **refusée** (code 2), le fichier existant reste intact. De même si
+Wikidata ne répond pas, répond une réponse illisible (tronquée) ou moins de 2 000
+aéroports dotés d'une fréquentation. `--pax-source fichier.json` rejoue une réponse
+SPARQL locale.
+
+Premier rafraîchissement réel (30/11/2026) : téléchargement OurAirports **identique**
+au fichier versionné (0 ajouté, 0 retiré, 0 modifié sur les colonnes OurAirports) ;
+3 580 aéroports ont reçu une fréquentation.
 
 ## 3. La règle (`backend/enrich/airports.py`, `select_airports`, PURE)
 
@@ -47,11 +86,19 @@ de service (Alicante depuis La Zenia : 74 min vers le centre, 50 vers l'aérogar
 
 | Règle | Choix | Réglage (défaut) |
 |---|---|---|
-| 1 — principal | grand aéroport le plus rapide dans le rayon ; à défaut, le moyen le plus rapide | `CASAGUIDE_AIRPORT_MAJOR_RADIUS_KM` (250) |
-| 2 — second | un autre grand aéroport si son temps ≤ ratio × celui du principal | `CASAGUIDE_AIRPORT_SECOND_RATIO` (1,3) |
+| 1 — fenêtre (V2-96c) | grands aéroports du rayon à ≤ N min de route : le plus **fréquenté** est principal, le suivant second (fréquentation inconnue après les connues, puis temps de route) ; seul dans sa fenêtre, il peut encore avoir un second par le ratio | `CASAGUIDE_AIRPORT_MAJOR_WINDOW_MIN` (90) |
+| 1 — principal (fenêtre vide) | grand aéroport le plus rapide dans le rayon ; à défaut, le moyen le plus rapide | `CASAGUIDE_AIRPORT_MAJOR_RADIUS_KM` (250) |
+| 2 — second (fenêtre vide) | un autre grand aéroport si son temps ≤ ratio × celui du principal | `CASAGUIDE_AIRPORT_SECOND_RATIO` (1,3) |
 | 3 — régional | le moyen/petit le plus proche, s'il n'est pas déjà retenu et à ≤ N min | `CASAGUIDE_AIRPORT_REGIONAL_MAX_MIN` (60) |
 | 4 — repli | si rien de ce qui précède : le plus proche à vols réguliers dans le rayon | `CASAGUIDE_AIRPORT_FALLBACK_RADIUS_KM` (400) |
 | 5 — plafond | trois aéroports au plus ; chacun porte son motif dans `completion_meta._airport` | — |
+
+Liste courte (`shortlist`) : les 6 grands aéroports les plus proches à vol d'oiseau,
+**plus** ceux à portée de la fenêtre (≤ 1,5 km à vol d'oiseau par minute de fenêtre,
+soit 135 km), 10 au plus. Pourquoi : à Ontario (Californie), LAX est le 7e grand à vol
+d'oiseau (92 km) mais à moins de 90 min. Recherche systématique (chaque grand aéroport et
+chaque milieu de paire à < 120 km pris pour origine) : c'est le seul secteur au monde où
+le 7e grand tombe à moins de 100 km.
 
 Chaque aéroport retenu reste une **fiche OSM** (`source='osm'`, `source_ref`) : son objet
 est retrouvé par code IATA dans un petit cercle autour du point OurAirports (UNE requête
@@ -66,7 +113,8 @@ Le **juge ne peut pas rejeter l'aéroport principal** (`judge.protected_reason`)
 
 - **Guides propriétaires** : la revérification nocturne compare la fiche à la règle du
   jour ; un aérodrome sans vols réguliers ouvre UNE demande `criteria`, règle
-  `airport_no_scheduled`, libellé « Cet aéroport n'a pas de vols réguliers. »
+  `airport_no_scheduled`, libellé « Cet aéroport n'a pas, ou presque pas, de vols
+  réguliers. » (V2-96c : Sion a quelques vols saisonniers vers Majorque)
   (militaire : `airport_not_public`). Rien n'est retiré sans le propriétaire.
 - **Guides voyageur** : figés (hors revérification, comme depuis V2-93).
 - L'aéroport manquant n'est PAS ajouté aux guides existants par cette mission (il le
@@ -83,5 +131,14 @@ Le **juge ne peut pas rejeter l'aéroport principal** (`judge.protected_reason`)
 | MVV | Megève | small_airport | non |
 | AOT | Aoste | medium_airport | non |
 
-Sion n'est donc plus proposé (Ardon → Genève seul). À La Zenia, Murcie (44 min) est plus
-proche par la route qu'Alicante (50 min) : Murcie est principal, Alicante second.
+Sion n'est donc plus proposé (Ardon → Genève seul).
+
+## 6. Avant / après V2-96c (rejeu réel du 30/11/2026, OSRM public, vers l'aérogare)
+
+| Lieu | V2-96 | V2-96c | Temps de route et fréquentation |
+|---|---|---|---|
+| Ardon | GVA principal | GVA principal | GVA 106 min, 17,8 M (2024) — fenêtre vide |
+| La Zenia | RMU principal, ALC second | **ALC principal, RMU second** | ALC 50 min, 20,0 M (2025) ; RMU 44 min, 0,84 M (2022) |
+| Seminyak | DPS principal | DPS principal | DPS 10 min, 25,4 M (2018) |
+| Bégadan | BOD principal | BOD principal | BOD 71 min, 5,7 M (2022) |
+| Tokyo | HND principal | **HND principal, NRT second** | HND 21 min, 85,9 M (2024) ; NRT 60 min, 39,8 M (2024) ; IBR 90,4 min (hors fenêtre) |

@@ -1,8 +1,10 @@
 """Aéroports UTILES au voyageur (V2-96) — `enrich/airports.py`, sans réseau.
 
 Règle : un aéroport est utile s'il a des VOLS RÉGULIERS (OurAirports, fichier réduit
-VERSIONNÉ `ops/data/airports.csv`). Principal = grand aéroport le plus proche en temps
-de route ; second grand si ≤ 1,3 × ; régional ≤ 60 min ; repli 400 km ; trois au plus.
+VERSIONNÉ `ops/data/airports.csv`). V2-96c : parmi les grands aéroports à ≤ 90 min de
+route (la fenêtre), le plus FRÉQUENTÉ (Wikidata, `pax`) est principal, le suivant
+second ; fenêtre vide ⇒ règle V2-96 (le plus proche, second si ≤ 1,3 ×). Régional ≤ 60
+min ; repli 400 km ; trois au plus.
 
 Le tableau des origines (test 1) part du VRAI fichier réduit et des temps de route
 RÉELS mesurés le 30/11/2026 (OSRM public, vers l'aérogare OSM) — figés ici, pour que
@@ -39,6 +41,18 @@ def test_source_facts_sion_murcia_and_neighbours():
     for code in ("GVA", "ALC", "DPS", "HND", "NRT", "BOD"):
         assert BY[code].type == "large_airport" and BY[code].scheduled, code
     assert "OurAirports" in A.source_header() and "extrait le" in A.source_header()
+    assert "Wikidata" in A.source_header() and "CC0" in A.source_header()
+
+
+def test_source_facts_passenger_counts():
+    """Fréquentation (Wikidata, V2-96c) : Alicante NETTEMENT au-dessus de Murcie, Haneda
+    au-dessus de Narita ; mesures de 2015 au moins (règle de lecture)."""
+    assert BY["ALC"].pax > 10 * BY["RMU"].pax
+    assert BY["HND"].pax > BY["NRT"].pax
+    for code in ("ALC", "RMU", "GVA", "HND", "NRT", "BOD", "DPS", "CDG", "ORY"):
+        assert BY[code].pax and BY[code].pax_year >= AR.PAX_MIN_YEAR, code
+    large = [a for a in ALL if a.type == "large_airport" and a.scheduled]
+    assert sum(1 for a in large if a.pax) > len(large) / 2
 
 
 # ── 1. Le tableau des origines (vrai fichier, temps réels figés) ─────────────
@@ -57,15 +71,19 @@ MEASURED = {
                                  "PIS": 220.4}),
 }
 EXPECTED = {
-    "Ardon": [("GVA", "principal")],                      # ni Megève, ni Aoste, ni Sion
-    # Murcie est plus proche en route (44 min) qu'Alicante (50 min) ; Alicante reste
-    # retenu comme second grand aéroport (50 ≤ 1,3 × 44).
-    "La Zenia": [("RMU", "principal"), ("ALC", "second")],
+    # Genève à 106 min : fenêtre vide, règle V2-96 (ni Megève, ni Aoste, ni Sion).
+    "Ardon": [("GVA", "principal")],
+    # V2-96c : Murcie est plus proche (44 min) mais Alicante (50 min) traite ~20 M de
+    # passagers contre < 1 M : Alicante principal, Murcie second.
+    "La Zenia": [("ALC", "principal"), ("RMU", "second")],
     "Seminyak": [("DPS", "principal")],
-    # Narita à 60 min contre 21 pour Haneda : le ratio (2,9 > 1,3) ne le permet pas.
-    "Tokyo": [("HND", "principal")],
+    # V2-96c : Narita (60 min) est dans la fenêtre — le ratio (2,9 > 1,3) ne compte plus.
+    "Tokyo": [("HND", "principal"), ("NRT", "second")],
     "Bégadan": [("BOD", "principal")],
 }
+# Règle V2-96 (fenêtre fermée) sur les mêmes temps : ce que les guides montraient avant.
+EXPECTED_V2_96 = {**EXPECTED, "La Zenia": [("RMU", "principal"), ("ALC", "second")],
+                  "Tokyo": [("HND", "principal")]}
 
 
 @pytest.mark.parametrize("name", list(MEASURED))
@@ -75,6 +93,39 @@ def test_origin_table(name):
     assert set(drive) == {a.iata for a in cands}, "la liste courte a changé"
     got = [(c.airport.iata, c.reason) for c in A.select_airports(origin, cands, drive)]
     assert got == EXPECTED[name]
+
+
+@pytest.mark.parametrize("name", list(MEASURED))
+def test_origin_table_without_any_pax_falls_back_to_drive_order(name):
+    """Sans AUCUNE fréquentation connue, l'ordre retombe sur le temps de route : le
+    principal est celui de V2-96 partout (La Zenia retrouve Murcie). Seule différence
+    avec V2-96 : Tokyo garde Narita en second, parce qu'il est DANS la fenêtre (c'est la
+    fenêtre, pas la donnée, qui remplace le ratio)."""
+    origin, drive = MEASURED[name]
+    cands = [replace(a, pax=None, pax_year=None) for a in A.shortlist(origin, ALL)]
+    got = [(c.airport.iata, c.reason) for c in A.select_airports(origin, cands, drive)]
+    assert got[0] == EXPECTED_V2_96[name][0]
+    expected = {**EXPECTED_V2_96, "Tokyo": [("HND", "principal"), ("NRT", "second")]}
+    assert got == expected[name]
+
+
+@pytest.mark.parametrize("name", list(MEASURED))
+def test_origin_table_window_closed_is_v2_96(name, monkeypatch):
+    monkeypatch.setattr(settings, "airport_major_window_min", 0)
+    origin, drive = MEASURED[name]
+    got = [(c.airport.iata, c.reason)
+           for c in A.select_airports(origin, A.shortlist(origin, ALL), drive)]
+    assert got == EXPECTED_V2_96[name]
+
+
+def test_ardon_sion_still_excluded():
+    """Ardon : Genève seul grand aéroport (106 min ⇒ fenêtre vide) ; Sion (SIR) jamais
+    retenu, même proposé à 12 min."""
+    origin, drive = MEASURED["Ardon"]
+    assert drive["GVA"] > settings.airport_major_window_min
+    got = A.select_airports(origin, A.shortlist(origin, ALL) + [BY["SIR"]],
+                            {**drive, "SIR": 12})
+    assert [(c.airport.iata, c.reason) for c in got] == [("GVA", "principal")]
 
 
 def test_ardon_never_megeve_aosta_or_sion_even_offered():
@@ -112,9 +163,11 @@ def test_rule1_medium_when_no_large_in_radius():
 
 
 def test_rule2_second_large_within_ratio_only():
+    """Fenêtre vide (les deux au-delà de 90 min) : règle du ratio V2-96."""
     cands = [ap("AAA"), ap("BBB", dlat=0.6)]
-    assert pick(cands, {"AAA": 40, "BBB": 52}) == [("AAA", "principal"), ("BBB", "second")]
-    assert pick(cands, {"AAA": 40, "BBB": 53}) == [("AAA", "principal")]      # 1,325 > 1,3
+    assert pick(cands, {"AAA": 100, "BBB": 130}) == [
+        ("AAA", "principal"), ("BBB", "second")]
+    assert pick(cands, {"AAA": 100, "BBB": 131}) == [("AAA", "principal")]    # 1,31 > 1,3
 
 
 def test_rule3_regional_nearest_within_60_min_only():
@@ -154,6 +207,56 @@ def test_settings_drive_the_rule(monkeypatch):
     cands = [ap("AAA"), ap("BBB", dlat=0.6), ap("REG", "small_airport", dlat=0.1)]
     assert pick(cands, {"AAA": 40, "BBB": 59, "REG": 25}) == [
         ("AAA", "principal"), ("BBB", "second")]
+
+
+# ── 2bis. La fenêtre de fréquentation (V2-96c) ───────────────────────────────
+
+def test_window_orders_by_pax_then_drive_time():
+    cands = [ap("NEAR", dlat=0.3, pax=800_000), ap("BIG", dlat=0.4, pax=20_000_000),
+             ap("MID", dlat=0.5, pax=5_000_000)]
+    assert pick(cands, {"NEAR": 40, "BIG": 50, "MID": 60}) == [
+        ("BIG", "principal"), ("MID", "second")]         # un seul second
+    # À fréquentation égale (ou inconnue), le temps de route départage.
+    same = [replace(c, pax=1_000) for c in cands]
+    assert pick(same, {"NEAR": 40, "BIG": 50, "MID": 60}) == [
+        ("NEAR", "principal"), ("BIG", "second")]
+
+
+def test_window_unknown_pax_everywhere_is_drive_order():
+    cands = [ap("AAA"), ap("BBB", dlat=0.6)]
+    assert pick(cands, {"AAA": 21, "BBB": 60}) == [("AAA", "principal"), ("BBB", "second")]
+    assert pick(cands, {"AAA": 60, "BBB": 21}) == [("BBB", "principal"), ("AAA", "second")]
+
+
+def test_window_single_known_pax_goes_first():
+    cands = [ap("UNK", dlat=0.3), ap("KNOWN", dlat=0.6, pax=1_000)]
+    assert pick(cands, {"UNK": 20, "KNOWN": 80}) == [
+        ("KNOWN", "principal"), ("UNK", "second")]
+
+
+def test_window_excludes_large_beyond_window():
+    """Un grand aéroport plus fréquenté mais hors fenêtre ne passe pas devant ; il peut
+    seulement être second par la règle du ratio (ici 100 ≤ 1,3 × 80)."""
+    cands = [ap("IN", dlat=0.5, pax=1_000_000), ap("OUT", dlat=0.9, pax=50_000_000)]
+    assert pick(cands, {"IN": 80, "OUT": 100}) == [("IN", "principal"), ("OUT", "second")]
+    assert pick(cands, {"IN": 60, "OUT": 100}) == [("IN", "principal")]   # 100 > 78
+
+
+def test_window_setting_drives_the_rule(monkeypatch):
+    cands = [ap("NEAR", dlat=0.3, pax=1_000), ap("BIG", dlat=0.6, pax=9_000_000)]
+    drive = {"NEAR": 30, "BIG": 70}
+    assert pick(cands, drive)[0] == ("BIG", "principal")
+    monkeypatch.setattr(settings, "airport_major_window_min", 45)
+    assert pick(cands, drive) == [("NEAR", "principal")]                # 70 > 1,3 × 30
+
+
+def test_shortlist_reaches_dense_window_beyond_six_nearest():
+    """Ontario (Californie) : LAX est le 7e grand aéroport à vol d'oiseau (92 km) mais à
+    portée de la fenêtre — la liste courte doit le transmettre."""
+    origin = (34.0764, -117.4188)
+    larges = [a for a in A.shortlist(origin, ALL) if a.type == "large_airport"]
+    assert "LAX" in {a.iata for a in larges}
+    assert len(larges) <= A.MAX_LARGE_CANDIDATES
 
 
 def test_missing_drive_time_falls_back_to_crow_estimate():
@@ -251,31 +354,130 @@ def _src(n: int) -> str:
     return _HEAD + "".join(rows)
 
 
+def _wd_binding(iata, pax, year, *, rank="NormalRank", part=None, qid=None, icao=None,
+                prec_ok=True):
+    b = {"item": {"value": f"http://www.wikidata.org/entity/{qid or 'Q' + iata}"},
+         "iata": {"value": iata}, "pax": {"value": str(pax)},
+         "time": {"value": f"{year}-01-01T00:00:00Z"},
+         "rank": {"value": f"http://wikiba.se/ontology#{rank}"}}
+    if part:
+        b["part"] = {"value": f"http://www.wikidata.org/entity/{part}"}
+    if icao:
+        b["icao"] = {"value": icao}
+    return b
+
+
+def _wd(bindings) -> str:
+    import json
+    return json.dumps({"results": {"bindings": bindings}})
+
+
+def _wd_for_src(n: int) -> str:
+    """Une mesure 2024 pour chacun des `n` aéroports factices de `_src`."""
+    codes = [f"{chr(65 + i // 676 % 26)}{chr(65 + i // 26 % 26)}{chr(65 + i % 26)}"
+             for i in range(n)]
+    return _wd([_wd_binding(c, 1000 + i, 2024) for i, c in enumerate(codes)])
+
+
 def test_refresh_dry_run_writes_nothing(tmp_path, capsys):
     out = tmp_path / "airports.csv"
-    rc = AR.main(["--dry-run"], fetch=lambda: _src(AR.MIN_IATA_ROWS), out_path=out)
+    rc = AR.main(["--dry-run"], fetch=lambda: _src(AR.MIN_IATA_ROWS),
+                 fetch_pax=lambda: _wd_for_src(AR.MIN_IATA_ROWS), out_path=out)
     assert rc == 0 and not out.exists()
     assert "rien n'est écrit" in capsys.readouterr().out
 
 
 def test_refresh_writes_reduced_file_with_date(tmp_path):
     out = tmp_path / "airports.csv"
-    assert AR.main([], fetch=lambda: _src(AR.MIN_IATA_ROWS), out_path=out,
+    assert AR.main([], fetch=lambda: _src(AR.MIN_IATA_ROWS),
+                   fetch_pax=lambda: _wd_for_src(AR.MIN_IATA_ROWS), out_path=out,
                    today="2026-11-30") == 0
     lines = out.read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("# OurAirports") and "extrait le 2026-11-30" in lines[0]
+    assert "Wikidata (P3872, CC0)" in lines[0]
     assert lines[1] == ",".join(AR.COLUMNS)
     assert len(lines) == 2 + AR.MIN_IATA_ROWS                 # la ligne sans IATA écartée
     loaded = A.load_airports(out)
     assert len(loaded) == AR.MIN_IATA_ROWS and loaded[0].scheduled
+    assert (loaded[0].pax, loaded[0].pax_year) == (1000, 2024)
 
 
 def test_refresh_refuses_a_too_small_source(tmp_path, capsys):
     out = tmp_path / "airports.csv"
     out.write_text("témoin", encoding="utf-8")
-    rc = AR.main([], fetch=lambda: _src(AR.MIN_IATA_ROWS - 1), out_path=out)
+    rc = AR.main([], fetch=lambda: _src(AR.MIN_IATA_ROWS - 1),
+                 fetch_pax=lambda: _wd_for_src(AR.MIN_IATA_ROWS), out_path=out)
     assert rc == 2 and out.read_text(encoding="utf-8") == "témoin"
     assert "REFUS" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fetch_pax", [
+    lambda: (_ for _ in ()).throw(OSError("réseau")),          # Wikidata injoignable
+    lambda: '{"results": {"bindings": [',                      # réponse tronquée
+    lambda: _wd_for_src(AR.MIN_PAX_ROWS - 1),                  # trop peu de mesures
+])
+def test_refresh_refuses_a_broken_wikidata_answer(tmp_path, capsys, fetch_pax):
+    out = tmp_path / "airports.csv"
+    out.write_text("témoin", encoding="utf-8")
+    rc = AR.main([], fetch=lambda: _src(AR.MIN_IATA_ROWS), fetch_pax=fetch_pax,
+                 out_path=out)
+    assert rc == 2 and out.read_text(encoding="utf-8") == "témoin"
+    assert "REFUS" in capsys.readouterr().err
+
+
+def test_best_measure_reading_rules():
+    """Année la plus récente ACHEVÉE et ≥ 2015 ; ordre de grandeur impossible écarté
+    (et signalé) ; à année égale, le rang « preferred » d'abord."""
+    absurd: list = []
+    ms = [(2014, 9e6, False), (2022, 5e6, False), (2023, 2.0, False), (2026, 7e6, False)]
+    assert AR.best_measure(ms, 2026, absurd) == (5_000_000, 2022)
+    assert absurd == [(2023, 2.0)]
+    assert AR.best_measure([(2014, 9e6, False)], 2026) is None
+    assert AR.best_measure([(2022, 9e6, False), (2022, 8e6, True)], 2026) == (8_000_000, 2022)
+    assert AR.best_measure([(2022, 3e8, False)], 2026) is None
+
+
+def test_parse_and_attach_pax():
+    """Mesure partielle (P518 ≠ « everything ») écartée ; « everything » gardée ; code
+    IATA partagé par deux éléments : départagé par l'OACI, sinon laissé vide."""
+    wd = AR.parse_wikidata(_wd([
+        _wd_binding("AAA", 5_000_000, 2023),
+        _wd_binding("AAA", 1_000_000, 2024, part="Q3427953"),         # « reste du monde »
+        _wd_binding("BBB", 2_000_000, 2024, part="Q2165236"),         # « everything »
+        _wd_binding("CCC", 100_000, 2024, qid="Q1", icao="LECC"),
+        _wd_binding("CCC", 900_000, 2024, qid="Q2", icao="XXXX"),
+        _wd_binding("DDD", 100_000, 2024, qid="Q3"),
+        _wd_binding("DDD", 200_000, 2024, qid="Q4"),
+    ]))
+    rows = [{"iata": c, "ident": f"LE{c[:2]}", "type": "large_airport", "scheduled": "yes",
+             "pax": "", "pax_year": ""} for c in ("AAA", "BBB", "CCC", "DDD", "EEE")]
+    report = AR.attach_pax(rows, wd, 2026)
+    got = {r["iata"]: (r["pax"], r["pax_year"]) for r in rows}
+    assert got == {"AAA": ("5000000", "2023"), "BBB": ("2000000", "2024"),
+                   "CCC": ("100000", "2024"), "DDD": ("", ""), "EEE": ("", "")}
+    assert report["matched"] == 3 and list(report["ambiguous"]) == ["DDD"]
+    assert wd["partial"] == 1
+    assert AR.coverage(rows) == (3, 5)
+
+
+def test_parse_wikidata_refuses_garbage():
+    with pytest.raises(AR.RefusedSource):
+        AR.parse_wikidata("<html>timeout</html>")
+
+
+def test_load_tolerates_empty_pax_and_old_file_without_columns(tmp_path):
+    new = tmp_path / "new.csv"
+    new.write_text("# x\n" + ",".join(AR.COLUMNS) + "\n"
+                   "AAA,large_airport,yes,A,1,2,ES,T,LEAA,,\n"
+                   "BBB,large_airport,yes,B,1,2,ES,T,LEBB,123456,2024\n"
+                   "CCC,large_airport,yes,C,1,2,ES,T,LECC,n/a,\n", encoding="utf-8")
+    got = {a.iata: (a.pax, a.pax_year) for a in A.load_airports(new)}
+    assert got == {"AAA": (None, None), "BBB": (123456, 2024), "CCC": (None, None)}
+    old = tmp_path / "old.csv"
+    old.write_text("# x\niata,type,scheduled,name,lat,lon,country,municipality,ident\n"
+                   "AAA,large_airport,yes,A,1,2,ES,T,LEAA\n", encoding="utf-8")
+    (a,) = A.load_airports(old)
+    assert (a.iata, a.pax, a.pax_year) == ("AAA", None, None)
 
 
 def test_versioned_file_is_the_real_extraction():

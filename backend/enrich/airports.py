@@ -8,13 +8,25 @@ confondait « proche » et « utile ».
 Règle actée : **un aéroport est utile s'il a des vols réguliers**. La source de ce
 fait est OurAirports (`scheduled_service`), lue dans le fichier réduit VERSIONNÉ
 `ops/data/airports.csv` (rafraîchi par `ops/airports_refresh.py`) — jamais par le
-réseau pendant une génération.
+réseau pendant une génération. Le même fichier porte la fréquentation annuelle
+(`pax`, `pax_year`, Wikidata CC0, V2-96c), vide quand elle est inconnue.
 
 `select_airports` est la règle, PURE :
-  1. principal : le `large_airport` à vols réguliers le plus proche en temps de route,
-     dans `airport_major_radius_km` (vol d'oiseau) ; à défaut, le `medium_airport` à
-     vols réguliers le plus proche dans ce rayon ;
-  2. second : un autre `large_airport` si son temps de route ≤ ratio × principal ;
+  1. principal et second (V2-96c) — parmi les `large_airport` à vols réguliers du
+     rayon `airport_major_radius_km` (vol d'oiseau), la FENÊTRE est l'ensemble de ceux
+     à ≤ `airport_major_window_min` minutes de route :
+       - fenêtre non vide : ordonnée par fréquentation décroissante (`pax`, inconnue
+         après les connues), puis par temps de route ; le premier est principal, le
+         suivant second. Un aéroport seul dans sa fenêtre peut encore avoir un second
+         hors fenêtre par la règle du ratio (ci-dessous) ;
+       - fenêtre vide : le plus proche en temps de route est principal ; un autre est
+         second si son temps de route ≤ `airport_second_ratio` × principal (V2-96).
+     Sans grand aéroport dans le rayon : le `medium_airport` à vols réguliers le plus
+     proche est principal. Un seul second.
+     Pourquoi : « le plus proche » n'est pas « le principal » (La Zenia : Murcie, 44
+     min, < 1 M passagers ; Alicante, 50 min, ~20 M), et un ratio est un mauvais
+     critère quand le premier est tout près (Tokyo : Haneda 21 min, Narita 60).
+  2. (second : voir 1.)
   3. régional : le `medium`/`small` à vols réguliers le plus proche, s'il est à
      ≤ `airport_regional_max_min` minutes de route et pas déjà retenu ;
   4. repli : rien de retenu ⇒ l'aéroport à vols réguliers le plus proche dans
@@ -45,6 +57,7 @@ DEFAULT_CSV = Path(__file__).resolve().parents[2] / "ops" / "data" / "airports.c
 LARGE, MEDIUM, SMALL = "large_airport", "medium_airport", "small_airport"
 REASONS = ("principal", "second", "regional", "fallback")
 MAX_AIRPORTS = 3
+MAX_LARGE_CANDIDATES = 10     # grands aéroports soumis au calcul de route, au plus
 
 # Estimation de repli quand le temps de route manque (même modèle que distance.py :
 # 40 km/h sur 1,3 × la distance à vol d'oiseau). Ne sert qu'à ORDONNER.
@@ -63,6 +76,8 @@ class Airport:
     municipality: str = ""
     ident: str = ""
     military: bool = False        # posé d'après les étiquettes OSM (exclusion V2-44)
+    pax: int | None = None        # passagers annuels (Wikidata), None si inconnu
+    pax_year: int | None = None   # année de la mesure
     osm: dict | None = field(default=None, compare=False, hash=False)
     # Point d'ACCÈS routier : l'aérogare OSM (`aeroway=terminal`) la plus proche du
     # centre de l'aérodrome, sinon None (on route alors vers le point de la source).
@@ -85,6 +100,15 @@ def csv_path() -> Path:
     return Path(os.getenv("CASAGUIDE_AIRPORTS_CSV") or DEFAULT_CSV)
 
 
+def _int_or_none(v) -> int | None:
+    """Entier d'une cellule facultative (`pax`, `pax_year`) : vide, absente ou
+    illisible ⇒ None (un ancien fichier sans ces colonnes reste lisible)."""
+    try:
+        return int(str(v).strip()) if v is not None and str(v).strip() else None
+    except ValueError:
+        return None
+
+
 @functools.lru_cache(maxsize=4)
 def _load(path: str) -> tuple[tuple[Airport, ...], str]:
     p = Path(path)
@@ -99,7 +123,9 @@ def _load(path: str) -> tuple[tuple[Airport, ...], str]:
                                name=r["name"].strip(), lat=float(r["lat"]),
                                lon=float(r["lon"]), country=r.get("country") or "",
                                municipality=r.get("municipality") or "",
-                               ident=r.get("ident") or ""))
+                               ident=r.get("ident") or "",
+                               pax=_int_or_none(r.get("pax")),
+                               pax_year=_int_or_none(r.get("pax_year"))))
         except (KeyError, ValueError):
             continue
     return tuple(out), header
@@ -153,13 +179,21 @@ def _eligible(a: Airport) -> bool:
 
 def shortlist(origin: tuple[float, float], airports: list[Airport]) -> list[Airport]:
     """Candidats dont il vaut la peine de calculer le temps de route (PURE) : les
-    grands aéroports du rayon principal (6 plus proches à vol d'oiseau), les moyens du
-    rayon principal (3), les moyens/petits à portée régionale (4), et, si rien de
-    tout cela, les 3 plus proches du rayon de repli. Seulement des aéroports à vols
-    réguliers : le reste est écarté d'office."""
+    grands aéroports du rayon principal (6 plus proches à vol d'oiseau, plus ceux que
+    la fenêtre de fréquentation peut atteindre, 10 au plus), les moyens du rayon
+    principal (3), les moyens/petits à portée régionale (4), et, si rien de tout cela,
+    les 3 plus proches du rayon de repli. Seulement des aéroports à vols réguliers : le
+    reste est écarté d'office.
+
+    Pourquoi « plus ceux de la fenêtre » (V2-96c) : en zone dense, le plus fréquenté
+    n'est pas forcément parmi les 6 plus proches (Ontario, Californie : LAX est le 7e
+    grand à vol d'oiseau, 92 km, et à moins de 90 min de route)."""
     major, fallback = settings.airport_major_radius_km, settings.airport_fallback_radius_km
     # Portée régionale à vol d'oiseau : 60 min de route ne dépassent pas ~120 km.
     regional_km = settings.airport_regional_max_min * 2.0
+    # Portée de la fenêtre à vol d'oiseau : autoroute ~120 km/h, détour 1,3 ⇒ ~1,5 km
+    # à vol d'oiseau par minute de route, au plus.
+    window_km = min(settings.airport_major_window_min * 1.5, major)
     pool = sorted(((crow_km(origin, a), a) for a in airports if _eligible(a)),
                   key=lambda t: t[0])
     picked: list[Airport] = []
@@ -170,6 +204,7 @@ def shortlist(origin: tuple[float, float], airports: list[Airport]) -> list[Airp
                 picked.append(a)
 
     take(lambda d, a: a.type == LARGE and d <= major, 6)
+    take(lambda d, a: a.type == LARGE and d <= window_km, MAX_LARGE_CANDIDATES)
     take(lambda d, a: a.type == MEDIUM and d <= major, 3)
     take(lambda d, a: a.type in (MEDIUM, SMALL) and d <= regional_km, 4)
     if not picked:
@@ -187,6 +222,7 @@ def select_airports(origin: tuple[float, float], candidates: list[Airport],
     depuis la distance à vol d'oiseau (repli, sert seulement à ordonner)."""
     major = settings.airport_major_radius_km
     ratio = settings.airport_second_ratio
+    window_min = settings.airport_major_window_min
     reg_max = settings.airport_regional_max_min
     fallback = settings.airport_fallback_radius_km
 
@@ -208,7 +244,17 @@ def select_airports(origin: tuple[float, float], candidates: list[Airport],
         return any(c.airport.iata == a.iata for c in chosen)
 
     larges = [t for t in pool if t[2].type == LARGE and t[1] <= major]
-    if larges:
+    window = [t for t in larges if t[0] <= window_min]
+    if window:
+        # Fréquentation décroissante, inconnue après les connues, puis temps de route.
+        window.sort(key=lambda t: (t[2].pax is None, -(t[2].pax or 0), t[0], t[1],
+                                   t[2].iata))
+        add(window[0], "principal")
+        rest = window[1:] or [t for t in larges if t[0] > window_min
+                              and t[0] <= ratio * window[0][0]]
+        if rest:
+            add(rest[0], "second")
+    elif larges:
         add(larges[0], "principal")
         principal_min = larges[0][0]
         for t in larges[1:]:
@@ -318,7 +364,8 @@ def choice_meta(c: Choice) -> dict:
     """Ce que la fiche garde de son choix (`completion_meta._airport`)."""
     return {"reason": c.reason, "iata": c.airport.iata, "type": c.airport.type,
             "scheduled": True, "drive_min_selection": c.drive_min,
-            "crow_km": c.crow_km, "source": "ourairports"}
+            "crow_km": c.crow_km, "source": "ourairports",
+            "pax": c.airport.pax, "pax_year": c.airport.pax_year}
 
 
 # ── Moisson (réseau : OSRM + UNE requête Overpass ; aucun appel IA) ──────────
@@ -375,7 +422,8 @@ def harvest(origin: tuple[float, float], client, country_lang: str | None = None
                             "reason": c.reason} for c in missing]
     trace["military"] = [a.iata for a in matched if a.military]
     trace["chosen"] = [{"iata": c.airport.iata, "reason": c.reason,
-                        "drive_min": c.drive_min, "crow_km": c.crow_km}
+                        "drive_min": c.drive_min, "crow_km": c.crow_km,
+                        "pax": c.airport.pax}
                        for c in final]
     pois: list[dict] = []
     for c in final:

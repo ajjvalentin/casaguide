@@ -1655,7 +1655,8 @@ def test_two_osm_elements_of_one_iata_give_one_airport(property_id):
     """V2-40 → V2-96 : OSM porte l'aéroport d'Alicante en DEUX éléments (« (ALC) » +
     « Miguel Hernández », même code IATA). La règle V2-96 retient UN aéroport par code
     IATA : une seule fiche, l'élément le plus proche du point de la source (OurAirports).
-    Murcie (RMU) n'a pas d'objet OSM dans ce faux : abandonné, et le journal le dit."""
+    Les autres candidats n'ont pas d'objet OSM dans ce faux : ceux que la règle retenait
+    sont abandonnés, et le journal le dit."""
     orig = _no_mirrors()
     orig_backoff = settings.overpass_backoff_s
     settings.overpass_backoff_s = 0
@@ -1698,8 +1699,10 @@ def test_two_osm_elements_of_one_iata_give_one_airport(property_id):
     assert rows[0]["source_ref"] == "node/1002"
     assert rows[0]["completion_meta"]["_airport"]["iata"] == "ALC"
     step = job["steps"]["airports"]
-    # Le faux OSRM rend ~10 min partout : Almería (LEI) passe aussi pour régional.
-    assert {m["iata"] for m in step["not_in_osm"]} == {"RMU", "LEI"}
+    # Le faux OSRM rend ~10 min partout : tous les grands sont dans la fenêtre de
+    # fréquentation (V2-96c) — Valence (VLC, ~12 M) passe second devant Murcie (< 1 M) —
+    # et Almería (LEI) passe pour régional ; sans objet OSM, tous deux abandonnés.
+    assert {m["iata"] for m in step["not_in_osm"]} == {"VLC", "LEI"}
     assert [c["iata"] for c in step["chosen"]] == ["ALC"]
 
 
@@ -2027,8 +2030,9 @@ def test_describe_failure_is_best_effort_job_stays_done(property_id, http_client
 
 def test_pipeline_airports_follow_scheduled_rule(property_id):
     """Orihuela Costa, objets OSM factices pour les candidats du VRAI fichier réduit :
-    Murcie (RMU) et Alicante (ALC) — grands, vols réguliers — sont retenus (principal,
-    second) ; la base militaire de San Javier (MJV, IATA, OSM `military`) et Valence,
+    Alicante (ALC) et Murcie (RMU) — grands, vols réguliers, tous deux dans la fenêtre de
+    90 min — sont retenus : Alicante principal (plus fréquenté, V2-96c), Murcie second ;
+    la base militaire de San Javier (MJV, IATA, OSM `military`) et Valence,
     trop loin pour le ratio, ne le sont pas. Chaque fiche reste une fiche OSM
     (`source_ref`) et porte son motif ; la fiche se pose à l'aérogare OSM."""
     orig = _no_mirrors()
@@ -2081,7 +2085,7 @@ def test_pipeline_airports_follow_scheduled_rule(property_id):
             "completion_meta->'_airport' AS a FROM pois WHERE property_id=%s "
             "AND category_code='airport' ORDER BY drive_min", (property_id,)).fetchall()
     got = [(r["a"]["iata"], r["a"]["reason"]) for r in rows]
-    assert got == [("RMU", "principal"), ("ALC", "second")]
+    assert got == [("RMU", "second"), ("ALC", "principal")]        # ordre : drive_min
     assert all(r["source"] == "osm" for r in rows)
     assert [r["source_ref"] for r in rows] == ["way/1", "way/2"]
     alc = rows[1]
