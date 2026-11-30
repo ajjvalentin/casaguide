@@ -542,7 +542,10 @@ patron des secrets). NULL = pas de surcharge → code du logement (zéro backfil
     puis file `poi_reviews` après `CASAGUIDE_REVIEW_MIN_DAYS`, juge (`enrich/reviews.py`),
     gardes (`human_fields`, catégorie vitale, dernière de sa catégorie) ⇒ toujours le
     propriétaire. `CASAGUIDE_REVIEW_AUTO_APPLY=0` par défaut : rien n'est retiré.
-    Détail : `docs/ops.md` § 6. Couvert par `test_reviews.py`.
+    V2-94b (migration 046) : `requalified` = OSM a CHANGÉ (deux relevés comparés) ;
+    hors critères ⇒ demande `criteria`, une fois par fiche, sans juge, jamais
+    appliquée automatiquement.
+    Détail : `docs/ops.md` § 6. Couvert par `test_reviews.py`, `test_criteria.py`.
 
 ## Commandes
 
@@ -593,6 +596,7 @@ psql -d casaguide -f db/migrations/042_poi_provenance.sql # provenance par champ
 psql -d casaguide -f db/migrations/043_content_changes.sql # journal daté des modifications (content_changes + déclencheur trg_pois_journal) (V2-92)
 psql -d casaguide -f db/migrations/044_poi_source_check.sql # revérification planifiée : pois.last_checked_at / source_state / source_state_since (V2-93)
 psql -d casaguide -f db/migrations/045_poi_reviews.sql # lieux disparus/requalifiés : pois.last_attempt_at, 'requalified', source_ref journalisé, file poi_reviews (V2-94)
+psql -d casaguide -f db/migrations/046_poi_source_tags.sql # requalification = OSM a changé : pois.source_tags, motif 'criteria' (V2-94b)
 
 # Backend
 cd backend
@@ -719,6 +723,12 @@ exposé, peer auth).
 
 ## Pièges connus
 
+- Requalification (V2-94b) : comparer une fiche aux règles du jour ne dit PAS que la
+  source a changé — nos règles se durcissent (V2-44 aéroports, M-01 marchés…). Il faut
+  comparer DEUX relevés de la source (`pois.source_tags` vs relevé du contrôle, règles
+  du jour rejouées sur les deux : `refresh.classify_category`). Une fiche que seules nos
+  règles écartent est « hors critères » (`criteria`) : une question au propriétaire,
+  une fois, sans juge.
 - Refus de quota (V2-05a) : un dépassement renvoie **402** avec un `detail`
   **objet** `{"code":"quota_exceeded","message":<FR>}` (pas une chaîne). Côté
   front, `api.js handleResponse` extrait `detail.message` pour l'affichage et

@@ -28,6 +28,11 @@ il est enregistré (`evidence.would_auto_apply`), et RIEN n'est retiré.
    `rejected` (`status_by='judge'`), demande `auto_applied`, journalisé et annulable.
    Sinon la demande reste `pending` et la fiche reste affichée.
 6. Décisions du propriétaire (`accept` / `dismiss` / `undo`) : l'API les expose.
+7. Hors critères (V2-94b, motif `criteria`) : fiche retenue autrefois, que les règles
+   du jour écartent, sans que la source ait changé. Question posée UNE fois au
+   propriétaire (`must_ask_owner`), le jour même, SANS juge (aucun appel IA), jamais
+   appliquée automatiquement ; dès qu'une demande `criteria` existe pour une fiche,
+   quel que soit son état, aucune autre de ce motif ne s'ouvre.
 """
 from __future__ import annotations
 
@@ -45,6 +50,10 @@ log = logging.getLogger("casaguide.reviews")
 
 KIND = "removal"
 PROBLEM_STATES = ("missing", "closed", "requalified")
+CRITERIA = "criteria"
+# Motifs jamais soumis au juge : `duplicate` (constat factuel), `criteria` (question
+# de pertinence posée au seul propriétaire — V2-94b).
+NO_JUDGE_REASONS = ("duplicate", CRITERIA)
 RETAINED = ("approved", "edited")
 
 # Catégories VITALES : la liste du plancher vital (V2-80), réutilisée telle quelle.
@@ -113,6 +122,14 @@ def dismissed_episodes(conn, property_id: str) -> set[tuple[str, Any]]:
         (property_id, KIND))}
 
 
+def criteria_asked(conn, property_id: str) -> set[str]:
+    """Fiches pour lesquelles une demande `criteria` existe, QUEL QUE SOIT son état :
+    la question n'est posée qu'une fois (et le remplaçant cherché qu'une fois)."""
+    return {str(r["poi_id"]) for r in _rows(
+        conn, "SELECT DISTINCT poi_id FROM poi_reviews WHERE property_id = %s "
+              "AND kind = %s AND reason = %s", (property_id, KIND, CRITERIA))}
+
+
 def guards(conn, poi_id: str) -> list[str]:
     """Gardes qui interdisent le retrait automatique (état COURANT de la base) :
     `human_fields` (un champ saisi par un humain), `vital_category` (plancher V2-80),
@@ -149,6 +166,8 @@ class Observation:
     rematch: dict | None = None             # Decision.evidence()
     duplicate_of: str | None = None         # remplaçant = autre fiche RETENUE
     replacement_existing: dict | None = None  # remplaçant = fiche suggested/rejected
+    criteria: dict | None = None            # V2-94b : hors critères {tags, rule}, à demander
+    criteria_seen: bool = False             # V2-94b : hors critères ce contrôle (demandé ou non)
 
 
 @dataclass
@@ -176,12 +195,38 @@ def plan_reviews(conn, property_id: str, observations: list[Observation],
               "AND status IN ('approved', 'edited')", (property_id,))}
     for poi_id, rv in pending.items():
         o = obs.get(poi_id)
-        if poi_id not in retained or (o is not None and o.state == "ok"
-                                      and o.duplicate_of is None):
+        if poi_id not in retained:
             plan.to_obsolete.append(rv["id"])
+        elif o is None:
+            continue
+        elif rv["reason"] == CRITERIA:
+            # Sans objet dès que la fiche n'est plus hors critères (correspond de
+            # nouveau, ou autre constat : disparue, fermée, requalifiée).
+            if not (o.state == "ok" and o.criteria_seen):
+                plan.to_obsolete.append(rv["id"])
+        elif o.state == "ok" and o.duplicate_of is None:
+            plan.to_obsolete.append(rv["id"])
+    obsolete = set(plan.to_obsolete)
+    busy = {pid for pid, rv in pending.items() if rv["id"] not in obsolete}
+    asked = criteria_asked(conn, property_id)
     min_age = _dt.timedelta(days=settings.review_min_days)
     for o in observations:
-        if o.poi_id in pending:
+        if o.poi_id in busy:
+            continue
+        if o.criteria is not None and o.state == "ok":
+            if o.poi_id in asked:
+                continue      # une seule fois par fiche, quel que soit l'état
+            evidence = {"observation": {"state": "ok", "source_ref": o.source_ref},
+                        "criteria": o.criteria, "replacement": o.rematch,
+                        "guards": guards(conn, o.poi_id) + [CRITERIA],
+                        "would_auto_apply": False}
+            if o.duplicate_of:
+                evidence["duplicate_of"] = o.duplicate_of
+            if o.replacement_existing:
+                evidence["replacement_existing"] = o.replacement_existing
+            plan.to_open.append({"poi_id": o.poi_id, "reason": CRITERIA,
+                                 "since": o.since or now, "evidence": evidence,
+                                 "must_ask_owner": True})
             continue
         if o.duplicate_of is None and o.state not in PROBLEM_STATES:
             continue
@@ -208,24 +253,27 @@ def plan_reviews(conn, property_id: str, observations: list[Observation],
     return plan
 
 
-def open_reviews(conn, property_id: str, plan: ReviewPlan) -> tuple[int, int]:
-    """Écrit le plan (sans valider). Renvoie (ouvertes, closes)."""
+def open_reviews(conn, property_id: str,
+                 plan: ReviewPlan) -> tuple[int, int, list[str]]:
+    """Écrit le plan (sans valider). Renvoie (ouvertes, closes, motifs ouverts)."""
     closed = 0
     if plan.to_obsolete:
         closed = conn.execute(
             "UPDATE poi_reviews SET state = 'obsolete', resolved_at = now(), "
             "resolved_by = 'system' WHERE id = ANY(%s) AND state = 'pending'",
             (plan.to_obsolete,)).rowcount
-    opened = 0
+    opened, reasons = 0, []
     for r in plan.to_open:
-        opened += conn.execute(
+        n = conn.execute(
             """INSERT INTO poi_reviews (property_id, poi_id, kind, reason,
                                         source_state_since, evidence, must_ask_owner)
                VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s)
                ON CONFLICT (poi_id, kind) WHERE state = 'pending' DO NOTHING""",
             (property_id, r["poi_id"], KIND, r["reason"], r["since"],
              json.dumps(r["evidence"], default=str), r["must_ask_owner"])).rowcount
-    return opened, closed
+        opened += n
+        reasons += [r["reason"]] * n
+    return opened, closed, reasons
 
 
 def to_judge(conn, property_id: str) -> list[dict]:
@@ -238,8 +286,8 @@ def to_judge(conn, property_id: str) -> list[dict]:
         FROM poi_reviews r JOIN pois p ON p.id = r.poi_id
              JOIN properties pr ON pr.id = r.property_id
         WHERE r.property_id = %s AND r.kind = %s AND r.state = 'pending'
-          AND r.judge_verdict IS NULL AND r.reason <> 'duplicate'
-        ORDER BY r.created_at, r.id""", (property_id, KIND))
+          AND r.judge_verdict IS NULL AND r.reason <> ALL(%s)
+        ORDER BY r.created_at, r.id""", (property_id, KIND, list(NO_JUDGE_REASONS)))
 
 
 def duplicates_to_apply(conn, property_id: str) -> list[dict]:
@@ -333,6 +381,8 @@ def apply_outcome(conn, review: dict, outcome: JudgeOutcome | None, *,
     """Enregistre l'avis du juge (ou le constat factuel) et applique s'il y a lieu.
     Sans valider. Renvoie {judged, would_remove, removed}."""
     res = {"judged": 0, "would_remove": 0, "removed": 0}
+    if review.get("reason") == CRITERIA:
+        return res       # V2-94b : jamais de juge, jamais d'application automatique
     if outcome is not None and outcome.attempts and job_id is not None:
         from . import db   # noqa: PLC0415
         db.record_costs(conn, property_id, job_id, "anthropic", "review",

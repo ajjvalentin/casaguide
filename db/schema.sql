@@ -561,6 +561,9 @@ CREATE TABLE pois (
     -- V2-94 (migration 045) : dernière TENTATIVE de contrôle, aboutie ou non (Overture
     -- hors cache) ; `last_checked_at` = dernier contrôle RÉUSSI.
     last_attempt_at    TIMESTAMPTZ,
+    -- V2-94b (migration 046) : étiquettes OSM au dernier contrôle réussi (NULL = jamais
+    -- relevé) — la requalification compare deux relevés, jamais les règles du jour seules.
+    source_tags        JSONB,
     sort_order     INT NOT NULL DEFAULT 0,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -686,20 +689,20 @@ END $$;
 -- modification RÉELLE : une écriture dont SEULES les colonnes de contrôle changent de
 -- valeur (revérification sans changement) ne le bouge pas. Toute autre écriture le pose,
 -- comme avant (y compris une écriture qui ne change aucune valeur). V2-94 (migration
--- 045) : `last_attempt_at` rejoint les colonnes de contrôle.
+-- 045) : `last_attempt_at` rejoint les colonnes de contrôle ; V2-94b (046) : `source_tags`.
 DROP TRIGGER IF EXISTS trg_pois_updated ON pois;
 CREATE TRIGGER trg_pois_updated BEFORE UPDATE ON pois
     FOR EACH ROW
     WHEN ((to_jsonb(OLD) - ARRAY['last_checked_at', 'last_attempt_at', 'source_state',
-                                 'source_state_since'])
+                                 'source_state_since', 'source_tags'])
               IS DISTINCT FROM
           (to_jsonb(NEW) - ARRAY['last_checked_at', 'last_attempt_at', 'source_state',
-                                 'source_state_since'])
+                                 'source_state_since', 'source_tags'])
           OR (OLD.last_checked_at, OLD.last_attempt_at, OLD.source_state,
-              OLD.source_state_since)
+              OLD.source_state_since, OLD.source_tags)
               IS NOT DISTINCT FROM
              (NEW.last_checked_at, NEW.last_attempt_at, NEW.source_state,
-              NEW.source_state_since))
+              NEW.source_state_since, NEW.source_tags))
     EXECUTE FUNCTION set_updated_at();
 
 -- Exemple de requête clé (guide voyageur) : POI approuvés triés par distance
@@ -859,7 +862,8 @@ CREATE TABLE IF NOT EXISTS poi_reviews (
                        CONSTRAINT poi_reviews_kind_check CHECK (kind IN ('removal')),
     reason             TEXT NOT NULL
                        CONSTRAINT poi_reviews_reason_check
-                       CHECK (reason IN ('missing', 'closed', 'requalified', 'duplicate')),
+                       CHECK (reason IN ('missing', 'closed', 'requalified', 'duplicate',
+                                         'criteria')),   -- criteria : V2-94b (046)
     -- L'épisode de la source auquel la demande se rapporte (pois.source_state_since à
     -- l'ouverture) : un « garder » vaut pour cet épisode, pas pour le suivant.
     source_state_since TIMESTAMPTZ,

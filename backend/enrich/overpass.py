@@ -874,6 +874,25 @@ def category_matches(category: str, tags: dict, country_code: str | None = None)
     return True
 
 
+def category_mismatch(category: str, tags: dict, country_code: str | None = None) -> str | None:
+    """Règle qui écarte l'élément de la catégorie (V2-94b, pour le propriétaire), ou None
+    s'il y correspond : `no_category_tag` (aucune étiquette positive), `disqualified`
+    (étiquette disqualifiante), `airport_not_public` (ni IATA ni aéroport public),
+    `specific_rule` (règle propre à la catégorie : tabac, CBD…)."""
+    if category_matches(category, tags, country_code):
+        return None
+    positives = list(CATEGORY_TAGS.get(category, [])) + _extra_tags(category, country_code)
+    combos = CATEGORY_TAG_COMBOS.get(category, [])
+    if not (any(tags.get(k) == v for k, v in positives)
+            or any(all(tags.get(k) == v for k, v in combo) for combo in combos)):
+        return "no_category_tag"
+    if _is_disqualified(category, tags):
+        return "disqualified"
+    if category == "airport" and not _is_public_airport(tags):
+        return "airport_not_public"
+    return "specific_rule"
+
+
 def _dedup_health_categories(results: dict[str, list[dict]]) -> None:
     """Un même établissement ne doit pas figurer à la fois en doctor et
     veterinary : on le retire de `doctor` (priorité au vétérinaire, plus

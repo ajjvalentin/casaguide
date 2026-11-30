@@ -14,7 +14,10 @@ fermé, disparu ou requalifié à la source est constaté (`pois.source_state`) 
 un remplaçant est cherché (rattachement journalisé et annulable), puis, si le constat
 dure, une demande de retrait entre dans la file de validation (`poi_reviews`) et le
 juge IA donne son avis (coût dans `api_costs`, `operation='review'`). Rien n'est retiré
-tant que `CASAGUIDE_REVIEW_AUTO_APPLY=0` (défaut). Détail : `docs/ops.md` § 5 et § 6.
+tant que `CASAGUIDE_REVIEW_AUTO_APPLY=0` (défaut). V2-94b : « requalifié » = OSM a
+CHANGÉ (deux relevés comparés, `pois.source_tags`) ; une fiche que seules nos règles du
+jour écartent est « hors critères » : une question au propriétaire, une fois, sans juge.
+Détail : `docs/ops.md` § 5 et § 6.
 
     /opt/casaguide/.venv/bin/python /opt/casaguide/ops/refresh_pois.py [--dry-run]
         [--with-judge] [--property <uuid>] [--max-properties N]
@@ -26,7 +29,7 @@ est affiché).
 Code de sortie : 0 si tout s'est bien passé, 1 si au moins un logement a échoué
 (il sera repris la nuit suivante) ou si le passage a été ARRÊTÉ par un refus du compte
 Overpass (quota épuisé, clé refusée — V2-93b : les logements restants ne sont pas
-tentés), 2 si la base n'est pas migrée (045).
+tentés), 2 si la base n'est pas migrée (045, 046).
 """
 from __future__ import annotations
 
@@ -87,7 +90,7 @@ def main(argv: list[str] | None = None, *, osm_fetch=None, overture_fetch=None,
                                   with_judge=args.with_judge)
         except (psycopg.errors.UndefinedColumn, psycopg.errors.UndefinedTable):
             log.error("✗ colonnes de contrôle ou file de validation absentes : appliquer "
-                      "les migrations 044 et 045 (deploy.sh) avant de lancer la "
+                      "les migrations 044, 045 et 046 (deploy.sh) avant de lancer la "
                       "revérification.")
             return 2
 
@@ -121,10 +124,20 @@ def main(argv: list[str] | None = None, *, osm_fetch=None, overture_fetch=None,
                   "logement(s) restant(s) non tenté(s). Voir docs/deploiement.md "
                   "§ Overpass.", tag, stopped_by.property_id,
                   overpass.scrub(stopped_by.error), skipped)
+    by_reason: dict[str, int] = {}
+    for r in reports:
+        for k, n in r.reviews_opened_by_reason.items():
+            by_reason[k] = by_reason.get(k, 0) + n
     log.info("%sTerminé : %d logement(s), %d en échec, %d non tenté(s) ; %d requête(s) "
              "Overpass envoyée(s) ; juge : %.2f centimes d'euro.", tag, len(reports),
              failed, skipped, overpass.request_count - sent_before,
              sum(r.review_cost_cts for r in reports))
+    # V2-94b : requalifiée (OSM a changé) ≠ hors critères (règles du jour).
+    log.info("%sFiches : %d requalifiée(s) (OSM a changé), %d hors critères ; "
+             "%d recherche(s) de remplaçant ; demandes ouvertes par motif : %s.", tag,
+             sum(r.requalified for r in reports), sum(r.criteria for r in reports),
+             sum(r.rematch_searches for r in reports),
+             json.dumps(dict(sorted(by_reason.items())), ensure_ascii=False))
     return 1 if (failed or skipped) else 0
 
 

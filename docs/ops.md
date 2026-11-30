@@ -293,12 +293,33 @@ est verrouillé : le système ne le remplit plus.
 
 **Constaté, jamais retiré par le seul constat** : `pois.source_state` = `closed` (OSM
 `is_closed` : fermé, désaffecté, date de fin passée…), `missing` (l'élément n'existe
-plus) ou `requalified` (V2-94 : l'élément existe, n'est pas fermé, mais ses étiquettes ne
-correspondent plus à la catégorie de la fiche — `overpass.category_matches` ; jamais si
-le propriétaire a classé le lieu lui-même, `category_code` dans `human_fields` ; pas
-d'Overture) ; `source_state_since` = depuis quand ; la fiche reste `approved` et servie.
-Aucun champ n'est reporté depuis un élément fermé, disparu ou requalifié. La suite —
-remplaçant, file de validation, juge — est au § 6.
+plus) ou `requalified` (OSM a CHANGÉ, voir ci-dessous) ; `source_state_since` = depuis
+quand ; la fiche reste `approved` et servie. Aucun champ n'est reporté depuis un élément
+fermé, disparu ou requalifié. La suite — remplaçant, file de validation, juge — est au
+§ 6.
+
+**Requalifiée ou hors critères (V2-94b).** Comparer une fiche aux règles du jour ne dit
+pas que la source a changé : nos règles se sont durcies au fil des missions (V2-44
+aéroports, M-01 marchés…). Recette du 30/11 sur le logement de test : 8 fiches
+« requalifiées » selon V2-94, dont UNE seule avait changé dans OSM. Depuis V2-94b, chaque
+contrôle réussi d'une fiche OSM relève ses étiquettes (`pois.source_tags`, colonne de
+contrôle : ni journal, ni `updated_at` ; NULL = jamais relevé, inchangée si l'élément a
+disparu) et `refresh.classify_category` rejoue les règles d'AUJOURD'HUI sur l'ancien
+relevé (`prev`) et le nouveau (`cur`) :
+
+| Situation | Résultat |
+| --- | --- |
+| `cur` satisfait la catégorie | `ok` |
+| `prev` existe, `prev ≠ cur`, `prev` satisfaisait, `cur` non | **`requalified`** : OSM a changé |
+| `cur` ne satisfait pas, tout autre cas (`prev` absent, identique, ou ne satisfaisait déjà pas) | `ok` + **hors critères** |
+
+Un durcissement de nos règles donne « ne satisfaisait déjà pas » des deux côtés : jamais
+`requalified`. Rien de cela si le propriétaire a classé le lieu (`category_code` dans
+`human_fields`), ni hors OSM. Un épisode `requalified` en cours le reste tant que
+l'élément ne correspond pas (le relevé suivant, identique, ne le fait pas basculer
+« hors critères » avant le délai de persistance). Une fiche **hors critères** reste
+`ok` : ses horaires, téléphone et site suivent la source ; la suite est au § 6 (motif
+`criteria`).
 
 ```sql
 SELECT name, source_ref, source_state, source_state_since FROM pois
@@ -312,7 +333,10 @@ propriétaire) ; bilan dans `steps.refresh` : `checked`, `modified` (fiches),
 `modified_by_field`, `closed`, `missing`, `locked_skipped` (la source dit autre chose mais
 le champ est verrouillé), `not_recheckable`, `not_checked` (Overture hors cache), et depuis
 V2-94 `requalified`, `relinked`, `reviews_opened`, `reviews_judged`, `would_remove`,
-`removed`, `reviews_obsolete` (§ 6). Chaque
+`removed`, `reviews_obsolete` (§ 6), et depuis V2-94b `criteria` (hors critères),
+`rematch_searches` (recherches de remplaçant lancées), `reviews_opened_by_reason`. La
+dernière ligne de `ops/refresh_pois.py` totalise requalifiées / hors critères /
+recherches / demandes par motif. Chaque
 modification est une ligne `update` du journal (§ 4), auteur `system`, avec le lot et
 le job du passage. `last_checked_at` est posé sur toute fiche contrôlée ; une écriture
 qui ne change que ces colonnes ne bouge pas `updated_at`.
@@ -449,7 +473,8 @@ ou réétiqueté, pas le lieu.
 
 1. **Requalification** (§ 5).
 2. **Remplaçant** (`enrich/rematch.py`, fiches OSM `missing` ou `requalified`, **à chaque
-   contrôle tant que le constat dure**) : Overpass autour de la fiche, sélecteurs de la
+   contrôle tant que le constat dure** ; fiche hors critères : **une seule fois**, voir
+   « Motif `criteria` ») : Overpass autour de la fiche, sélecteurs de la
    moisson pour sa catégorie, rayon `CASAGUIDE_REMATCH_RADIUS_M` (300 m) ou
    `CASAGUIDE_REMATCH_RADIUS_LARGE_M` (2 000 m) pour `CASAGUIDE_REMATCH_LARGE_CATEGORIES`
    (aéroport, gare, hôpital, centre commercial, plage). Écartés : l'élément d'origine, les
@@ -469,6 +494,29 @@ ou réétiqueté, pas le lieu.
 3. **Persistance** : une demande n'est ouverte que si le constat dure depuis
    `CASAGUIDE_REVIEW_MIN_DAYS` (7 j : vu à deux contrôles hebdomadaires).
 4. **Juge** (`judge.build_removal_prompt`, recherche web) puis **application**.
+
+### Motif `criteria` — fiche hors critères (V2-94b)
+
+Une fiche retenue autrefois, que les règles d'aujourd'hui écartent sans que la source ait
+changé (base aérienne militaire, aérodrome sans IATA, agence immobilière classée
+« marché »…). La question n'est pas son existence mais sa pertinence : elle revient au
+propriétaire, pas au juge.
+
+1. Remplaçant cherché **une fois** (cas visé : l'aéroport dont l'ancien objet a été
+   réétiqueté et qui existe sous un autre). Rattachement : mêmes règles qu'au point 2.
+2. À défaut : demande `reason='criteria'` ouverte **le jour même** (pas de délai : ce
+   n'est pas un constat transitoire), `must_ask_owner = true`, `evidence.criteria` =
+   `{tags, rule}` — étiquettes relevées et règle qui écarte l'élément
+   (`no_category_tag`, `disqualified`, `airport_not_public`, `specific_rule`) —, plus
+   les candidats remplaçants examinés.
+3. **Jamais de juge** (aucun appel IA, aucune ligne `api_costs`), **jamais appliquée
+   automatiquement**, même avec `CASAGUIDE_REVIEW_AUTO_APPLY=1`.
+4. **Une seule fois par fiche** : dès qu'une demande `criteria` existe, quel que soit son
+   état, aucune autre de ce motif ne s'ouvre ni aucune nouvelle recherche n'est lancée
+   (la demande mémorise la tentative). « Garder » (`dismiss`) vaut donc pour toujours.
+   Un FAIT ultérieur (requalifiée, disparue, fermée) ouvre sa propre demande.
+5. Une demande `criteria` en attente devient `obsolete` si l'élément correspond de
+   nouveau, ou s'il est disparu, fermé ou requalifié (autre fait, autre demande).
 
 ### La file — `poi_reviews` (migration 045)
 

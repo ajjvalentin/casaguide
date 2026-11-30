@@ -33,6 +33,7 @@ les logements restants ne sont pas tentés (ils échoueraient tous) et le bilan 
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import logging
 import time
 import uuid
@@ -107,7 +108,8 @@ def _load_retained(conn, property_id: str) -> list[dict]:
     return conn.execute(
         """SELECT id, source, source_ref, phone, website, opening_hours, human_fields,
                   source_state, source_state_since, category_code, name, locality,
-                  address, completion_meta, ST_Y(geom) AS lat, ST_X(geom) AS lon
+                  address, completion_meta, source_tags,
+                  ST_Y(geom) AS lat, ST_X(geom) AS lon
            FROM pois WHERE property_id = %s AND status IN ('approved', 'edited')
            ORDER BY id""", (property_id,)).fetchall()
 
@@ -120,19 +122,46 @@ def _osm_refs_of(conn, property_id: str) -> dict[str, dict]:
         "AND source = 'osm' AND source_ref IS NOT NULL", (property_id,)).fetchall()}
 
 
-def requalified(poi: dict, tags: dict | None, country_code: str | None) -> bool:
-    """Vrai si un élément OSM EXISTANT et non fermé ne correspond plus à la catégorie
-    de la fiche (V2-94). PURE. Jamais si le propriétaire a classé le lieu lui-même
-    (`category_code` dans `human_fields`), ni pour une catégorie sans étiquette OSM
-    positive (rien à comparer), ni sans étiquettes (source qui ne les fournit pas)."""
+def classify_category(category: str | None, prev_tags: dict | None,
+                      cur_tags: dict | None, country_code: str | None) -> str:
+    """Requalification = ce qui a CHANGÉ dans OSM (V2-94b). PURE.
+
+    `prev_tags` : relevé précédent (`pois.source_tags`, None = jamais relevé) ;
+    `cur_tags` : relevé de ce contrôle. Les règles d'AUJOURD'HUI sont rejouées sur les
+    deux relevés — un durcissement de nos règles, passé ou futur, rend « ne
+    satisfaisait déjà pas » des deux côtés et ne produit jamais `requalified`.
+
+    - `ok` : `cur` satisfait la catégorie (ou rien à comparer) ;
+    - `requalified` : `prev` existe, diffère de `cur`, le satisfaisait, `cur` non ;
+    - `criteria` : `cur` ne satisfait pas, dans tout autre cas (hors critères)."""
+    if cur_tags is None:
+        return "ok"
+    if category not in overpass.CATEGORY_TAGS \
+            and category not in overpass.CATEGORY_TAG_COMBOS:
+        return "ok"          # catégorie sans étiquette OSM positive : rien à comparer
+    if overpass.category_matches(category, cur_tags, country_code):
+        return "ok"
+    if prev_tags is not None and prev_tags != cur_tags \
+            and overpass.category_matches(category, prev_tags, country_code):
+        return "requalified"
+    return "criteria"
+
+
+def _category_verdict(poi: dict, tags: dict | None, country_code: str | None) -> str:
+    """`classify_category` appliqué à une fiche contrôlée. Jamais rien si le
+    propriétaire a classé le lieu lui-même (`category_code` dans `human_fields`), ni
+    hors OSM. Un épisode `requalified` en cours le RESTE tant que l'élément ne
+    correspond pas (sinon le second relevé, identique au premier, le ferait passer
+    « hors critères » avant le délai de persistance)."""
     if tags is None or poi.get("source") != "osm":
-        return False
+        return "ok"
     if "category_code" in (poi.get("human_fields") or ()):
-        return False
-    cat = poi.get("category_code")
-    if cat not in overpass.CATEGORY_TAGS and cat not in overpass.CATEGORY_TAG_COMBOS:
-        return False
-    return not overpass.category_matches(cat, tags, country_code)
+        return "ok"
+    v = classify_category(poi.get("category_code"), poi.get("source_tags"), tags,
+                          country_code)
+    if v != "ok" and poi.get("source_state") == "requalified":
+        return "requalified"
+    return v
 
 
 # ── Bilan ────────────────────────────────────────────────────────────────────
@@ -160,6 +189,10 @@ class PropertyReport:
     would_remove: int = 0
     removed: int = 0
     reviews_obsolete: int = 0
+    # V2-94b — hors critères (règles du jour) ≠ requalifiée (OSM a changé).
+    criteria: int = 0
+    rematch_searches: int = 0                           # recherches de remplaçant lancées
+    reviews_opened_by_reason: dict[str, int] = field(default_factory=dict)
     review_cost_cts: float = 0.0
     changes: list[dict] = field(default_factory=list)   # détail (rapport, dry-run)
     problems: list[dict] = field(default_factory=list)  # V2-94 : détail des fiches à problème
@@ -179,7 +212,10 @@ class PropertyReport:
                 "reviews_opened": self.reviews_opened,
                 "reviews_judged": self.reviews_judged,
                 "would_remove": self.would_remove, "removed": self.removed,
-                "reviews_obsolete": self.reviews_obsolete}
+                "reviews_obsolete": self.reviews_obsolete,
+                "criteria": self.criteria, "rematch_searches": self.rematch_searches,
+                "reviews_opened_by_reason": dict(sorted(
+                    self.reviews_opened_by_reason.items()))}
 
 
 def _locked_differences(poi: dict, sv: dict) -> int:
@@ -196,7 +232,8 @@ def _problem(rep: PropertyReport, p: dict, e: dict) -> dict:
     dec = e.get("rematch")
     if dec is not None:
         d["rematch"] = dec.evidence()
-    for k in ("relink", "duplicate_of", "replacement_existing", "rematch_error"):
+    for k in ("relink", "duplicate_of", "replacement_existing", "rematch_error",
+              "criteria", "criteria_already_asked"):
         if e.get(k):
             d[k] = e[k]
     rep.problems.append(d)
@@ -237,6 +274,7 @@ def refresh_property(conn, property_id: str, *, osm_fetch: OsmFetch | None = Non
         cc = prop.get("country_code")
         pois = _load_retained(conn, property_id)
         osm_existing = _osm_refs_of(conn, property_id)
+        criteria_done = reviews.criteria_asked(conn, property_id)
         checkable = [p for p in pois if p["source"] in CHECKABLE_SOURCES
                      and p["source_ref"]]
         rep.not_recheckable = len(pois) - len(checkable)
@@ -267,17 +305,33 @@ def refresh_property(conn, property_id: str, *, osm_fetch: OsmFetch | None = Non
                 continue
             rep.checked += 1
             state = ans.get("state") or "ok"
-            if state == "ok" and requalified(p, ans.get("tags"), cc):
+            verdict = (_category_verdict(p, ans.get("tags"), cc) if state == "ok"
+                       else "ok")
+            if verdict == "requalified":
                 state = "requalified"
             e: dict[str, Any] = {"poi": p, "checked": True, "ans": ans,
-                                 "state_seen": state}
+                                 "state_seen": "criteria" if verdict == "criteria"
+                                 else state, "tags": ans.get("tags")}
             if state == "closed":
                 rep.closed += 1
             elif state == "missing":
                 rep.missing += 1
             elif state == "requalified":
                 rep.requalified += 1
-            if state in ("missing", "requalified") and p["source"] == "osm":
+            if verdict == "criteria":
+                rep.criteria += 1
+                tags = ans.get("tags") or {}
+                e["criteria"] = {"tags": tags, "rule": overpass.category_mismatch(
+                    p["category_code"], tags, cc)}
+            # Remplaçant : fiche OSM disparue ou requalifiée (à chaque contrôle tant que
+            # le constat dure) ; fiche hors critères UNE fois (V2-94b : la demande
+            # `criteria`, quel que soit son état, mémorise que la recherche a eu lieu).
+            search = (state in ("missing", "requalified") and p["source"] == "osm") or (
+                verdict == "criteria" and str(p["id"]) not in criteria_done)
+            if verdict == "criteria" and not search:
+                e["criteria_already_asked"] = True
+            if search:
+                rep.rematch_searches += 1
                 try:
                     dec = rematch.search({**p, "country_code": cc}, rematch_fetch)
                 except overpass.OverpassAccountError:
@@ -292,7 +346,9 @@ def refresh_property(conn, property_id: str, *, osm_fetch: OsmFetch | None = Non
                     if other is None:
                         e["relink"] = dec.ref
                         e["ans"] = overpass._source_entry(dec.element)
+                        e["tags"] = dec.element.get("tags") or {}
                         state = "ok"
+                        e.pop("criteria", None)      # rattachée : plus hors critères
                         rep.relinked += 1
                     elif other["status"] in RETAINED:
                         e["duplicate_of"] = str(other["id"])
@@ -328,9 +384,13 @@ def refresh_property(conn, property_id: str, *, osm_fetch: OsmFetch | None = Non
         rplan = reviews.plan_reviews(conn, property_id, observations, now)
         rep.reviews_obsolete = len(rplan.to_obsolete)
         rep.reviews_opened = len(rplan.to_open)
+        opened_reasons = [r["reason"] for r in rplan.to_open]
         if not dry_run:
-            rep.reviews_opened, rep.reviews_obsolete = reviews.open_reviews(
-                conn, property_id, rplan)
+            rep.reviews_opened, rep.reviews_obsolete, opened_reasons = \
+                reviews.open_reviews(conn, property_id, rplan)
+        for r in opened_reasons:
+            rep.reviews_opened_by_reason[r] = rep.reviews_opened_by_reason.get(r, 0) + 1
+        if not dry_run:
             for rv in reviews.duplicates_to_apply(conn, property_id):
                 res = reviews.apply_outcome(conn, rv, None, property_id=property_id,
                                             job_id=rep.job_id, factual=True)
@@ -406,6 +466,14 @@ def refresh_property(conn, property_id: str, *, osm_fetch: OsmFetch | None = Non
     return rep
 
 
+def _criteria_obs(e: dict) -> dict | None:
+    """Constat « hors critères » à porter en demande (None : rien à demander — pas hors
+    critères, ou déjà demandé une fois pour cette fiche)."""
+    if not e.get("criteria") or e.get("criteria_already_asked"):
+        return None
+    return dict(e["criteria"])
+
+
 def _observation(e: dict, now: "_dt.datetime") -> "reviews.Observation":
     """Constat d'une fiche (passage à blanc : l'épisode est déduit sans écrire)."""
     p, state = e["poi"], e["state"]
@@ -419,7 +487,8 @@ def _observation(e: dict, now: "_dt.datetime") -> "reviews.Observation":
         str(p["id"]), state, since, p["source_ref"],
         rematch=dec.evidence() if dec is not None else None,
         duplicate_of=e.get("duplicate_of"),
-        replacement_existing=e.get("replacement_existing"))
+        replacement_existing=e.get("replacement_existing"),
+        criteria=_criteria_obs(e), criteria_seen=bool(e.get("criteria")))
 
 
 def _write(conn, e: dict) -> "reviews.Observation | None":
@@ -438,6 +507,10 @@ def _write(conn, e: dict) -> "reviews.Observation | None":
             "source_state = %(state)s"]
     params: dict[str, Any] = {"id": p["id"], "state": state, "relink": bool(new_ref),
                               "old_ref": p["source_ref"]}
+    if p["source"] == "osm" and e.get("tags") is not None:
+        # V2-94b : relevé des étiquettes (colonne de contrôle : ni journal, ni updated_at).
+        sets.append("source_tags = %(tags)s::jsonb")
+        params["tags"] = json.dumps(e["tags"], ensure_ascii=False, sort_keys=True)
     if new_ref:
         # Rattachement : SEUL l'identifiant change (journalisé, annulable) ; les champs
         # simples suivent la nouvelle source par `plan` ci-dessous, sous les verrous.
@@ -462,7 +535,8 @@ def _write(conn, e: dict) -> "reviews.Observation | None":
         str(p["id"]), state, row["source_state_since"], new_ref or p["source_ref"],
         rematch=dec.evidence() if dec is not None else None,
         duplicate_of=e.get("duplicate_of"),
-        replacement_existing=e.get("replacement_existing"))
+        replacement_existing=e.get("replacement_existing"),
+        criteria=_criteria_obs(e), criteria_seen=bool(e.get("criteria")))
 
 
 def _dry_judge_list(conn, property_id: str, prop: dict, rplan: "reviews.ReviewPlan",
@@ -472,7 +546,7 @@ def _dry_judge_list(conn, property_id: str, prop: dict, rplan: "reviews.ReviewPl
     out = reviews.to_judge(conn, property_id)
     by_id = {str(p["id"]): p for p in pois}
     for n, r in enumerate(rplan.to_open, 1):
-        if r["reason"] == "duplicate":
+        if r["reason"] in reviews.NO_JUDGE_REASONS:
             continue
         p = by_id[r["poi_id"]]
         out.append({"id": -n, "poi_id": r["poi_id"], "reason": r["reason"],
@@ -499,6 +573,9 @@ def run(conn, *, property_id: str | None = None, max_properties: int | None = No
     arrête le passage — les logements restants sont rendus `skipped` (non tentés,
     aucune écriture). Le plafond d'appels au juge (V2-94) vaut pour TOUT le passage."""
     sleep = sleep or _sleep
+    # Base non migrée (046) : lever ICI (code de sortie 2) plutôt qu'un échec par logement.
+    conn.execute("SELECT source_tags FROM pois LIMIT 0")
+    conn.rollback()
     budget = reviews.ReviewBudget.from_settings()
     ids = due_properties(conn, max_age_days=max_age_days, property_id=property_id,
                          limit=max_properties)

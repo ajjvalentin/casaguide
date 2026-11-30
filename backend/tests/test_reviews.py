@@ -129,8 +129,12 @@ def test_network_failure_sets_no_attempt(conn, prop):
 # ── 2. Requalification ──────────────────────────────────────────────────────
 
 def test_requalification_detected_and_nothing_reported(conn, prop):
+    """V2-94b : `requalified` exige un relevé précédent qui satisfaisait la catégorie."""
     poi = _poi(conn, prop, category_code="restaurant")
     ref = _ref(conn, poi)
+    conn.execute("UPDATE pois SET source_tags = %s WHERE id = %s",
+                 ('{"name": "Casa Pepe", "amenity": "restaurant"}', poi))
+    conn.commit()
     osm = FakeOSM({ref: {**_same(conn, poi), "phone": "+34 NEUF",
                          "tags": {"name": "Casa Pepe", "shop": "supermarket"}}})
     rep = _run(conn, prop, osm)
@@ -143,17 +147,14 @@ def test_requalification_detected_and_nothing_reported(conn, prop):
 def test_requalification_ignored_when_category_locked(conn, prop):
     poi = _poi(conn, prop, category_code="restaurant", human_fields=["category_code"])
     ref = _ref(conn, poi)
+    conn.execute("UPDATE pois SET source_tags = %s WHERE id = %s",
+                 ('{"name": "X", "amenity": "restaurant"}', poi))
+    conn.commit()
     osm = FakeOSM({ref: {**_same(conn, poi), "tags": {"name": "X", "shop": "supermarket"}}})
     rep = _run(conn, prop, osm)
-    assert rep.requalified == 0 and _row(conn, poi)["source_state"] == "ok"
-
-
-def test_matching_tags_stay_ok():
-    p = {"source": "osm", "category_code": "restaurant", "human_fields": []}
-    assert not refresh.requalified(p, {"amenity": "restaurant"}, "ES")
-    assert refresh.requalified(p, {"amenity": "bank"}, "ES")
-    assert not refresh.requalified(p, None, "ES")                    # pas d'étiquettes
-    assert not refresh.requalified({**p, "source": "overture"}, {"amenity": "bank"}, "ES")
+    assert rep.requalified == 0 and rep.criteria == 0
+    assert _row(conn, poi)["source_state"] == "ok"
+    assert _reviews(conn, poi) == []
 
 
 # ── 3. pick_replacement (pur) ───────────────────────────────────────────────
@@ -235,7 +236,8 @@ def test_relink_changes_only_ref_and_state_one_journal_row_revertible(conn, prop
     assert after["source_ref"] == new_ref and after["source_state"] == "ok"
     assert after["source_state_since"] is not None and after["last_checked_at"] is not None
     control = {"source_ref", "source_state", "source_state_since", "last_checked_at",
-               "last_attempt_at", "updated_at"}   # updated_at : vraie modification
+               "last_attempt_at", "source_tags",
+               "updated_at"}   # updated_at : vraie modification
     assert {k: v for k, v in after.items() if k not in control} == \
         {k: v for k, v in before.items() if k not in control}
     rows = conn.execute("SELECT * FROM content_changes WHERE entity_id = %s "
