@@ -1,0 +1,397 @@
+"""Aéroports UTILES au voyageur (V2-96).
+
+Constat (guide voyageur d'Ardon, 30/11) : la rubrique proposait Sion, l'altiport de
+Megève et Aoste — mais pas Genève, par où arrive tout voyageur. L'ancienne règle
+retenait tout aérodrome civil à code IATA puis gardait les trois plus proches : elle
+confondait « proche » et « utile ».
+
+Règle actée : **un aéroport est utile s'il a des vols réguliers**. La source de ce
+fait est OurAirports (`scheduled_service`), lue dans le fichier réduit VERSIONNÉ
+`ops/data/airports.csv` (rafraîchi par `ops/airports_refresh.py`) — jamais par le
+réseau pendant une génération.
+
+`select_airports` est la règle, PURE :
+  1. principal : le `large_airport` à vols réguliers le plus proche en temps de route,
+     dans `airport_major_radius_km` (vol d'oiseau) ; à défaut, le `medium_airport` à
+     vols réguliers le plus proche dans ce rayon ;
+  2. second : un autre `large_airport` si son temps de route ≤ ratio × principal ;
+  3. régional : le `medium`/`small` à vols réguliers le plus proche, s'il est à
+     ≤ `airport_regional_max_min` minutes de route et pas déjà retenu ;
+  4. repli : rien de retenu ⇒ l'aéroport à vols réguliers le plus proche dans
+     `airport_fallback_radius_km` ;
+  5. trois au plus. Chaque choix porte son motif.
+
+Les aéroports retenus restent des fiches OSM (`source_ref`) pour que la
+revérification nocturne les suive : l'objet OSM est retrouvé par son code IATA, par
+UNE requête Overpass ciblée (un petit cercle autour de chaque candidat). Un candidat
+introuvable dans OSM est ABANDONNÉ (jamais de position inventée, jamais de fiche hors
+source) et la règle se rejoue sans lui ; le journal le dit.
+"""
+from __future__ import annotations
+
+import csv
+import functools
+import logging
+import os
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from .settings import settings
+
+log = logging.getLogger("casaguide.airports")
+
+DEFAULT_CSV = Path(__file__).resolve().parents[2] / "ops" / "data" / "airports.csv"
+
+LARGE, MEDIUM, SMALL = "large_airport", "medium_airport", "small_airport"
+REASONS = ("principal", "second", "regional", "fallback")
+MAX_AIRPORTS = 3
+
+# Estimation de repli quand le temps de route manque (même modèle que distance.py :
+# 40 km/h sur 1,3 × la distance à vol d'oiseau). Ne sert qu'à ORDONNER.
+_DETOUR, _KMH = 1.3, 40.0
+
+
+@dataclass(frozen=True)
+class Airport:
+    iata: str
+    type: str
+    scheduled: bool
+    name: str
+    lat: float
+    lon: float
+    country: str = ""
+    municipality: str = ""
+    ident: str = ""
+    military: bool = False        # posé d'après les étiquettes OSM (exclusion V2-44)
+    osm: dict | None = field(default=None, compare=False, hash=False)
+    # Point d'ACCÈS routier : l'aérogare OSM (`aeroway=terminal`) la plus proche du
+    # centre de l'aérodrome, sinon None (on route alors vers le point de la source).
+    # Le centre d'un aérodrome tombe sur les pistes : OSRM s'y accroche à une voie de
+    # service (Alicante depuis La Zenia : 74 min vers le centre, 53 vers l'aérogare).
+    access: tuple | None = field(default=None, compare=False, hash=False)
+
+
+@dataclass(frozen=True)
+class Choice:
+    airport: Airport
+    reason: str                   # principal | second | regional | fallback
+    drive_min: float
+    crow_km: float
+
+
+# ── Source locale ────────────────────────────────────────────────────────────
+
+def csv_path() -> Path:
+    return Path(os.getenv("CASAGUIDE_AIRPORTS_CSV") or DEFAULT_CSV)
+
+
+@functools.lru_cache(maxsize=4)
+def _load(path: str) -> tuple[tuple[Airport, ...], str]:
+    p = Path(path)
+    lines = p.read_text(encoding="utf-8").splitlines()
+    header = next((ln for ln in lines if ln.startswith("#")), "")
+    rows = csv.DictReader(ln for ln in lines if not ln.startswith("#"))
+    out = []
+    for r in rows:
+        try:
+            out.append(Airport(iata=r["iata"].strip().upper(), type=r["type"].strip(),
+                               scheduled=r["scheduled"].strip() == "yes",
+                               name=r["name"].strip(), lat=float(r["lat"]),
+                               lon=float(r["lon"]), country=r.get("country") or "",
+                               municipality=r.get("municipality") or "",
+                               ident=r.get("ident") or ""))
+        except (KeyError, ValueError):
+            continue
+    return tuple(out), header
+
+
+def load_airports(path: Path | None = None) -> list[Airport]:
+    """Aéroports à code IATA du fichier réduit (lu une fois par processus)."""
+    return list(_load(str(path or csv_path()))[0])
+
+
+def source_header(path: Path | None = None) -> str:
+    """Première ligne du fichier réduit : source et date d'extraction."""
+    return _load(str(path or csv_path()))[1].lstrip("# ").strip()
+
+
+def scheduled_iata(path: Path | None = None) -> frozenset[str]:
+    """Codes IATA des aéroports à vols réguliers selon la source."""
+    return frozenset(a.iata for a in load_airports(path) if a.scheduled)
+
+
+def has_scheduled_service(iata: str | None) -> bool:
+    """Le code IATA (tel qu'OSM le porte, éventuellement « A;B ») désigne-t-il un
+    aéroport à vols réguliers selon la source ? Sans fichier lisible : vrai (on ne
+    disqualifie jamais un aéroport faute de référence — la sélection, elle, exige la
+    référence)."""
+    codes = [c.strip().upper() for c in (iata or "").split(";") if c.strip()]
+    if not codes:
+        return False
+    try:
+        sched = scheduled_iata()
+    except OSError:
+        log.warning("Fichier des aéroports illisible (%s)", csv_path())
+        return True
+    return any(c in sched for c in codes)
+
+
+# ── Géométrie ────────────────────────────────────────────────────────────────
+
+def crow_km(origin: tuple[float, float], a: Airport) -> float:
+    from .overpass import haversine_m   # noqa: PLC0415 — évite un import circulaire
+    return haversine_m(origin[0], origin[1], a.lat, a.lon) / 1000.0
+
+
+def estimate_drive_min(km: float) -> float:
+    return km * _DETOUR / _KMH * 60.0
+
+
+def _eligible(a: Airport) -> bool:
+    return a.scheduled and not a.military and a.type in (LARGE, MEDIUM, SMALL)
+
+
+def shortlist(origin: tuple[float, float], airports: list[Airport]) -> list[Airport]:
+    """Candidats dont il vaut la peine de calculer le temps de route (PURE) : les
+    grands aéroports du rayon principal (6 plus proches à vol d'oiseau), les moyens du
+    rayon principal (3), les moyens/petits à portée régionale (4), et, si rien de
+    tout cela, les 3 plus proches du rayon de repli. Seulement des aéroports à vols
+    réguliers : le reste est écarté d'office."""
+    major, fallback = settings.airport_major_radius_km, settings.airport_fallback_radius_km
+    # Portée régionale à vol d'oiseau : 60 min de route ne dépassent pas ~120 km.
+    regional_km = settings.airport_regional_max_min * 2.0
+    pool = sorted(((crow_km(origin, a), a) for a in airports if _eligible(a)),
+                  key=lambda t: t[0])
+    picked: list[Airport] = []
+
+    def take(pred, n):
+        for d, a in [t for t in pool if pred(*t)][:n]:
+            if a not in picked:
+                picked.append(a)
+
+    take(lambda d, a: a.type == LARGE and d <= major, 6)
+    take(lambda d, a: a.type == MEDIUM and d <= major, 3)
+    take(lambda d, a: a.type in (MEDIUM, SMALL) and d <= regional_km, 4)
+    if not picked:
+        take(lambda d, a: d <= fallback, 3)
+    return picked
+
+
+# ── La règle ─────────────────────────────────────────────────────────────────
+
+def select_airports(origin: tuple[float, float], candidates: list[Airport],
+                    drive_minutes: dict[str, float | None]) -> list[Choice]:
+    """Aéroports utiles au voyageur, motivés (règles 1 à 5 du module). PURE.
+
+    `drive_minutes` : temps de route par code IATA ; un temps absent est estimé
+    depuis la distance à vol d'oiseau (repli, sert seulement à ordonner)."""
+    major = settings.airport_major_radius_km
+    ratio = settings.airport_second_ratio
+    reg_max = settings.airport_regional_max_min
+    fallback = settings.airport_fallback_radius_km
+
+    pool = []
+    for a in candidates:
+        if not _eligible(a):
+            continue                         # sans vols réguliers, militaire : écarté
+        km = crow_km(origin, a)
+        dm = drive_minutes.get(a.iata)
+        pool.append((dm if dm is not None else estimate_drive_min(km), km, a))
+    pool.sort(key=lambda t: (t[0], t[1], t[2].iata))
+
+    chosen: list[Choice] = []
+
+    def add(t, reason):
+        chosen.append(Choice(t[2], reason, round(t[0], 1), round(t[1], 1)))
+
+    def taken(a):
+        return any(c.airport.iata == a.iata for c in chosen)
+
+    larges = [t for t in pool if t[2].type == LARGE and t[1] <= major]
+    if larges:
+        add(larges[0], "principal")
+        principal_min = larges[0][0]
+        for t in larges[1:]:
+            if t[0] <= ratio * principal_min:
+                add(t, "second")
+                break
+    else:
+        mediums = [t for t in pool if t[2].type == MEDIUM and t[1] <= major]
+        if mediums:
+            add(mediums[0], "principal")
+
+    for t in pool:
+        if t[2].type in (MEDIUM, SMALL) and not taken(t[2]):
+            if t[0] <= reg_max:
+                add(t, "regional")
+            break                            # seul le PLUS PROCHE est candidat
+
+    if not chosen:
+        near = [t for t in pool if t[1] <= fallback]
+        if near:
+            add(near[0], "fallback")
+    return chosen[:MAX_AIRPORTS]
+
+
+# ── Raccord OSM ──────────────────────────────────────────────────────────────
+
+# Rayon autour de la position OurAirports dans lequel chercher l'objet OSM du même
+# code IATA (le contour d'un grand aéroport s'étend sur plusieurs km).
+OSM_MATCH_RADIUS_M = 6000
+_TYPE_RANK = {"relation": 0, "way": 1, "node": 2}
+
+
+TERMINAL_RADIUS_M = 4000
+
+
+def build_osm_query(cands: list[Airport], timeout_s: int) -> str:
+    """UNE requête légère : par candidat, l'aérodrome de même code IATA dans un petit
+    cercle, et ses aérogares (`aeroway=terminal`) autour de son point."""
+    clauses = "".join(
+        f'nwr["aeroway"="aerodrome"]["iata"~"(^|;){a.iata}(;|$)"]'
+        f'(around:{OSM_MATCH_RADIUS_M},{a.lat},{a.lon});'
+        f'nwr["aeroway"="terminal"](around:{TERMINAL_RADIUS_M},{a.lat},{a.lon});'
+        for a in cands)
+    return f"[out:json][timeout:{timeout_s}];({clauses});out center tags;"
+
+
+def _pos(el: dict) -> tuple[float, float] | None:
+    """Point d'un élément Overpass (nœud, ou centre d'un contour). `is None`, jamais
+    `or` : une longitude 0,0 (méridien de Greenwich) est une vraie position."""
+    c = el.get("center") or {}
+    lat = el["lat"] if el.get("lat") is not None else c.get("lat")
+    lon = el["lon"] if el.get("lon") is not None else c.get("lon")
+    return (float(lat), float(lon)) if lat is not None and lon is not None else None
+
+
+def match_osm(cands: list[Airport], elements: list[dict]) -> list[Airport]:
+    """Rattache à chaque candidat son objet OSM (même code IATA ; contour d'abord —
+    relation, way —, puis le plus proche) et pose `military` d'après ses étiquettes.
+    Un candidat sans objet garde `osm=None`. PURE."""
+    from .overpass import _is_military, haversine_m   # noqa: PLC0415
+    terminals = [p for el in elements
+                 if (el.get("tags") or {}).get("aeroway") == "terminal"
+                 and (p := _pos(el)) is not None]
+    out = []
+    for a in cands:
+        best = None
+        for el in elements:
+            tags = el.get("tags") or {}
+            if tags.get("aeroway") != "aerodrome":
+                continue
+            codes = {c.strip().upper() for c in (tags.get("iata") or "").split(";")}
+            if a.iata not in codes:
+                continue
+            pos = _pos(el)
+            if pos is None or not tags.get("name"):
+                continue
+            key = (_TYPE_RANK.get(el.get("type"), 3), haversine_m(a.lat, a.lon, *pos))
+            if best is None or key < best[0]:
+                best = (key, el)
+        if best is None:
+            out.append(a)
+            continue
+        el = best[1]
+        center = _pos(el)
+        near = sorted((haversine_m(center[0], center[1], t[0], t[1]), t) for t in terminals)
+        access = near[0][1] if near and near[0][0] <= TERMINAL_RADIUS_M else None
+        out.append(replace(a, osm=el, military=_is_military(el.get("tags") or {}),
+                           access=access))
+    return out
+
+
+def choose(origin: tuple[float, float], matched: list[Airport],
+           drive_minutes: dict[str, float | None]) -> tuple[list[Choice], list[Choice]]:
+    """Choix FINAL et choix abandonnés faute d'objet OSM. La règle est jouée sur tous
+    les candidats ; ceux qu'elle retient sans objet OSM sont abandonnés et la règle se
+    rejoue sur les seuls candidats présents dans OSM. PURE."""
+    first = select_airports(origin, matched, drive_minutes)
+    missing = [c for c in first if c.airport.osm is None]
+    if not missing:
+        return first, []
+    final = select_airports(origin, [a for a in matched if a.osm is not None],
+                            drive_minutes)
+    return final, missing
+
+
+def choice_meta(c: Choice) -> dict:
+    """Ce que la fiche garde de son choix (`completion_meta._airport`)."""
+    return {"reason": c.reason, "iata": c.airport.iata, "type": c.airport.type,
+            "scheduled": True, "drive_min_selection": c.drive_min,
+            "crow_km": c.crow_km, "source": "ourairports"}
+
+
+# ── Moisson (réseau : OSRM + UNE requête Overpass ; aucun appel IA) ──────────
+
+def _drive_minutes(origin: tuple[float, float], cands: list[Airport],
+                   client) -> dict[str, float | None]:
+    """Temps de route vers chaque candidat (une table OSRM) ; None si OSRM muet."""
+    from . import distance   # noqa: PLC0415
+    if not cands:
+        return {}
+    rows = distance._osrm_table(settings.osrm_drive_url, origin,
+                                [a.access or (a.lat, a.lon) for a in cands], client)
+    out: dict[str, float | None] = {}
+    for i, a in enumerate(cands):
+        dur = ((rows or [None] * len(cands))[i] or {}).get("dur_s")
+        out[a.iata] = round(dur / 60.0, 1) if dur else None
+    return out
+
+
+def harvest(origin: tuple[float, float], client, country_lang: str | None = None,
+            *, airports_list: list[Airport] | None = None) -> tuple[list[dict], dict]:
+    """POI `airport` d'un logement selon la règle V2-96, et la trace du choix.
+
+    Lit le fichier local (aucun appel OurAirports), calcule les temps de route des
+    candidats (OSRM), retrouve leurs objets OSM (UNE requête Overpass) puis applique
+    `choose`. LÈVE si Overpass échoue (la catégorie passe en échec, ré-essayable comme
+    toute catégorie, M-18). Les POI rendus ont la forme de la moisson OSM
+    (`source='osm'`, `source_ref`), `completion_meta._airport` porte le motif."""
+    from . import overpass   # noqa: PLC0415
+    all_airports = airports_list if airports_list is not None else load_airports()
+    cands = shortlist(origin, all_airports)
+    trace: dict = {"source": source_header() if airports_list is None else "fourni",
+                   "candidates": [a.iata for a in cands]}
+    if not cands:
+        trace["chosen"] = []
+        return [], trace
+    timeout_s = settings.overpass_timeout_s
+    # Chemin CLI (`python -m enrich.pipeline`) : aucun client fourni — on en ouvre un,
+    # et on le ferme (même règle que `fetch_grouped`). Un client passé n'est pas fermé.
+    owned = client is None
+    if owned:
+        import httpx  # noqa: PLC0415
+        client = httpx.Client(timeout=timeout_s + 10)
+    try:
+        elements = overpass._post_overpass(client, build_osm_query(cands, timeout_s),
+                                           timeout_s=timeout_s)
+        matched = match_osm(cands, elements)
+        drive = _drive_minutes(origin, matched, client)
+    finally:
+        if owned:
+            client.close()
+    final, missing = choose(origin, matched, drive)
+    trace["not_in_osm"] = [{"iata": c.airport.iata, "name": c.airport.name,
+                            "reason": c.reason} for c in missing]
+    trace["military"] = [a.iata for a in matched if a.military]
+    trace["chosen"] = [{"iata": c.airport.iata, "reason": c.reason,
+                        "drive_min": c.drive_min, "crow_km": c.crow_km}
+                       for c in final]
+    pois: list[dict] = []
+    for c in final:
+        p = overpass._element_to_poi(c.airport.osm, origin[0], origin[1], country_lang)
+        if p is None:
+            continue
+        p.pop("_tags", None)
+        meta = choice_meta(c)
+        if c.airport.access:
+            # La fiche se pose à l'aérogare (point OSM) : c'est là que le voyageur va,
+            # et le temps affiché par le guide est celui de la route réelle.
+            p["lat"], p["lon"] = c.airport.access
+            p["crow_m"] = overpass.haversine_m(origin[0], origin[1], *c.airport.access)
+            meta["position"] = "terminal"
+        else:
+            meta["position"] = "aerodrome"
+        p["completion_meta"] = {**(p.get("completion_meta") or {}), "_airport": meta}
+        pois.append(p)
+    return pois, trace

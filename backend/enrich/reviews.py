@@ -500,17 +500,22 @@ _LIST_SQL = """
          LEFT JOIN pois o ON o.property_id = r.property_id AND o.id::text = COALESCE(
              r.evidence #>> '{replacement_existing,poi_id}', r.evidence ->> 'duplicate_of')
     WHERE r.property_id = %(pid)s
+      AND NOT (p.category_code = ANY(%(hidden)s::text[]))
 """
 
 
 def list_reviews(conn, property_id: str, state: str | None = None) -> list[dict]:
     sql = _LIST_SQL + (" AND r.state = %(st)s" if state else "") + " ORDER BY r.id"
-    return _rows(conn, sql, {"pid": property_id, "st": state})
+    # V2-96 : une demande sur une fiche de catégorie masquée (chicha) ne s'affiche pas.
+    return _rows(conn, sql, {"pid": property_id, "st": state,
+                             "hidden": list(settings.hidden_poi_categories())})
 
 
 def pending_count(conn, property_id: str) -> int:
-    return _rows(conn, "SELECT count(*) AS n FROM poi_reviews WHERE property_id = %s "
-                       "AND state = 'pending'", (property_id,))[0]["n"]
+    return _rows(conn, "SELECT count(*) AS n FROM poi_reviews r JOIN pois p "
+                       "ON p.id = r.poi_id WHERE r.property_id = %s "
+                       "AND r.state = 'pending' AND NOT (p.category_code = ANY(%s::text[]))",
+                 (property_id, list(settings.hidden_poi_categories())))[0]["n"]
 
 
 def allowed_actions(r: dict) -> dict[str, bool]:

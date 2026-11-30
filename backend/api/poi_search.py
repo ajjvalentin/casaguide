@@ -31,7 +31,9 @@ def guess_category(osm_key: str | None, osm_type: str | None) -> str:
     (repli 'sight' — jamais d'erreur, le propriétaire ajuste si besoin)."""
     if not osm_key or not osm_type:
         return DEFAULT_CATEGORY
-    return _OSM_TO_CATEGORY.get((osm_key, osm_type), DEFAULT_CATEGORY)
+    code = _OSM_TO_CATEGORY.get((osm_key, osm_type), DEFAULT_CATEGORY)
+    # V2-96 : jamais une catégorie masquée (chicha) — le propriétaire choisit.
+    return DEFAULT_CATEGORY if code in settings.hidden_poi_categories() else code
 
 
 # Horodatage du dernier appel Nominatim (politesse à l'échelle du process).

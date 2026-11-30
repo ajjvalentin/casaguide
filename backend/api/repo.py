@@ -14,6 +14,7 @@ import json
 from typing import Any
 
 from enrich.journal import acting
+from enrich.settings import settings as _enrich_settings
 from enrich.locks import EDITABLE_FIELDS
 
 # Colonnes publiques d'un logement (jamais de secrets ici)
@@ -1024,14 +1025,30 @@ def reorder_media(conn, property_id: str, ordered_ids: list[str]) -> int:
     return n
 
 
+# ── Catégories masquées (V2-96) ──────────────────────────────────────────────
+
+def hidden_categories() -> list[str]:
+    """Catégories de POI supprimées du produit (V2-96 : `shisha` tant que
+    `CASAGUIDE_SHISHA_ENABLED=0`). Leurs fiches restent en base, INTOUCHÉES ; aucune
+    lecture d'affichage (guides, espace propriétaire, compteurs) ne les rend. Source
+    unique : `enrich.settings.hidden_poi_categories`."""
+    return list(_enrich_settings.hidden_poi_categories())
+
+
+# Fragment SQL : à composer avec `hidden_categories()` en paramètre (liste vide = rien).
+_NOT_HIDDEN = " AND NOT (p.category_code = ANY(%s::text[]))"
+
+
 # ── Catégories POI (catalogue pour l'ajout manuel, M-22) ─────────────────────
 
 def list_categories(conn) -> list[dict]:
     """Catalogue des catégories POI (code, chapitre, libellés, couleur, icône)
-    pour le sélecteur de l'ajout manuel. Ordonné par chapitre puis code."""
+    pour le sélecteur de l'ajout manuel. Ordonné par chapitre puis code. Sans les
+    catégories masquées (V2-96)."""
     return conn.execute(
         "SELECT code, chapter, name_i18n, map_color, icon "
-        "FROM poi_categories ORDER BY chapter, code"
+        "FROM poi_categories WHERE NOT (code = ANY(%s::text[])) ORDER BY chapter, code",
+        (hidden_categories(),)
     ).fetchall()
 
 
@@ -1052,7 +1069,7 @@ _POI_SELECT = (
     # V2-95 : suivi par la source (mention « N'est plus suivi par sa source »).
     "p.source_state, p.last_checked_at "
     "FROM pois p JOIN poi_categories c ON c.code = p.category_code "
-    "WHERE p.property_id = %s")
+    "WHERE p.property_id = %s" + _NOT_HIDDEN)
 
 
 def list_pois(conn, property_id: str, status: str | None) -> list[dict]:
@@ -1062,7 +1079,7 @@ def list_pois(conn, property_id: str, status: str | None) -> list[dict]:
     de chapitre du seed : l'écran de validation regroupe et colore les POI comme
     le guide voyageur, sans second appel. Données owner-side (aucun secret)."""
     q = _POI_SELECT
-    params: list[Any] = [property_id]
+    params: list[Any] = [property_id, hidden_categories()]
     if status:
         q += " AND p.status = %s"
         params.append(status)
@@ -1074,11 +1091,14 @@ def get_poi_full(conn, property_id: str, poi_id: str) -> dict | None:
     """Relit un POI unique dans la même projection que `list_pois` (pour renvoyer
     le POI fraîchement créé au front, prêt à afficher, M-22)."""
     return conn.execute(_POI_SELECT + " AND p.id = %s",
-                        [property_id, poi_id]).fetchone()
+                        [property_id, hidden_categories(), poi_id]).fetchone()
 
 
 def poi_category_exists(conn, code: str) -> bool:
-    """Vrai si `code` est une catégorie POI connue (validation avant création)."""
+    """Vrai si `code` est une catégorie POI connue et offerte (validation avant
+    création ; une catégorie masquée, V2-96, n'est plus offerte)."""
+    if code in hidden_categories():
+        return False
     return conn.execute("SELECT 1 FROM poi_categories WHERE code = %s",
                         (code,)).fetchone() is not None
 
@@ -1130,9 +1150,9 @@ def property_stats(conn, property_id: str) -> dict:
         (property_id,),
     ).fetchone()
     rows = conn.execute(
-        "SELECT status, count(*) AS n FROM pois WHERE property_id = %s "
-        "GROUP BY status",
-        (property_id,),
+        "SELECT status, count(*) AS n FROM pois p WHERE property_id = %s"
+        + _NOT_HIDDEN + " GROUP BY status",
+        (property_id, hidden_categories()),
     ).fetchall()
     by_status = {r["status"]: r["n"] for r in rows}
     total = sec["total"] or 0
@@ -1149,8 +1169,9 @@ def property_stats(conn, property_id: str) -> dict:
         "pois_rejected": by_status.get("rejected", 0),
         # V2-95 : demandes de la file de validation en attente (compteur de la carte).
         "reviews_pending": conn.execute(
-            "SELECT count(*) AS n FROM poi_reviews WHERE property_id = %s "
-            "AND state = 'pending'", (property_id,)).fetchone()["n"],
+            "SELECT count(*) AS n FROM poi_reviews r JOIN pois p ON p.id = r.poi_id "
+            "WHERE r.property_id = %s AND r.state = 'pending'" + _NOT_HIDDEN,
+            (property_id, hidden_categories())).fetchone()["n"],
     }
 
 
@@ -1187,9 +1208,10 @@ def journey_facts(conn, property_ids: list[str]) -> dict[str, dict]:
         f["wifi_present"] = bool(r["wf"])
     # POI par statut (l'enrichissement a-t-il produit des lieux ? reste-t-il à valider ?).
     for r in conn.execute(
-        """SELECT property_id, status, count(*) AS n FROM pois
-           WHERE property_id = ANY(%s::uuid[]) GROUP BY property_id, status""",
-        (property_ids,),
+        """SELECT property_id, status, count(*) AS n FROM pois p
+           WHERE property_id = ANY(%s::uuid[])""" + _NOT_HIDDEN + """
+           GROUP BY property_id, status""",
+        (property_ids, hidden_categories()),
     ).fetchall():
         facts[str(r["property_id"])]["poi_counts"][r["status"]] = r["n"]
     # Envois du guide (tout kind/origin — l'étape 7 est franchie dès le premier).
@@ -1720,11 +1742,12 @@ def guide_pois(conn, property_id: str) -> list[dict]:
                   jsonb_exists(p.completion_meta, '_sells_tobacco') AS sells_tobacco_tag
            FROM pois p
            JOIN poi_categories c ON c.code = p.category_code
-           WHERE p.property_id = %s AND p.status IN ('approved', 'edited')
+           WHERE p.property_id = %s AND p.status IN ('approved', 'edited')"""
+        + _NOT_HIDDEN + """
            ORDER BY p.category_code,
                     (p.owner_comment IS NOT NULL AND p.owner_comment <> '') DESC,
                     p.dist_walk_m NULLS LAST, p.name""",
-        (property_id,),
+        (property_id, hidden_categories()),
     ).fetchall()
 
 
@@ -1850,8 +1873,9 @@ def guide_poi_translations(conn, property_id: str, lang: str) -> dict:
            FROM poi_translations pt
            JOIN pois p ON p.id = pt.poi_id
            WHERE p.property_id = %s AND pt.lang = %s
-             AND p.status IN ('approved', 'edited') AND pt.is_stale = FALSE""",
-        (property_id, lang),
+             AND p.status IN ('approved', 'edited') AND pt.is_stale = FALSE"""
+        + _NOT_HIDDEN,
+        (property_id, lang, hidden_categories()),
     ).fetchall()
     return {str(r["poi_id"]): {"description_md": r["description_md"],
                                "owner_comment": r["owner_comment"]}
@@ -1887,8 +1911,8 @@ def translation_status(conn, property_id: str, langs: list[str]) -> dict:
         (property_id,)).fetchone()["n"]
     poi_total = conn.execute(
         f"""SELECT count(*) AS n FROM pois p WHERE p.property_id = %s
-              AND p.status IN ('approved', 'edited') AND {_POI_HAS_TEXT}""",
-        (property_id,)).fetchone()["n"]
+              AND p.status IN ('approved', 'edited') AND {_POI_HAS_TEXT}""" + _NOT_HIDDEN,
+        (property_id, hidden_categories())).fetchone()["n"]
     total = sec_total + poi_total
 
     per_lang: dict[str, dict] = {}
@@ -1909,8 +1933,8 @@ def translation_status(conn, property_id: str, langs: list[str]) -> dict:
                 JOIN pois p ON p.id = pt.poi_id
                 WHERE p.property_id = %s AND pt.lang = %s
                   AND p.status IN ('approved', 'edited') AND {_POI_HAS_TEXT}
-                  AND pt.is_stale = FALSE""",
-            (property_id, lang)).fetchone()["n"]
+                  AND pt.is_stale = FALSE""" + _NOT_HIDDEN,
+            (property_id, lang, hidden_categories())).fetchone()["n"]
         per_lang[lang] = {"fresh": fresh, "stale": total - fresh}
     outdated = sum(v["stale"] for v in per_lang.values())
     return {"langs": per_lang, "total": total, "outdated": outdated,

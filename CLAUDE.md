@@ -1334,6 +1334,31 @@ exposé, peer auth).
   vétérinaire hors catégorie `veterinary`) ; aéroports limités aux aérodromes
   publics/IATA (pas de bases militaires ni d'aéroclubs). Toute nouvelle
   catégorie doit être ajoutée à `CATEGORY_TAGS` (les sélecteurs en dérivent).
+- **Aéroports : PROCHE ≠ UTILE (V2-96)** : la règle « les 3 aérodromes les plus proches »
+  (V2-44) servait à La Zenia six terrains inutiles (bases militaires, aéroclubs, l'ancien
+  San Javier). Un aéroport n'est plus proposé que s'il a des **vols réguliers** selon
+  OurAirports (domaine public, sans garantie), lu dans le fichier VERSIONNÉ
+  `ops/data/airports.csv` (rafraîchi par `ops/airports_refresh.py`, `--dry-run` ; jamais
+  d'appel OurAirports en génération). Règle PURE `enrich/airports.select_airports` :
+  principal (grand le plus rapide ≤ 250 km, sinon moyen), second (grand ≤ 1,3 ×),
+  régional (≤ 60 min), repli (≤ 400 km), trois au plus, motif dans
+  `completion_meta._airport`. Fiche OSM retrouvée par code IATA (UNE requête Overpass) ;
+  absente d'OSM ⇒ abandonnée et journalisée, jamais une position inventée. Temps de route
+  vers l'**aérogare** OSM : le centre d'un aérodrome tombe sur les pistes (Alicante : 74 min
+  vers le centre, 50 vers l'aérogare). Le juge ne peut pas rejeter le principal. Guides
+  propriétaires existants : demande `criteria` `airport_no_scheduled` ; guides voyageur
+  figés. Le réel contredit l'intuition : depuis La Zenia, Murcie (44 min) passe devant
+  Alicante (50). Leçon générale : mesurer le temps réel avant d'écrire l'attendu d'un test.
+  Détail : `docs/aeroports.md`.
+- **Rubrique chicha suspendue (V2-96)** : `CASAGUIDE_SHISHA_ENABLED` (défaut 0) est la
+  SEULE source de vérité ; à 0, passe web coupée, catégorie `shisha` filtrée à la LECTURE
+  partout (`api/repo.hidden_categories`, `refresh`, `reviews`), données intouchées, aucune
+  revérification ni demande ; à 1, tout revient. Toute nouvelle lecture de POI côté API
+  doit passer le filtre `_NOT_HIDDEN`. Détail : `docs/ops.md` § 7.
+- **`el.get("lon") or …` perd la longitude 0,0 (constat V2-96)** : un élément au méridien
+  de Greenwich exactement tombe sur le repli `center` (souvent absent ⇒ position perdue).
+  Corrigé dans `enrich/airports._pos` (`is None`) ; le même motif subsiste dans
+  `enrich/overpass.py` (lignes `plat/plon`, `_element_to_poi`) — non traité.
 - Perf Overpass : `overpass.fetch_grouped` regroupe les catégories par palier de
   rayon (`_RADIUS_BUCKETS`) en ~5 requêtes au lieu de ~25, puis re-filtre chaque
   catégorie à son rayon exact du seed. Un échec de palier marque toutes ses

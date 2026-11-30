@@ -849,12 +849,14 @@ def test_vape_and_cbd_shops_are_not_tobacconists_but_the_network_prevails():
     assert m("tobacco", {"shop": "tobacco", "name": "Radikas"})
 
 
-def test_pure_shisha_leaves_the_bar_category_mixed_stays_with_its_chip():
+def test_pure_shisha_leaves_the_bar_category_mixed_stays_with_its_chip(monkeypatch):
     """V2-77c — trois shisha bars occupaient trois des SIX places de « bar » à Adeje : ni
     le même usage, ni le même public. Un lieu PUREMENT chicha part donc dans sa rubrique ;
     un bar MIXTE (cocktails + chicha) reste un bar, avec sa puce — seul cas où elle sert.
     GARDE-FOU : on ne sort de « bar » QUE ce que la requête `shisha` sait retrouver, sinon
     le lieu serait rejeté d'un côté sans jamais être moissonné de l'autre (il disparaîtrait)."""
+    # V2-96 : comportement de la rubrique ACTIVE (réglage à 1).
+    monkeypatch.setattr(settings, "shisha_enabled", True)
     m, st = overpass.category_matches, overpass._norm_subtype
     for tags in ({"amenity": "hookah_lounge", "name": "Ayune"},
                  {"amenity": "bar", "cuisine": "shisha", "name": "Hayal"},

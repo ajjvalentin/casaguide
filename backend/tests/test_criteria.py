@@ -313,3 +313,34 @@ def test_dry_run_writes_nothing_including_source_tags(conn, prop):
     for k in ("criteria", "requalified", "rematch_searches", "reviews_opened",
               "reviews_opened_by_reason", "checked"):
         assert dry.steps()[k] == real.steps()[k], k
+
+
+# ── V2-96 : aéroport sans vols réguliers dans un guide propriétaire existant ──
+
+SION = {"name": "Aéroport de Sion", "aeroway": "aerodrome", "iata": "SIR"}
+
+
+def test_existing_unscheduled_airport_opens_one_criteria_request(conn, prop, owner):
+    """Sion (SIR) n'a pas de vols réguliers selon OurAirports : la fiche d'un guide
+    propriétaire existant ouvre UNE demande `criteria`, règle `airport_no_scheduled`
+    (libellé « Cet aéroport n'a pas de vols réguliers. ») ; un guide voyageur, lui, est
+    figé (hors périmètre de la revérification)."""
+    from tests.test_refresh import _property
+    poi = _poi(conn, prop, category_code="airport", name="Aéroport de Sion")
+    _set_prev(conn, poi, SION)                      # relevé d'hier = relevé du jour
+    osm = FakeOSM({_ref(conn, poi): _ans(conn, poi, SION)})
+    judge = FakeJudge(REMOVE_99)
+    rep = _run(conn, prop, osm, ask=judge)
+    rep2 = _run(conn, prop, osm, ask=judge)
+    rv = _reviews(conn, poi)
+    assert rep.reviews_opened_by_reason == {"criteria": 1} and rep2.reviews_opened == 0
+    assert len(rv) == 1 and rv[0]["reason"] == "criteria" and rv[0]["state"] == "pending"
+    assert rv[0]["evidence"]["criteria"]["rule"] == "airport_no_scheduled"
+    assert judge.calls == [] and _row(conn, poi)["status"] == "approved"
+    listed = reviews.list_reviews(conn, prop)
+    # Ce que l'écran « À vérifier » reçoit (`routers/reviews` → `criteria_rule`).
+    assert [(r["evidence"] or {}).get("criteria", {}).get("rule")
+            for r in listed if str(r["poi_id"]) == poi] == ["airport_no_scheduled"]
+
+    guest = _property(owner, guest_guide=True)
+    assert guest not in refresh.due_properties(conn, property_id=guest)

@@ -523,9 +523,11 @@ _TOBACCONIST_RE = re.compile(
 # distances (dans le pipeline). Un aéroport de vacances utile est l'un des rares
 # hubs les plus proches — pas les 8 aérodromes du rayon (benchmark : 7 aéroports,
 # dont Ostende à 132 min). NULL/absent = pas de cap dédié (plafond général de 8).
-NEAREST_BY_TRAVEL: dict[str, int] = {"airport": 3,
-                                     # V2-89 : dépannage et boutique spécialisée — 4 au plus.
-                                     "tobacco": 4, "tobacco_shop": 4}
+# V2-96 : l'aéroport n'y est PLUS — sa sélection suit la règle « vols réguliers »
+# (`enrich/airports.select_airports`), pas la proximité.
+NEAREST_BY_TRAVEL: dict[str, int] = {
+    # V2-89 : dépannage et boutique spécialisée — 4 au plus.
+    "tobacco": 4, "tobacco_shop": 4}
 
 # V2-88/89 — pays à RÉSEAU LICENCIÉ du tabac (estanco ES, tabaccheria IT, bureau de tabac
 # FR, tabacaria PT, Trafik AT). SOURCE UNIQUE (réexportée par `claude_enrich`) : la rubrique
@@ -598,7 +600,9 @@ CATEGORY_TARGETS: dict[str, CategoryTarget] = {
     "hospital":        CategoryTarget(1, 45),
     "post_office":     CategoryTarget(1, 20),
     "train_station":   CategoryTarget(1, 45),
-    "airport":         CategoryTarget(1, 45),
+    # V2-96 : aucun plafond de trajet — la règle `airports.select_airports` décide
+    # (principal jusqu'à 250 km, régional ≤ 60 min, repli 400 km).
+    "airport":         CategoryTarget(1, None),
     "veterinary":      CategoryTarget(1, 20),
     # Minimum 2
     "pharmacy":        CategoryTarget(2, 20),
@@ -713,18 +717,25 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
 
 # ── Contrôle de cohérence catégorie / tags (M-01) ────────────────────────────
 
+def _is_military(tags: dict) -> bool:
+    """Signe MILITAIRE sur un aérodrome (V2-44) : `military=*`,
+    `aerodrome:type=military`, `landuse=military`."""
+    return bool(tags.get("military")
+                or tags.get("aerodrome:type") == "military"
+                or tags.get("landuse") == "military")
+
+
 def _is_public_airport(tags: dict) -> bool:
-    """Vrai pour un aéroport CIVIL COMMERCIAL (V2-44, resserré). Proxy retenu :
-    présence d'un tag `iata` (code commercial). On EXCLUT d'abord tout signe
-    MILITAIRE (`military=*`, `aerodrome:type=military`, `landuse=military`) — une
-    base à usage mixte peut porter un IATA mais n'a rien à faire dans un guide de
-    vacances. Un aérodrome sans IATA (aéroclub, altiport, base) est écarté. Motif :
-    benchmark Op de Boerderie (7 aéroports dont 2 bases militaires, Ostende à 132 min)."""
-    if (tags.get("military")
-            or tags.get("aerodrome:type") == "military"
-            or tags.get("landuse") == "military"):
+    """Vrai pour un aéroport UTILE au voyageur (V2-96) : non militaire (V2-44) ET dont
+    le code IATA désigne, selon OurAirports, un aéroport à VOLS RÉGULIERS
+    (`airports.has_scheduled_service`). Un altiport, un aéroclub, un terrain à code
+    IATA sans ligne régulière (Sion, Megève, Aoste au 30/11/2026) est écarté.
+    Historique : V2-44 se contentait de la présence d'un code IATA — « proche » n'est
+    pas « utile » (guide d'Ardon : Sion, Megève, Aoste ; pas Genève)."""
+    if _is_military(tags):
         return False
-    return bool(tags.get("iata"))
+    from . import airports   # noqa: PLC0415 — airports importe overpass
+    return airports.has_scheduled_service(tags.get("iata"))
 
 
 def _is_disqualified(category: str, tags: dict) -> bool:
@@ -753,6 +764,13 @@ def _is_disqualified(category: str, tags: dict) -> bool:
     # sinon il occupe les places des bars classiques (constat Adeje : 3 sur 6). Un bar
     # MIXTE (cocktails + chicha) reste ici, avec sa puce : c'est bien un bar.
     if category == "bar" and _shisha_is_exclusive(tags):
+        return True
+    # V2-96 : rubrique chicha SUSPENDUE (`CASAGUIDE_SHISHA_ENABLED=0`). Le nom seul ne
+    # faisait pas sortir de « bar » (V2-77c) pour qu'un « Shisha Lounge » sans tag ne
+    # disparaisse pas du guide ; la rubrique étant suspendue, ce lieu ne doit plus y
+    # retomber. Un bar MIXTE par ses tags (`cuisine=cocktail;shisha`) reste un bar.
+    if category == "bar" and _shisha_suspended() and _is_shisha(tags) \
+            and not _shisha_mixed_by_tags(tags):
         return True
     # Un vrai marché hebdomadaire n'a pas de tag `shop` (minimarket, commerce…).
     if category == "market" and "shop" in tags:
@@ -877,7 +895,8 @@ def category_matches(category: str, tags: dict, country_code: str | None = None)
 def category_mismatch(category: str, tags: dict, country_code: str | None = None) -> str | None:
     """Règle qui écarte l'élément de la catégorie (V2-94b, pour le propriétaire), ou None
     s'il y correspond : `no_category_tag` (aucune étiquette positive), `disqualified`
-    (étiquette disqualifiante), `airport_not_public` (ni IATA ni aéroport public),
+    (étiquette disqualifiante), `airport_not_public` (aérodrome militaire),
+    `airport_no_scheduled` (V2-96 : aéroport sans vols réguliers selon OurAirports),
     `specific_rule` (règle propre à la catégorie : tabac, CBD…)."""
     if category_matches(category, tags, country_code):
         return None
@@ -889,7 +908,8 @@ def category_mismatch(category: str, tags: dict, country_code: str | None = None
     if _is_disqualified(category, tags):
         return "disqualified"
     if category == "airport" and not _is_public_airport(tags):
-        return "airport_not_public"
+        # V2-96 : militaire = « pas ouvert au public » ; sinon, pas de vols réguliers.
+        return "airport_not_public" if _is_military(tags) else "airport_no_scheduled"
     return "specific_rule"
 
 
@@ -1626,6 +1646,21 @@ def _shisha_is_exclusive(tags: dict) -> bool:
     # lieu par son nom, si bien qu'un « Shisha Lounge » sans tag disparaîtrait du guide
     # (rejeté de `bar`, jamais moissonné en `shisha`). Il reste donc un bar — avec sa puce.
     return False
+
+
+def _shisha_suspended() -> bool:
+    """Vrai tant que la rubrique chicha est suspendue (V2-96, réglage à 0)."""
+    return not settings.shisha_enabled
+
+
+def _shisha_mixed_by_tags(tags: dict) -> bool:
+    """Bar qui PROPOSE la chicha parmi d'autres offres, d'après ses tags
+    (`cuisine=cocktail;shisha`, `shisha=yes` sans autre indice). PUR."""
+    for key in ("cuisine", "smoking"):
+        vals = {v.strip().lower() for v in (tags.get(key) or "").split(";") if v.strip()}
+        if vals & _SHISHA_VALUES and vals - _SHISHA_VALUES:
+            return True
+    return tags.get("shisha") == "yes" and not _SHISHA_NAME_RE.search(tags.get("name") or "")
 
 
 def _is_shisha(tags: dict) -> bool:

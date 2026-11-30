@@ -1651,18 +1651,18 @@ def _no_mirrors():
     return orig
 
 
-def test_dedup_merges_duplicate_airports_at_suggestion(property_id):
-    """V2-40 bout-en-bout : OSM porte l'aéroport d'Alicante en DEUX éléments
-    (« (ALC) » loin + « Miguel Hernández » proche) → UN SEUL POI suggéré (le plus
-    proche survit, cas 52 vs 72), et le résumé + le journal comptent le doublon
-    fusionné. Plus jamais deux Alicante à approuver."""
+def test_two_osm_elements_of_one_iata_give_one_airport(property_id):
+    """V2-40 → V2-96 : OSM porte l'aéroport d'Alicante en DEUX éléments (« (ALC) » +
+    « Miguel Hernández », même code IATA). La règle V2-96 retient UN aéroport par code
+    IATA : une seule fiche, l'élément le plus proche du point de la source (OurAirports).
+    Murcie (RMU) n'a pas d'objet OSM dans ce faux : abandonné, et le journal le dit."""
     orig = _no_mirrors()
     orig_backoff = settings.overpass_backoff_s
     settings.overpass_backoff_s = 0
-    miguel = {"type": "node", "id": 1001, "lat": 38.05, "lon": -0.66,   # proche
+    miguel = {"type": "node", "id": 1001, "lat": 38.05, "lon": -0.66,
               "tags": {"name": "Aeropuerto de Alicante-Elche Miguel Hernández",
                        "aeroway": "aerodrome", "iata": "ALC"}}
-    alc = {"type": "node", "id": 1002, "lat": 38.50, "lon": -0.55,      # loin
+    alc = {"type": "node", "id": 1002, "lat": 38.2830, "lon": -0.5590,   # ≈ source
            "tags": {"name": "Aeropuerto de Alicante-Elche (ALC)",
                     "aeroway": "aerodrome", "iata": "ALC"}}
 
@@ -1681,25 +1681,26 @@ def test_dedup_merges_duplicate_airports_at_suggestion(property_id):
 
     try:
         with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-            summary = pipeline.run(property_id, use_claude=False,
-                                   only_categories={"airport"},
-                                   http_client=client,
-                                   anthropic_client=FakeAnthropic())
+            pipeline.run(property_id, use_claude=False, only_categories={"airport"},
+                         http_client=client, anthropic_client=FakeAnthropic())
     finally:
         settings.overpass_mirrors = orig
         settings.overpass_backoff_s = orig_backoff
 
-    assert summary["duplicates_merged"] >= 1               # compté dans le résumé
     with psycopg.connect(settings.db_dsn, row_factory=psycopg.rows.dict_row) as conn:
         rows = conn.execute(
-            "SELECT name, drive_min FROM pois WHERE property_id=%s "
+            "SELECT name, source_ref, completion_meta FROM pois WHERE property_id=%s "
             "AND category_code='airport'", (property_id,)).fetchall()
         job = conn.execute(
             "SELECT steps FROM enrichment_jobs WHERE property_id=%s "
             "ORDER BY started_at DESC LIMIT 1", (property_id,)).fetchone()
-    assert len(rows) == 1                                  # un seul aéroport (fusionné)
-    assert "Miguel" in rows[0]["name"]                     # le plus proche a survécu
-    assert job["steps"]["overpass"]["duplicates_merged"] >= 1   # journal de la passe
+    assert len(rows) == 1
+    assert rows[0]["source_ref"] == "node/1002"
+    assert rows[0]["completion_meta"]["_airport"]["iata"] == "ALC"
+    step = job["steps"]["airports"]
+    # Le faux OSRM rend ~10 min partout : Almería (LEI) passe aussi pour régional.
+    assert {m["iata"] for m in step["not_in_osm"]} == {"RMU", "LEI"}
+    assert [c["iata"] for c in step["chosen"]] == ["ALC"]
 
 
 def test_bucket_timeout_airport_is_longer():
@@ -2022,27 +2023,37 @@ def test_describe_failure_is_best_effort_job_stays_done(property_id, http_client
         assert resto["description_md"] is None
 
 
-# ── V2-44 : aéroports civils, capés aux 3 plus proches en temps de trajet ─────
+# ── V2-96 : aéroports UTILES (vols réguliers), raccord au pipeline ───────────
 
-def test_airport_capped_to_three_nearest_civil(property_id):
-    """5 aéroports CIVILS (avec IATA) + 1 base militaire → la base est exclue et on
-    ne garde que les 3 civils les plus proches EN TEMPS DE TRAJET (benchmark : 7
-    aéroports dont Ostende à 132 min)."""
+def test_pipeline_airports_follow_scheduled_rule(property_id):
+    """Orihuela Costa, objets OSM factices pour les candidats du VRAI fichier réduit :
+    Murcie (RMU) et Alicante (ALC) — grands, vols réguliers — sont retenus (principal,
+    second) ; la base militaire de San Javier (MJV, IATA, OSM `military`) et Valence,
+    trop loin pour le ratio, ne le sont pas. Chaque fiche reste une fiche OSM
+    (`source_ref`) et porte son motif ; la fiche se pose à l'aérogare OSM."""
     orig = _no_mirrors()
     orig_backoff = settings.overpass_backoff_s
     settings.overpass_backoff_s = 0
 
-    def apt(id_, name, dlat, **extra):
-        return {"type": "node", "id": id_, "lat": PROP_LAT + dlat, "lon": PROP_LON,
-                "tags": {"name": name, "aeroway": "aerodrome", **extra}}
+    def apt(id_, iata, name, lat, lon, **extra):
+        return {"type": "way", "id": id_, "center": {"lat": lat, "lon": lon},
+                "tags": {"name": name, "aeroway": "aerodrome", "iata": iata, **extra}}
 
-    # Croissants en distance (≈ 10, 20, 30, 40, 50 km). La base est plus PROCHE (5 km)
-    # mais militaire → exclue quand même.
-    civils = [apt(1, "Alpha", 0.090, iata="AAA"), apt(2, "Bravo", 0.180, iata="BBB"),
-              apt(3, "Charlie", 0.270, iata="CCC"), apt(4, "Delta", 0.360, iata="DDD"),
-              apt(5, "Echo", 0.450, iata="EEE")]
-    military = apt(6, "Vliegbasis Woensdrecht", 0.050, military="airfield")
-    els = civils + [military]
+    els = [apt(1, "RMU", "Aeropuerto Internacional de la Región de Murcia",
+               37.8030, -1.1250),
+           apt(2, "ALC", "Aeropuerto de Alicante-Elche Miguel Hernández", 38.2822, -0.5582),
+           apt(3, "VLC", "Aeropuerto de Valencia", 39.4893, -0.4816),
+           apt(4, "MJV", "Base Aérea de San Javier", 37.7750, -0.8124, military="airfield"),
+           {"type": "way", "id": 9, "center": {"lat": 38.2856, "lon": -0.5612},
+            "tags": {"aeroway": "terminal", "name": "Terminal"}}]
+    # Temps de route factices PAR destination (lat arrondie) : RMU 43, ALC 53, VLC 155.
+    minutes = {37.80: 43, 38.29: 53, 38.28: 74, 39.49: 155}
+
+    def osrm(url):
+        coords = url.split("/table/v1/driving/")[1].split("?")[0].split(";")[1:]
+        durs = [60.0 * minutes.get(round(float(c.split(",")[1]), 2), 200) for c in coords]
+        return {"code": "Ok", "durations": [[0] + durs],
+                "distances": [[0] + [1000.0 * d / 60 for d in durs]]}
 
     def handler(request):
         url = str(request.url)
@@ -2053,25 +2064,30 @@ def test_airport_capped_to_three_nearest_civil(property_id):
             return httpx.Response(200, json={
                 "elements": els if '"aeroway"="aerodrome"' in body else []})
         if "/table/v1/" in url:
-            return httpx.Response(200, json=_osrm_payload(url))
+            return httpx.Response(200, json=osrm(url))
         return httpx.Response(404)
 
     try:
         with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-            summary = pipeline.run(property_id, use_claude=False,
-                                   only_categories={"airport"}, http_client=client,
-                                   anthropic_client=FakeAnthropic())
+            pipeline.run(property_id, use_claude=False, only_categories={"airport"},
+                         http_client=client, anthropic_client=FakeAnthropic())
     finally:
         settings.overpass_mirrors = orig
         settings.overpass_backoff_s = orig_backoff
 
-    assert summary["pois"] == 3
     with psycopg.connect(settings.db_dsn, row_factory=psycopg.rows.dict_row) as conn:
-        names = [r["name"] for r in conn.execute(
-            "SELECT name FROM pois WHERE property_id=%s AND category_code='airport' "
-            "ORDER BY drive_min", (property_id,)).fetchall()]
-    # Militaire exclu ; les 3 civils les plus proches seulement.
-    assert names == ["Alpha", "Bravo", "Charlie"]
+        rows = conn.execute(
+            "SELECT name, source, source_ref, drive_min, ST_Y(geom) AS lat, "
+            "completion_meta->'_airport' AS a FROM pois WHERE property_id=%s "
+            "AND category_code='airport' ORDER BY drive_min", (property_id,)).fetchall()
+    got = [(r["a"]["iata"], r["a"]["reason"]) for r in rows]
+    assert got == [("RMU", "principal"), ("ALC", "second")]
+    assert all(r["source"] == "osm" for r in rows)
+    assert [r["source_ref"] for r in rows] == ["way/1", "way/2"]
+    alc = rows[1]
+    assert alc["a"]["position"] == "terminal" and abs(alc["lat"] - 38.2856) < 1e-6
+    assert alc["drive_min"] == 53                 # le temps vers l'aérogare, pas la piste
+    assert rows[0]["a"]["position"] == "aerodrome"
 
 
 # ── V2-44 : catégories sans résultat signalées (résumé + steps) ──────────────
@@ -4463,3 +4479,58 @@ def test_market_twin_rules():
     assert ce.single_weekday_from_hours("Fr 08:00-14:00") == 5
     assert ce.single_weekday_from_hours("Mo-Sa 08:00-12:00") is None
     assert ce.single_weekday_from_hours("Tu,Sa 07:00-13:00") is None
+
+
+# ── V2-96 : rubrique chicha suspendue (`CASAGUIDE_SHISHA_ENABLED`) ───────────
+
+@pytest.mark.parametrize("enabled, calls", [(False, 0), (True, 1)])
+def test_shisha_pass_follows_the_setting(monkeypatch, property_id, http_client,
+                                         enabled, calls):
+    """Réglage à 0 (défaut) : la passe `shisha_bars` ne tourne pas — aucun appel IA,
+    aucune ligne `api_costs`, aucune mémoire de secteur lue ni écrite. Réglage à 1 :
+    la passe tourne comme avant V2-96."""
+    from enrich import claude_enrich as ce
+    monkeypatch.setattr(settings, "shisha_enabled", enabled)
+    seen = _stub_web_pass(monkeypatch)
+    memory = []
+    orig_get = pipeline.db.get_area_fact
+
+    def spy_get(conn, cc, city, fact_type, *a, **k):
+        memory.append(fact_type)
+        return orig_get(conn, cc, city, fact_type, *a, **k)
+    monkeypatch.setattr(pipeline.db, "get_area_fact", spy_get)
+    pipeline.run(property_id, use_claude=True, only_categories={"bar"},
+                 http_client=http_client, anthropic_client=FakeAnthropic())
+    assert seen["shisha"] == calls
+    with psycopg.connect(settings.db_dsn) as conn:
+        n = conn.execute("SELECT count(*) FROM api_costs WHERE property_id=%s "
+                         "AND operation='shisha_bars'", (property_id,)).fetchone()[0]
+        fact = conn.execute("SELECT count(*) FROM area_facts WHERE country_code='ES' "
+                            "AND fact_type=%s", (ce.SHISHA_FACT_TYPE,)).fetchone()[0]
+    assert n == 0                       # le faux `fetch` ne coûte rien, même à 1
+    if not enabled:
+        assert ce.SHISHA_FACT_TYPE not in memory and fact == 0
+
+
+def test_osm_shisha_bar_never_falls_back_into_bar():
+    """Un bar à chicha d'OSM reste reconnu (`_is_shisha`) et n'entre pas dans « Bar »,
+    réglage à 0 comme à 1 ; un cocktail bar qui propose aussi la chicha reste un bar."""
+    pure = [{"amenity": "bar", "cuisine": "shisha", "name": "Lounge"},
+            {"amenity": "bar", "name": "Shisha Lounge Zenia"},
+            {"amenity": "hookah_lounge", "name": "Nargile"}]
+    for tags in pure:
+        assert overpass._is_shisha(tags)
+        assert not overpass.category_matches("bar", tags, "ES"), tags
+    mixed = {"amenity": "bar", "cuisine": "cocktail;shisha", "name": "Mojito"}
+    assert overpass.category_matches("bar", mixed, "ES")
+    assert "shisha" in settings.hidden_poi_categories()        # défaut : suspendue
+
+
+def test_shisha_name_only_bar_back_in_bar_when_enabled(monkeypatch):
+    """Réglage à 1 : comportement d'avant V2-96 — le nom seul laisse le lieu en « Bar »
+    (V2-77c), les tags purs l'envoient dans `shisha`."""
+    monkeypatch.setattr(settings, "shisha_enabled", True)
+    assert overpass.category_matches("bar", {"amenity": "bar", "name": "Shisha Lounge"}, "ES")
+    assert not overpass.category_matches("bar", {"amenity": "bar", "cuisine": "shisha",
+                                                 "name": "Lounge"}, "ES")
+    assert settings.hidden_poi_categories() == ()

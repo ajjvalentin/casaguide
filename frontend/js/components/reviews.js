@@ -46,6 +46,8 @@ export function reviewFinding(rv) {
 // (`specific_rule` est trop générale pour une phrase utile ; une règle future aussi).
 export const CRITERIA_RULE_TEXT = {
   airport_not_public: "Ce n'est pas un aéroport ouvert au public.",
+  // V2-96 : un aéroport est retenu s'il a des vols réguliers (source OurAirports).
+  airport_no_scheduled: "Cet aéroport n'a pas de vols réguliers.",
   no_category_tag: "Sa source ne le classe plus dans cette catégorie.",
   disqualified: "Sa source le décrit comme un autre type de lieu.",
 };

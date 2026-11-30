@@ -367,7 +367,7 @@ def load_pois_for_judge(conn, property_id: str) -> list[dict]:
     déjà arbitrées (jamais le cas d'un guide guest neuf) ne sont pas re-jugées."""
     return conn.execute(
         """SELECT id::text AS id, name, category_code, address, locality,
-                  walk_min, drive_min, source, description_md
+                  walk_min, drive_min, source, description_md, completion_meta
            FROM pois
            WHERE property_id = %s AND status = 'suggested'
            ORDER BY category_code, name""", (property_id,)).fetchall()

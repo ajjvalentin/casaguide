@@ -195,6 +195,28 @@ def finalize_verdicts(pois: list[dict],
     return complete, defaulted
 
 
+# ── Fiches que le juge de tri ne peut PAS écarter (V2-96) ─────────────────────
+
+def protected_reason(poi: dict) -> str | None:
+    """Motif qui interdit au juge de tri d'écarter la fiche, ou None. Aujourd'hui :
+    l'aéroport PRINCIPAL (`completion_meta._airport.reason == 'principal'`) — c'est
+    par lui qu'arrive le voyageur ; aucun verdict ne le retire. PUR."""
+    meta = poi.get("completion_meta") or {}
+    if poi.get("category_code") == "airport" \
+            and (meta.get("_airport") or {}).get("reason") == "principal":
+        return "principal_airport"
+    return None
+
+
+def status_for(poi: dict, verdict: Verdict, threshold: float) -> str:
+    """Statut issu d'un verdict : `rejected` seulement pour un `reject` à confiance ≥
+    seuil ET une fiche non protégée ; sinon `approved`. PUR."""
+    if verdict.verdict == "reject" and verdict.confidence >= threshold \
+            and protected_reason(poi) is None:
+        return "rejected"
+    return "approved"
+
+
 # ── Jugement (l'appel Claude est INJECTÉ → testable sans réseau) ──────────────
 
 def _chunks(seq: list, size: int):

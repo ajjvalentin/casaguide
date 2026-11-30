@@ -28,7 +28,8 @@ from typing import Callable
 import anthropic
 import httpx
 
-from . import claude_enrich, db, dedup, distance, fusion, geocode, judge, overpass, overture
+from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
+               overpass, overture)
 from . import journal, sector
 from .settings import settings
 
@@ -85,12 +86,40 @@ def _check_memory_coherence(conn, job_id: str, summary: dict) -> None:
         _progress(f"  ⚠ incohérence mémoire/coût : {detail}")
 
 
+def _harvest_airports(conn, job_id: str, prop: dict, origin: tuple, http_client,
+                      grouped: dict, failed: dict, harvest: dict) -> None:
+    """Aéroports UTILES (V2-96, `enrich/airports.py`) : règle « vols réguliers » sur le
+    fichier OurAirports local, objets OSM retrouvés par code IATA (UNE requête
+    Overpass). Complète `grouped` / `failed` / `harvest["empty"]` comme une catégorie
+    moissonnée ; la trace du choix va dans `steps.airports`. Un échec Overpass met la
+    catégorie en échec (ré-essai différé M-18), jamais le job."""
+    try:
+        pois, trace = airports.harvest(
+            origin, http_client,
+            country_lang=overpass.country_language(prop.get("country_code")))
+    except Exception as exc:  # noqa: BLE001 — catégorie en échec, ré-essayable
+        msg = overpass._short(overpass.scrub(f"{type(exc).__name__}: {exc}"))
+        failed["airport"] = msg
+        db.job_step(conn, job_id, "airports", {"ok": False, "error": msg})
+        conn.commit()
+        return
+    grouped["airport"] = pois
+    if not pois:
+        harvest.setdefault("empty", []).append("airport")
+    db.job_step(conn, job_id, "airports", {"ok": True, **trace})
+    conn.commit()
+    chosen = ", ".join(f"{c['iata']} ({c['reason']}, {c['drive_min']:.0f} min)"
+                       for c in trace.get("chosen") or []) or "aucun"
+    _progress(f"  ✓ aéroports : {chosen}"
+              + (f" — absents d'OSM : {', '.join(m['iata'] for m in trace['not_in_osm'])}"
+                 if trace.get("not_in_osm") else ""))
+
+
 def _cap_by_travel(code: str, pois: list[dict]) -> list[dict]:
-    """Cape certaines catégories (aéroport, V2-44) aux N plus proches EN TEMPS DE
-    TRAJET, une fois les distances calculées — un aéroport de vacances utile est l'un
-    des rares hubs les plus proches, pas les 8 aérodromes du rayon (benchmark : 7
-    aéroports, Ostende à 132 min). `dedup._travel` = temps de trajet du candidat
-    (repli distance à vol d'oiseau)."""
+    """Cape certaines catégories (`overpass.NEAREST_BY_TRAVEL` : tabac, V2-89) aux N
+    plus proches EN TEMPS DE TRAJET, une fois les distances calculées. L'aéroport n'y
+    est plus (V2-96 : règle « vols réguliers », `enrich/airports.py`).
+    `dedup._travel` = temps de trajet du candidat (repli distance à vol d'oiseau)."""
     cap = overpass.NEAREST_BY_TRAVEL.get(code)
     if cap and len(pois) > cap:
         if code == "tobacco_shop":
@@ -1498,12 +1527,13 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
             summary["cost_cts"] += judge_cost
             for p in pois:
                 v = verdicts[p["id"]]
-                status = ("rejected"
-                          if v.verdict == "reject" and v.confidence >= threshold
-                          else "approved")
-                db.apply_judge_verdict(conn, p["id"], status,
-                                       {"verdict": v.verdict, "confidence": v.confidence,
-                                        "reason": v.reason, "threshold": threshold})
+                # V2-96 : l'aéroport principal ne peut pas être écarté par le juge.
+                status = judge.status_for(p, v, threshold)
+                jmeta = {"verdict": v.verdict, "confidence": v.confidence,
+                         "reason": v.reason, "threshold": threshold}
+                if judge.protected_reason(p):
+                    jmeta["protected"] = judge.protected_reason(p)
+                db.apply_judge_verdict(conn, p["id"], status, jmeta)
                 if status == "rejected":
                     rejected += 1
                 else:
@@ -1633,18 +1663,25 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             # Overpass : une requête par palier de rayon (union de sélecteurs),
             # résultats re-ventilés par catégorie via leurs tags (perf, M-01).
             categories = db.load_categories(conn)
+            hidden = set(settings.hidden_poi_categories())   # V2-96 : chicha supprimée
             wanted = [c for c in categories
                       if (not only_categories or c["code"] in only_categories)
                       and c["code"] not in overpass.CLAUDE_ONLY_CATEGORIES
+                      and c["code"] not in hidden
                       # V2-88 : pas de rubrique tabac hors pays à réseau licencié.
                       and (c["code"] != "tobacco"
                            or claude_enrich.tobacco_rubric_applies(prop.get("country_code")))]
             grouped, failed_categories, harvest = overpass.fetch_grouped(
-                wanted, origin[0], origin[1], client=http_client,
+                [c for c in wanted if c["code"] != "airport"],
+                origin[0], origin[1], client=http_client,
                 # Nom local pour le chauffeur (V2-66) : langue du pays → capture du
                 # nom/adresse en écriture d'origine (JP → name:ja…), non latin uniquement.
                 country_lang=overpass.country_language(prop.get("country_code")),
                 country_code=prop.get("country_code"))     # V2-87 : catégories par pays
+            # V2-96 : l'aéroport suit sa propre règle (vols réguliers, OurAirports local).
+            if any(c["code"] == "airport" for c in wanted):
+                _harvest_airports(conn, job_id, prop, origin, http_client,
+                                  grouped, failed_categories, harvest)
 
             # ── V2-52 volet 1 : acquisition Overture (une seule extraction bbox) ──
             # Décision de sources (benchmark 2026-09-09) : OSM le factuel, Overture le
@@ -1793,11 +1830,15 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # d'OSM ET du web. On dédoublonne le lot (le mieux renseigné survit)
                 # PUIS on retire ce qui double une fiche déjà arbitrée — jamais un
                 # successeur légitime (sentinelle XiaoWu).
-                pois, in_batch = dedup.deduplicate(pois)
+                # V2-96 : les aéroports retenus sont déjà UN par code IATA — la dédup
+                # du lot (noms proches « Aeropuerto de … ») pourrait en fusionner deux.
+                in_batch = 0
+                if code != "airport":
+                    pois, in_batch = dedup.deduplicate(pois)
                 existing = db.existing_pois_for_dedup(conn, property_id, code)
                 pois, vs_existing = dedup.filter_against_existing(pois, existing)
                 summary["duplicates_merged"] += in_batch + vs_existing
-                # V2-44 : aéroport capé aux 3 plus proches en temps de trajet.
+                # V2-44/V2-89 : plafond aux N plus proches (tabac ; plus l'aéroport, V2-96).
                 pois = _cap_by_travel(code, pois)
                 # V2-44 volet 2 : rental a DEUX sources (OSM + web) → réconcilie avec
                 # les fiches suggested d'un AUTRE source_ref pour ne jamais laisser un
@@ -2356,7 +2397,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 if "tobacco" in wanted_codes:
                     _discover_estancos(conn, prop, ai, job_id, summary, http_client,
                                        origin, all_harvested, refresh_sector)
-                if "bar" in wanted_codes:
+                # V2-96 : passe `shisha_bars` coupée tant que la rubrique est supprimée
+                # (`CASAGUIDE_SHISHA_ENABLED=0`) — aucun appel, aucun coût, aucune mémoire.
+                if "bar" in wanted_codes and settings.shisha_enabled:
                     _discover_shisha_bars(conn, prop, ai, job_id, summary, http_client,
                                           origin, all_harvested, refresh_sector)
                 if "tobacco_shop" in wanted_codes:              # V2-89
@@ -2477,14 +2520,20 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
                 return {c: "logement sans position" for c in categories}
             origin = (prop["lat"], prop["lon"])
             all_cats = db.load_categories(conn)
+            hidden = set(settings.hidden_poi_categories())   # V2-96
             wanted = [c for c in all_cats if c["code"] in categories
                       and c["code"] not in overpass.CLAUDE_ONLY_CATEGORIES
+                      and c["code"] not in hidden
                       and (c["code"] != "tobacco"     # V2-88
                            or claude_enrich.tobacco_rubric_applies(prop.get("country_code")))]
             grouped, failed, _harvest = overpass.fetch_grouped(
-                wanted, origin[0], origin[1], client=http_client,
+                [c for c in wanted if c["code"] != "airport"],
+                origin[0], origin[1], client=http_client,
                 country_lang=overpass.country_language(prop.get("country_code")),
                 country_code=prop.get("country_code"))     # V2-87 : catégories par pays
+            if any(c["code"] == "airport" for c in wanted):     # V2-96
+                _harvest_airports(conn, job_id, prop, origin, http_client,
+                                  grouped, failed, _harvest)
 
             editorial: list[dict] = []
             for cat in wanted:
@@ -2506,11 +2555,13 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
                 if not pois:
                     continue
                 # Dédoublonnage à la suggestion (V2-40), comme le run initial.
-                pois, in_batch = dedup.deduplicate(pois)
+                in_batch = 0
+                if code != "airport":                # V2-96 : un par code IATA déjà
+                    pois, in_batch = dedup.deduplicate(pois)
                 existing = db.existing_pois_for_dedup(conn, property_id, code)
                 pois, vs_existing = dedup.filter_against_existing(pois, existing)
                 merged_dups += in_batch + vs_existing
-                pois = _cap_by_travel(code, pois)   # V2-44 : aéroport → 3 plus proches
+                pois = _cap_by_travel(code, pois)   # V2-89 : tabac → 4 plus proches
                 if code in settings.describe_categories:
                     editorial.extend(pois)
                 got += db.upsert_pois(conn, property_id, code, pois)

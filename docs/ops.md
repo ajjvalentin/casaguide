@@ -507,7 +507,8 @@ propriétaire, pas au juge.
 2. À défaut : demande `reason='criteria'` ouverte **le jour même** (pas de délai : ce
    n'est pas un constat transitoire), `must_ask_owner = true`, `evidence.criteria` =
    `{tags, rule}` — étiquettes relevées et règle qui écarte l'élément
-   (`no_category_tag`, `disqualified`, `airport_not_public`, `specific_rule`) —, plus
+   (`no_category_tag`, `disqualified`, `airport_not_public`, `airport_no_scheduled`
+   — V2-96, aéroport sans vols réguliers —, `specific_rule`) —, plus
    les candidats remplaçants examinés.
 3. **Jamais de juge** (aucun appel IA, aucune ligne `api_costs`), **jamais appliquée
    automatiquement**, même avec `CASAGUIDE_REVIEW_AUTO_APPLY=1`.
@@ -591,7 +592,8 @@ WHERE r.state = 'pending' ORDER BY r.created_at;
 Écran (V2-95) : panneau « À vérifier » et section « Retirés automatiquement » de la vue
 des lieux (`frontend/js/components/reviews.js`). Pour une demande `criteria`, la règle
 (`evidence.criteria.rule`, exposée en `criteria_rule`) s'affiche en clair sous le constat
-(V2-95b) : `airport_not_public`, `no_category_tag`, `disqualified` ont un libellé ;
+(V2-95b) : `airport_not_public`, `airport_no_scheduled` (V2-96 : « Cet aéroport n'a pas
+de vols réguliers. »), `no_category_tag`, `disqualified` ont un libellé ;
 `specific_rule` ou une règle inconnue n'ajoutent rien ; compteur sur la carte du logement
 (`/stats` → `reviews_pending`) et sur l'accès « Lieux suggérés ».
 
@@ -617,3 +619,20 @@ lecture des avis accumulés (`would_auto_apply`) pendant la période d'observati
 `CASAGUIDE_REVIEW_AUTO_APPLY=1` dans `backend/.env`. Revenir à 0 suffit à l'arrêter ;
 un retrait appliqué s'annule par `POST …/reviews/{rid}/undo` (ou
 `ops/revert_changes.py --change <evidence.applied_change_id>`).
+
+
+## 7. Aéroports utiles et rubrique chicha suspendue (V2-96)
+
+Règle des aéroports, source OurAirports et rafraîchissement : `docs/aeroports.md`.
+
+Rubrique chicha : `CASAGUIDE_SHISHA_ENABLED` (défaut `0`) est la SEULE source de vérité.
+À 0 : la passe web `shisha_bars` ne tourne pas (aucun appel IA, aucune ligne
+`api_costs`, mémoire de secteur ni lue ni écrite) ; la catégorie `shisha` n'est
+affichée nulle part (guides publics existants compris, liste et catégories du
+propriétaire, carte, filtres, compteurs `/stats`, file « À vérifier ») ; ses fiches
+restent en base, intouchées et sans journal ; elles ne sont plus revérifiées la nuit
+et n'ouvrent aucune demande. Un bar à chicha d'OSM ne retombe pas dans « Bar » (le nom
+suffit à l'en sortir tant que la rubrique est suspendue) ; un bar MIXTE par ses tags
+(`cuisine=cocktail;shisha`) reste un bar. Le filtre est appliqué à la LECTURE
+(`api/repo.hidden_categories`, `enrich/refresh`, `enrich/reviews`) : passer le réglage à
+1 rétablit tout, sans migration. `tobacco_shop` (V2-89) n'est pas concerné.

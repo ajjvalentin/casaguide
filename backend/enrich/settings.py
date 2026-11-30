@@ -383,6 +383,14 @@ class Settings:
     estanco_max_age_days: int = int(os.getenv("CASAGUIDE_ESTANCO_MAX_AGE_DAYS", "21"))
     estanco_max_searches: int = int(os.getenv("CASAGUIDE_ESTANCO_MAX_SEARCHES", "5"))
     estanco_max_tokens: int = int(os.getenv("CASAGUIDE_ESTANCO_MAX_TOKENS", "4000"))
+    # V2-96 — la rubrique « bar à chicha » est SUPPRIMÉE par défaut (recherche la plus
+    # chère du guide d'Ardon pour un seul lieu, qui ne propose plus de chicha). SOURCE DE
+    # VÉRITÉ UNIQUE : à 0, ni moisson OSM de la catégorie `shisha`, ni passe web
+    # `shisha_bars`, ni affichage (guides, espace propriétaire, compteurs), ni demande de
+    # validation, ni revérification nocturne — les données restent en base, intouchées.
+    # À 1 : comportement d'avant, à l'identique. Lu à chaque appel (`hidden_poi_categories`).
+    shisha_enabled: bool = os.getenv("CASAGUIDE_SHISHA_ENABLED", "0").strip().lower() in (
+        "1", "true", "yes", "on")
     shisha_max_age_days: int = int(os.getenv("CASAGUIDE_SHISHA_MAX_AGE_DAYS", "21"))
     # V2-77e : 4 recherches et 3000 tokens ne suffisaient pas à ratisser par QUARTIER
     # (six lounges connus à Adeje, trois rendus). Le ratissage par quartier multiplie les
@@ -395,11 +403,28 @@ class Settings:
     tobacco_shop_max_age_days: int = int(os.getenv("CASAGUIDE_TOBACCO_SHOP_MAX_AGE_DAYS", "90"))
     tobacco_shop_radius_m: int = int(os.getenv("CASAGUIDE_TOBACCO_SHOP_RADIUS_M", "30000"))
     shisha_max_tokens: int = int(os.getenv("CASAGUIDE_SHISHA_MAX_TOKENS", "6000"))
+    # V2-96 — AÉROPORTS UTILES (`enrich/airports.py`) : vols réguliers exigés (source
+    # OurAirports, fichier réduit versionné `ops/data/airports.csv`). Rayon du grand
+    # aéroport principal (vol d'oiseau), ratio de temps de route admis pour un second
+    # grand aéroport, temps de route max d'un régional, rayon du repli.
+    airport_major_radius_km: float = float(
+        os.getenv("CASAGUIDE_AIRPORT_MAJOR_RADIUS_KM", "250"))
+    airport_second_ratio: float = float(os.getenv("CASAGUIDE_AIRPORT_SECOND_RATIO", "1.3"))
+    airport_regional_max_min: float = float(
+        os.getenv("CASAGUIDE_AIRPORT_REGIONAL_MAX_MIN", "60"))
+    airport_fallback_radius_km: float = float(
+        os.getenv("CASAGUIDE_AIRPORT_FALLBACK_RADIUS_KM", "400"))
     # Cibles ENRICHIES par catégorie pour un guide voyageur (un touriste veut du
     # choix) : proximité (socle OSM/Overture) + picks éditoriaux. Jamais en dur
     # (invariant 8) — surchargeable « restaurant:10,bar:8,cafe:6 ».
     guest_sorties_targets: dict = field(default_factory=lambda: _parse_targets(
         os.getenv("CASAGUIDE_GUEST_SORTIES_TARGETS", "restaurant:10,bar:8,cafe:6")))
+
+    def hidden_poi_categories(self) -> tuple[str, ...]:
+        """Catégories de POI qui n'existent plus pour le produit (V2-96) : ni moissonnées,
+        ni affichées, ni revérifiées — leurs fiches restent en base. Lu à CHAQUE appel
+        (un test ou un opérateur qui bascule le réglage est suivi sans redémarrage)."""
+        return () if self.shisha_enabled else ("shisha",)
 
     def guest_sorties_target(self, code: str) -> int:
         """Cible d'une catégorie « sorties » pour un guide voyageur (repli sur le

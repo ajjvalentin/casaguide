@@ -72,6 +72,7 @@ _SCOPE_SQL = """
     WHERE pr.status = 'published' AND NOT pr.guest_guide AND NOT pr.demo
       AND p.status IN ('approved', 'edited')
       AND p.source IN ('osm', 'overture') AND p.source_ref IS NOT NULL
+      AND NOT (p.category_code = ANY(%(hidden)s::text[]))
 """
 
 
@@ -100,18 +101,23 @@ def due_properties(conn, *, max_age_days: int | None = None,
                                     '-infinity')), pr.id"""
     if limit is not None:
         sql += " LIMIT %(lim)s"
-    rows = conn.execute(sql, {"age": age, "pid": property_id, "lim": limit}).fetchall()
+    rows = conn.execute(sql, {"age": age, "pid": property_id, "lim": limit,
+                              "hidden": list(settings.hidden_poi_categories())}).fetchall()
     return [str(r["id"]) for r in rows]
 
 
 def _load_retained(conn, property_id: str) -> list[dict]:
+    """Fiches retenues à revérifier — sans les catégories masquées (V2-96 : une fiche
+    `shisha` n'est plus revérifiée, n'ouvre donc aucune demande ; elle reste en base)."""
     return conn.execute(
         """SELECT id, source, source_ref, phone, website, opening_hours, human_fields,
                   source_state, source_state_since, category_code, name, locality,
                   address, completion_meta, source_tags,
                   ST_Y(geom) AS lat, ST_X(geom) AS lon
            FROM pois WHERE property_id = %s AND status IN ('approved', 'edited')
-           ORDER BY id""", (property_id,)).fetchall()
+             AND NOT (category_code = ANY(%s::text[]))
+           ORDER BY id""",
+        (property_id, list(settings.hidden_poi_categories()))).fetchall()
 
 
 def _osm_refs_of(conn, property_id: str) -> dict[str, dict]:

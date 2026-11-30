@@ -159,13 +159,15 @@ def test_requalification_ignored_when_category_locked(conn, prop):
 
 # ── 3. pick_replacement (pur) ───────────────────────────────────────────────
 
-_FICHE = {"source_ref": "node/1", "name": "Aéroport de Sion", "category_code": "airport",
+# V2-96 : Sion (SIR) n'a pas de vols réguliers selon OurAirports — il n'est plus une
+# fiche « aéroport » valable ; le cas d'école devient Genève (GVA).
+_FICHE = {"source_ref": "node/1", "name": "Aéroport de Genève", "category_code": "airport",
           "lat": LAT, "lon": LON, "country_code": "CH", "completion_meta": None}
-_AIR = {"aeroway": "aerodrome", "iata": "SIR"}
+_AIR = {"aeroway": "aerodrome", "iata": "GVA"}
 
 
 def test_pick_one_strong_candidate_relinks():
-    d = rematch.pick_replacement(_FICHE, [_el("way/9", "Aéroport de Sion", **_AIR),
+    d = rematch.pick_replacement(_FICHE, [_el("way/9", "Aéroport de Genève", **_AIR),
                                           _el("node/5", "Hangar Nord", **_AIR)])
     assert d.action == "relink" and d.ref == "way/9" and d.score >= 0.85
     assert {c.ref for c in d.candidates} == {"way/9", "node/5"}
@@ -179,8 +181,8 @@ def test_pick_no_candidate():
 
 
 def test_pick_several_candidates_is_ambiguous():
-    d = rematch.pick_replacement(_FICHE, [_el("way/9", "Aéroport de Sion", **_AIR),
-                                          _el("relation/3", "Aeroport de Sion", **_AIR)])
+    d = rematch.pick_replacement(_FICHE, [_el("way/9", "Aéroport de Genève", **_AIR),
+                                          _el("relation/3", "Aeroport de Geneve", **_AIR)])
     assert d.action == "none" and d.reason == "ambiguous"
 
 
@@ -192,14 +194,14 @@ def test_pick_generic_name_never_relinks():
 
 
 def test_pick_closed_candidate_excluded():
-    d = rematch.pick_replacement(_FICHE, [_el("way/9", "Aéroport de Sion", disused="yes",
+    d = rematch.pick_replacement(_FICHE, [_el("way/9", "Aéroport de Genève", disused="yes",
                                               **_AIR)])
     assert d.action == "none" and d.candidates[0].excluded == "closed"
 
 
 def test_pick_origin_and_wrong_category_excluded():
-    d = rematch.pick_replacement(_FICHE, [_el("node/1", "Aéroport de Sion", **_AIR),
-                                          _el("way/7", "Aéroport de Sion",
+    d = rematch.pick_replacement(_FICHE, [_el("node/1", "Aéroport de Genève", **_AIR),
+                                          _el("way/7", "Aéroport de Genève",
                                               amenity="restaurant")])
     assert d.action == "none"
     assert {c.ref: c.excluded for c in d.candidates} == {"node/1": "origin",
