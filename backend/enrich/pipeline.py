@@ -953,14 +953,20 @@ _LEADING_NUMBER_RE = re.compile(r"^\s*\d+\s*(bis|ter|quater)?\s*[,]?\s*", re.IGN
 
 
 def _commune_center(prop: dict, http_client: httpx.Client | None) -> tuple:
-    """Centre de la commune du logement (V2-74b) : géocodage du NOM de commune (centroïde),
-    repli sur la position du logement (il est dans la commune). `(lat, lon)` ou (None, None)."""
+    """Centre de la commune du logement (V2-74b) : géocodage du NOM de commune (centroïde).
+    `(lat, lon)` ou (None, None).
+
+    V2-96f : plus de repli sur la position du LOGEMENT. Ce repli posait un commerce « au
+    centre de la commune » exactement sur le point du client (cercle d'approximation autour
+    de son adresse) — et, dans une copie, sur le point d'un autre acheteur. Commune
+    introuvable ⇒ aucun centre : la garde de cohérence s'appuie sur la proximité du
+    logement seule, et un commerce non placé n'entre pas (règle « commune introuvable »)."""
     try:
         geo = geocode.geocode(city=prop["city"], country_code=prop["country_code"],
                               client=http_client)
         return geo["lat"], geo["lon"]
     except geocode.GeocodeError:
-        return prop.get("lat"), prop.get("lon")
+        return None, None
 
 
 def _geocode_local_commerce(commerce: dict, prop: dict, commune_center: tuple,

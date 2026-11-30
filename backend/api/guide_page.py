@@ -1835,9 +1835,16 @@ def _render_pois(pois: list[dict], lang: str = "fr", tab_hash: str = "",
                 prose_html = f'<div class="prose">{_esc(fallback)}</div>'
             else:
                 prose_html = ""
+            # V2-96f : fiche SANS emplacement (service en ligne/téléphonique) — ni distance
+            # ni « – » (la colonne reste, vide, pour l'alignement), ni itinéraire (lat/lon
+            # absents, `repo.guide_pois`). Nom, site et téléphone restent.
+            dist_html = ('<div class="dist"></div>' if p.get("no_location")
+                         else f'<div class="dist"><b>{_esc(n)}</b><span>{_esc(u)}</span></div>')
+            if p.get("no_location"):
+                nav_html = ""
             cards.append(
                 f'<div class="poi-card"{cuisine_attr} style="border-left-color:{color}">'
-                f'<div class="dist"><b>{_esc(n)}</b><span>{_esc(u)}</span></div>'
+                f'{dist_html}'
                 f'<div class="poi-body"><h4>{_esc(_poi_display_name(p, lang))}{loc_html}{cuisine_tag}{subtype_tag}</h4>{local_html}{day_html}{comment}'
                 f'{prose_html}{hours}{meta_html}{nav_html}</div></div>')
         n = len(lst)

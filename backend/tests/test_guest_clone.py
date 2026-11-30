@@ -23,10 +23,12 @@ from api.main import app  # noqa: E402
 from enrich.settings import settings  # noqa: E402
 
 # Point isolé (Lagos, Portugal) : loin des fiches des autres tests.
-LAT, LON = 37.1020, -8.6730
+# Valeurs NON rondes (V2-96f) : une recherche « à 5 décimales » ne doit pas pouvoir rater
+# une fuite parce que le nombre se termine par des zéros.
+LAT, LON = 37.102096, -8.672785
 ADDR_A, ADDR_B = "Rua do Primeiro Cliente 11", "Avenida da Segunda 222"
 # ≈ 45 m au nord-est du premier acheteur.
-LAT_B, LON_B = 37.1023, -8.6727
+LAT_B, LON_B = 37.102397, -8.672481
 
 
 class _Forbidden(AssertionError):
@@ -97,6 +99,23 @@ def _generated_guide(c, *, age_days: int = 0) -> dict:
              extra.get("completion_meta"))).fetchone()
         c.execute("INSERT INTO poi_translations (poi_id, lang, description_md) "
                   "VALUES (%s, 'en', %s)", (row["id"], f"EN {name}"))
+    # V2-96f : deux plateformes de baby-sitting EN LIGNE, au point du logement (comme la
+    # génération les pose) : l'une marquée sans emplacement (génération ≥ V2-96f), l'autre
+    # restée « située » (fiche d'avant la migration 050) — les deux doivent disparaître
+    # de la carte de la copie.
+    for name, located, ref in (("Babysits España", False, "claude:babysitter:babysits"),
+                               ("Sitly España", True, "claude:babysitter:sitly")):
+        row = c.execute(
+            """INSERT INTO pois (property_id, category_code, name, geom, source,
+                                 source_ref, status, status_by, phone, website,
+                                 has_location, walk_min, dist_walk_m)
+               VALUES (%s, 'babysitter', %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326),
+                       'claude', %s, 'approved', 'judge', '+34 600 000 000',
+                       %s, %s, 0, 0) RETURNING id""",
+            (pid, name, LON, LAT, ref, f"https://{ref.split(':')[-1]}.example",
+             located)).fetchone()
+        c.execute("INSERT INTO poi_translations (poi_id, lang, description_md) "
+                  "VALUES (%s, 'en', 'Online platform')", (row["id"],))
     sec = c.execute(
         """INSERT INTO property_sections (property_id, template_code, content, body_md)
            VALUES (%s, 'A_arrival', '{}', 'Texte source de la section')
@@ -116,6 +135,21 @@ def _buy(*, lat=LAT_B, lon=LON_B, address=ADDR_B, anchor="address", city="Lagos"
         city=city, country_code="PT", lat=lat, lon=lon, address=address,
         postal_code="8600-777", anchor_kind=anchor, email="b@example.invalid",
         enforce_limits=False)
+
+
+def _origin_forms() -> list[str]:
+    """Toutes les écritures du point d'origine à 5 décimales (tronquées ET arrondies),
+    nues ou dans un lien (« , » encodée %2C)."""
+    out = set()
+    for v in (LAT, LON):
+        trunc = f"{v:.6f}"[:-1]                    # 37.10209 (tronqué)
+        out |= {trunc, f"{v:.5f}"}                 # 37.10210 (arrondi)
+    return sorted(out)
+
+
+def _assert_no_origin_coords(body: str, where: str) -> None:
+    for form in _origin_forms():
+        assert form not in body, f"{where} : coordonnée d'origine {form} présente"
 
 
 def _count(c, table, pid):
@@ -138,15 +172,15 @@ def test_second_buyer_gets_own_guide_with_own_address_and_point(conn):
     assert str(b["id"]) != str(a["id"])
     assert b["guide_token"] != a["guide_token"]
     assert b["address_line1"] == ADDR_B and b["anchor_kind"] == "address"
-    assert (round(b["lat"], 4), round(b["lon"], 4)) == (LAT_B, LON_B)
+    assert (round(b["lat"], 6), round(b["lon"], 6)) == (LAT_B, LON_B)
     assert str(b["cloned_from"]) == str(a["id"]) and b["status"] == "published"
     assert res["clone"]["ai_calls"] == 0 and res["clone"]["cost_cts"] == 0
 
     # Contenu recopié : lieux, traductions, section, langues.
     bid = str(b["id"])
-    assert _count(c, "pois", bid) == 3
+    assert _count(c, "pois", bid) == 5
     assert c.execute("SELECT count(*) AS n FROM poi_translations t JOIN pois p "
-                     "ON p.id=t.poi_id WHERE p.property_id=%s", (bid,)).fetchone()["n"] == 3
+                     "ON p.id=t.poi_id WHERE p.property_id=%s", (bid,)).fetchone()["n"] == 5
     assert c.execute("SELECT count(*) AS n FROM section_translations t JOIN "
                      "property_sections s ON s.id=t.section_id WHERE s.property_id=%s",
                      (bid,)).fetchone()["n"] == 1
@@ -163,7 +197,8 @@ def test_second_buyer_gets_own_guide_with_own_address_and_point(conn):
     job = c.execute("SELECT trigger, status, steps FROM enrichment_jobs "
                     "WHERE property_id=%s", (bid,)).fetchone()
     assert job["trigger"] == "clone" and job["status"] == "done"
-    assert job["steps"]["clone"]["pois"] == 3
+    assert job["steps"]["clone"]["pois"] == 5
+    assert job["steps"]["clone"]["unlocated"] == 2
     # Comptabilité : une génération tracée pour la copie, aucun coût.
     assert c.execute("SELECT count(*) AS n FROM guest_guide_generations "
                      "WHERE property_id=%s", (bid,)).fetchone()["n"] == 1
@@ -172,7 +207,7 @@ def test_second_buyer_gets_own_guide_with_own_address_and_point(conn):
     # Le guide d'origine n'est pas modifié.
     after = c.execute("SELECT updated_at, address_line1, ST_Y(geom) AS lat "
                       "FROM properties WHERE id=%s", (a["id"],)).fetchone()
-    assert after == before and _count(c, "pois", str(a["id"])) == 3
+    assert after == before and _count(c, "pois", str(a["id"])) == 5
 
     # Ni la page ni /data du second ne contiennent l'adresse ou le point du premier.
     tc = TestClient(app)
@@ -181,7 +216,7 @@ def test_second_buyer_gets_own_guide_with_own_address_and_point(conn):
         body = tc.get(path).text
         assert ADDR_B in body or path.endswith("/data"), path
         assert ADDR_A not in body, path
-        assert f"{LAT:.6f}" not in body and f"{LAT}," not in body, path
+        _assert_no_origin_coords(body, path)
     data = tc.get(f"/g/{b['guide_token']}/data").json()
     blob = json.dumps(data)
     assert ADDR_A not in blob and "Primeiro" not in blob
@@ -257,3 +292,43 @@ def test_clone_is_fast(conn):
     assert res["clone"]["duration_ms"] < 2000
     print(f"\ndurée de la copie : {res['clone']['duration_ms']} ms")
 
+
+
+# ── V2-96f : fiches SANS emplacement ─────────────────────────────────────────────
+
+def test_copy_with_unlocated_pois_never_carries_origin_coordinates(conn):
+    c = conn
+    _generated_guide(c)
+    res = _buy()
+    b = res["property"]
+    bid = str(b["id"])
+    # En base : aucune fiche de la copie n'est posée sur le point d'origine.
+    rows = c.execute(
+        """SELECT name, has_location, ST_Y(geom) AS lat, ST_X(geom) AS lon,
+                  walk_min, dist_walk_m FROM pois WHERE property_id=%s""",
+        (bid,)).fetchall()
+    for r in rows:
+        assert (round(r["lat"], 5), round(r["lon"], 5)) != (round(LAT, 5), round(LON, 5)), r
+    sitters = {r["name"]: r for r in rows if r["name"].endswith("España")}
+    assert set(sitters) == {"Babysits España", "Sitly España"}
+    for r in sitters.values():
+        assert r["has_location"] is False
+        assert (round(r["lat"], 6), round(r["lon"], 6)) == (LAT_B, LON_B)
+        assert r["walk_min"] is None and r["dist_walk_m"] is None
+    # Le journal de la copie ne garde pas non plus le point d'origine.
+    journal = json.dumps([r["new_value"] for r in c.execute(
+        "SELECT new_value FROM content_changes WHERE property_id=%s", (bid,))])
+    _assert_no_origin_coords(journal, "journal de la copie")
+    # Ni la page, ni /data, ni la page anglaise — liens compris.
+    tc = TestClient(app)
+    for path in (f"/g/{b['guide_token']}", f"/g/{b['guide_token']}/data",
+                 f"/g/{b['guide_token']}?lang=en"):
+        r = tc.get(path)
+        assert r.status_code == 200, path
+        _assert_no_origin_coords(r.text, path)
+    # Le guide d'origine n'est pas touché (ses fiches gardent leur état).
+    orig = {r["name"]: r["has_location"] for r in c.execute(
+        "SELECT p.name, p.has_location FROM pois p JOIN properties pr "
+        "ON pr.id=p.property_id WHERE pr.cloned_from IS NULL AND pr.country_code='PT' "
+        "AND p.category_code='babysitter'")}
+    assert orig == {"Babysits España": False, "Sitly España": True}

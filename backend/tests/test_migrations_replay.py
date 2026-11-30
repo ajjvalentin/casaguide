@@ -15,8 +15,10 @@ une valeur ajoutée demain est couverte d'office —, puis rejoue toutes les mig
 
 from __future__ import annotations
 
+import json
 import os
 import re
+from decimal import Decimal
 import shutil
 import subprocess
 import uuid
@@ -215,3 +217,55 @@ def test_049_clone_column_is_replayable(scratch_db):
             "AND conrelid = 'properties'::regclass "
             "AND pg_get_constraintdef(oid) LIKE '%%(cloned_from)%%'").fetchone()[0]
         assert fks == 0
+
+
+def test_050_marks_online_services_unlocated_and_is_idempotent(scratch_db):
+    """V2-96f (migration 050) : baby-sitting et commerce « approché » posé SUR le point du
+    logement → `has_location = FALSE`, ré-ancrés sur le point de LEUR logement, distances
+    effacées ; une position fixée par le propriétaire est intouchée ; un vrai lieu aussi ;
+    second passage sans aucun changement."""
+    for f in (ROOT / "db" / "schema.sql", ROOT / "db" / "seed.sql", *MIGRATIONS):
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    with psycopg.connect(scratch_db) as conn:
+        owner = conn.execute(
+            "INSERT INTO owners (email, full_name) VALUES ('m@example.invalid', 'R') "
+            "RETURNING id").fetchone()[0]
+        prop = conn.execute(
+            "INSERT INTO properties (owner_id, name, address_line1, city, country_code, geom) "
+            "VALUES (%s, 'P', 'Rue 1', 'Sion', 'CH', ST_SetSRID(ST_MakePoint(7.36, 46.23), "
+            "4326)) RETURNING id", (owner,)).fetchone()[0]
+
+        def poi(name, cat, lon, lat, ref, *, human=(), meta=None):
+            return conn.execute(
+                "INSERT INTO pois (property_id, category_code, name, geom, source, source_ref, "
+                "status, walk_min, human_fields, completion_meta, has_location) "
+                "VALUES (%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326), 'claude', %s, "
+                "'approved', 0, %s, %s, TRUE) RETURNING id",
+                (prop, cat, name, lon, lat, ref, list(human),
+                 json.dumps(meta) if meta else None)).fetchone()[0]
+        sitter = poi("Sitly", "babysitter", 7.40, 46.25, "claude:babysitter:sitly")
+        human = poi("Nounou", "babysitter", 7.38, 46.24, "claude:babysitter:nounou",
+                    human=("geom",))
+        approx = poi("Pharmacie", "pharmacy", 7.36, 46.23, "claude:local:pharmacy:p",
+                     meta={"_local": {"approx": True}})
+        real = poi("Boulangerie", "bakery", 7.37, 46.235, "claude:local:bakery:b",
+                   meta={"_local": {"approx": True}})
+        conn.commit()
+    mig = ROOT / "db" / "migrations" / "050_poi_has_location.sql"
+
+    def state():
+        with psycopg.connect(scratch_db) as conn:
+            return {r[0]: r[1:] for r in conn.execute(
+                "SELECT id, has_location, round(ST_X(geom)::numeric, 4), "
+                "round(ST_Y(geom)::numeric, 4), walk_min FROM pois")}
+    for _ in range(2):
+        r = _psql(scratch_db, mig)
+        assert r.returncode == 0, r.stderr[-800:]
+    s = state()
+    assert s[sitter] == (False, Decimal("7.3600"), Decimal("46.2300"), None)
+    assert s[approx] == (False, Decimal("7.3600"), Decimal("46.2300"), None)
+    assert s[human][0] is True and s[human][3] == 0
+    assert s[real][0] is True and s[real][3] == 0
+    r = _psql(scratch_db, mig)
+    assert r.returncode == 0 and state() == s

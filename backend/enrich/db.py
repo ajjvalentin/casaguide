@@ -483,14 +483,18 @@ def insert_service_poi(conn, property_id: str, category: str, name: str,
     `source='claude'`, `status='suggested'` (validation propriétaire comme tout le
     pipeline). Idempotent par (property_id, source, source_ref) → un ré-enrichissement
     ne duplique pas ; ne réécrit QUE si la fiche est encore 'suggested' (invariant 1).
-    La position vaut celle du logement (service TÉLÉPHONIQUE, pas une destination) —
-    le propriétaire peut la préciser. Retourne 1 si inséré, 0 si conflit ignoré."""
+    V2-96f : un service en ligne ou téléphonique n'a PAS d'emplacement physique —
+    `has_location = FALSE` (ni pastille, ni itinéraire, ni distance dans le guide). La
+    géométrie, imposée par le modèle, vaut le point du logement qui la porte et n'est
+    jamais affichée. Retourne 1 si inséré, 0 si conflit ignoré."""
     cur = conn.execute(
         """INSERT INTO pois (property_id, category_code, name, geom, phone, website,
-                             completion_meta, source, source_ref, fetched_at, status)
+                             completion_meta, source, source_ref, fetched_at, status,
+                             has_location)
            VALUES (%(pid)s, %(cat)s, %(name)s,
                    ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326),
-                   %(phone)s, %(website)s, %(meta)s, 'claude', %(ref)s, now(), 'suggested')
+                   %(phone)s, %(website)s, %(meta)s, 'claude', %(ref)s, now(), 'suggested',
+                   FALSE)
            ON CONFLICT (property_id, source, source_ref) WHERE source_ref IS NOT NULL
            DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone,
                          website = EXCLUDED.website,

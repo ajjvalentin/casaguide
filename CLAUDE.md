@@ -609,6 +609,7 @@ psql -d casaguide -f db/migrations/046_poi_source_tags.sql # requalification = O
 psql -d casaguide -f db/migrations/047_review_merge.sql # file de validation : état 'merged', status_by 'system' (V2-95)
 psql -d casaguide -f db/migrations/048_anchor_kind.sql # ancrage du guide voyageur (address|placed|neighborhood) sur commande et fiche (V2-96b)
 psql -d casaguide -f db/migrations/049_guest_guide_clone.sql # une fiche par acheteur : properties.cloned_from (copie d'un guide voyageur, sans FK) (V2-96e)
+psql -d casaguide -f db/migrations/050_poi_has_location.sql # fiche sans emplacement : pois.has_location + rattrapage baby-sitting / repli au point du logement (V2-96f)
 
 # Backend
 cd backend
@@ -1376,6 +1377,21 @@ exposé, peer auth).
   `geocode_accuracy` n'arrivaient PAS au rendu (`get_published_property_by_token` et
   `_property_public` les filtraient) — un guide « quartier » s'affichait en mode adresse.
   Couvert par `test_guest_clone.py` (page ET `/data`, client IA qui échoue si appelé).
+- **Fiche SANS EMPLACEMENT (V2-96f, migration 050)** : une plateforme de baby-sitting
+  (service en ligne/téléphonique, `db.insert_service_poi`) n'a pas de lieu ; `pois.geom`
+  étant NOT NULL, elle vaut le point du logement QUI LA PORTE et `pois.has_location =
+  FALSE`. Le guide (voyageur ET logement) lit le MARQUEUR (`repo.guide_pois` : lat/lon et
+  distances NULL, `no_location`) — jamais une égalité de coordonnées : ni pastille, ni
+  itinéraire, ni distance ; nom, site, téléphone restent. `list_poi_positions` ré-ancre ces
+  fiches sur le point (peut-être déplacé) de leur logement et les exclut du calcul de
+  distances. `pipeline._commune_center` ne retombe PLUS sur le point du logement (un commerce
+  « au centre de la commune » se posait sur le client). À la COPIE (V2-96e), les valeurs
+  sont justes DÈS l'insertion (`repo._CLONE_POI_OVERRIDES`) : le journal de création
+  (`trg_pois_journal`, instantané complet, géométrie comprise) ne doit jamais garder le
+  point d'un autre acheteur — corriger après coup l'y laisserait. Toute fiche recopiée à
+  moins d'un mètre du point d'origine est traitée comme sans emplacement. Couvert par
+  `test_unlocated_pois.py`, `test_guest_clone.py` (aucune coordonnée d'origine à 5
+  décimales dans page, `/data`, `?lang=en` ni journal) et `test_migrations_replay.py`.
 - **Rubrique chicha suspendue (V2-96)** : `CASAGUIDE_SHISHA_ENABLED` (défaut 0) est la
   SEULE source de vérité ; à 0, passe web coupée, catégorie `shisha` filtrée à la LECTURE
   partout (`api/repo.hidden_categories`, `refresh`, `reviews`), données intouchées, aucune

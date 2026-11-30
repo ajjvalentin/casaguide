@@ -575,6 +575,10 @@ CREATE TABLE pois (
     -- relevé) — la requalification compare deux relevés, jamais les règles du jour seules.
     source_tags        JSONB,
     sort_order     INT NOT NULL DEFAULT 0,
+    -- V2-96f (migration 050) : FALSE = fiche SANS emplacement physique (service en ligne
+    -- ou téléphonique). `geom` vaut alors le point de SON logement et n'est jamais
+    -- affiché : ni pastille, ni itinéraire, ni distance.
+    has_location   BOOLEAN NOT NULL DEFAULT TRUE,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );

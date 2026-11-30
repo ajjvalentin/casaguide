@@ -568,26 +568,35 @@ def _copy_columns(conn, table: str, exclude: tuple[str, ...]) -> list[str]:
 
 def _copy_children(conn, table: str, parent_col: str, src_id: str, dst_id: str,
                    *, child_table: str | None = None,
-                   child_fk: str | None = None) -> tuple[int, int]:
+                   child_fk: str | None = None,
+                   overrides: dict[str, str] | None = None,
+                   params: dict | None = None) -> tuple[int, int]:
     """Recopie les lignes de `table` (rattachées à `src_id` par `parent_col`) vers
     `dst_id`, avec de NOUVEAUX identifiants, puis leurs lignes filles de `child_table`
     (clé `child_fk` → nouvel id). Renvoie (lignes, lignes filles). SQL pur, aucune
-    donnée ne transite par Python hors les identifiants."""
+    donnée ne transite par Python hors les identifiants.
+
+    `overrides` (V2-96f) : {colonne: expression SQL} évaluée sur la ligne source `t`
+    (paramètres nommés dans `params`) — la valeur est JUSTE dès l'insertion, si bien que
+    le journal de création (`trg_pois_journal`, instantané complet) ne garde jamais une
+    valeur à corriger (le point d'un autre acheteur)."""
     import uuid  # noqa: PLC0415
     old_ids = [str(r["id"]) for r in conn.execute(
         f"SELECT id FROM {table} WHERE {parent_col} = %s ORDER BY id", (src_id,))]
     if not old_ids:
         return 0, 0
     new_ids = [str(uuid.uuid4()) for _ in old_ids]
+    overrides = overrides or {}
     cols = _copy_columns(conn, table, ("id", parent_col, "created_at", "updated_at"))
     collist = ", ".join(cols)
-    sel = ", ".join(f"t.{c}" for c in cols)
+    sel = ", ".join(overrides.get(c, f"t.{c}") for c in cols)
     conn.execute(
         f"""INSERT INTO {table} (id, {parent_col}, {collist})
-            SELECT m.new_id, %s, {sel}
+            SELECT m.new_id, %(dst)s, {sel}
               FROM {table} t
-              JOIN unnest(%s::uuid[], %s::uuid[]) AS m(old_id, new_id) ON t.id = m.old_id""",
-        (dst_id, old_ids, new_ids))
+              JOIN unnest(%(old)s::uuid[], %(new)s::uuid[]) AS m(old_id, new_id)
+                ON t.id = m.old_id""",
+        {**(params or {}), "dst": dst_id, "old": old_ids, "new": new_ids})
     n_child = 0
     if child_table:
         ccols = _copy_columns(conn, child_table, (child_fk, "updated_at"))
@@ -601,6 +610,21 @@ def _copy_children(conn, table: str, parent_col: str, src_id: str, dst_id: str,
                     ON c.{child_fk} = m.old_id""",
             (old_ids, new_ids)).rowcount
     return len(old_ids), n_child
+
+
+# V2-96f : une fiche recopiée est un LIEU si elle est marquée située ET ne tombe pas sur
+# le point du guide d'origine (à moins d'un mètre : service en ligne d'avant la migration
+# 050, repli « centre de commune » d'avant V2-96f). Sinon : sans emplacement, posée sur le
+# point du NOUVEL acheteur, sans distance.
+_CLONE_IS_PLACE = ("(t.has_location AND NOT ST_DWithin(t.geom::geography, "
+                   "(SELECT geom FROM properties WHERE id = %(src)s)::geography, 1))")
+_CLONE_POI_OVERRIDES = {
+    "has_location": _CLONE_IS_PLACE,
+    "geom": (f"CASE WHEN {_CLONE_IS_PLACE} THEN t.geom "
+             "ELSE (SELECT geom FROM properties WHERE id = %(dst)s) END"),
+    **{c: f"CASE WHEN {_CLONE_IS_PLACE} THEN t.{c} END"
+       for c in ("dist_walk_m", "walk_min", "dist_drive_m", "drive_min")},
+}
 
 
 def clone_guest_guide(conn, source: dict, *, name: str, city: str,
@@ -657,10 +681,18 @@ def clone_guest_guide(conn, source: dict, *, name: str, city: str,
     journal.declare(conn, "system", batch_id=batch_id, job_id=str(job_id))
 
     n_pois, n_poi_tr = _copy_children(conn, "pois", "property_id", src_id, new_id,
-                                      child_table="poi_translations", child_fk="poi_id")
+                                      child_table="poi_translations", child_fk="poi_id",
+                                      overrides=_CLONE_POI_OVERRIDES,
+                                      params={"src": src_id})
     n_secs, n_sec_tr = _copy_children(conn, "property_sections", "property_id", src_id,
                                       new_id, child_table="section_translations",
                                       child_fk="section_id")
+    # V2-96f — AUCUNE coordonnée du guide d'origine ne subsiste dans la copie, hors lieux
+    # physiques réels : posé dès l'insertion (`_CLONE_POI_OVERRIDES`), donc jamais écrit
+    # dans le journal de la copie. Compté pour la trace.
+    n_unlocated = conn.execute(
+        "SELECT count(*) AS n FROM pois WHERE property_id = %s AND NOT has_location",
+        (new_id,)).fetchone()["n"]
 
     # Faits de COMMUNE (`area_facts` par pays + nom de commune) : la source les lit sous
     # SA commune. Si l'acheteur a saisi un autre nom, ils seraient perdus → recopiés
@@ -681,6 +713,7 @@ def clone_guest_guide(conn, source: dict, *, name: str, city: str,
     trace = {"cloned_from": src_id, "source_created_at": str(source.get("created_at")),
              "pois": n_pois, "poi_translations": n_poi_tr, "sections": n_secs,
              "section_translations": n_sec_tr, "area_facts": n_facts,
+             "unlocated": n_unlocated,
              "ai_calls": 0, "cost_cts": 0,
              "duration_ms": round((time.perf_counter() - t0) * 1000, 1)}
     conn.execute(
@@ -1389,12 +1422,31 @@ def journey_facts(conn, property_ids: list[str]) -> dict[str, dict]:
 
 
 def list_poi_positions(conn, property_id: str) -> list[dict]:
-    """Coordonnées des POI (hors géométrie nulle) pour recalcul des distances (§5.1)."""
+    """Coordonnées des POI (hors géométrie nulle) pour recalcul des distances (§5.1).
+    V2-96f : une fiche SANS emplacement n'a pas de distance — elle est d'abord ré-ancrée
+    sur le point (peut-être déplacé) de SON logement, distances effacées, puis exclue."""
+    reanchor_unlocated_pois(conn, property_id)
     return conn.execute(
         "SELECT id, ST_Y(geom) AS lat, ST_X(geom) AS lon FROM pois "
-        "WHERE property_id = %s AND geom IS NOT NULL",
+        "WHERE property_id = %s AND geom IS NOT NULL AND has_location",
         (property_id,),
     ).fetchall()
+
+
+def reanchor_unlocated_pois(conn, property_id: str) -> int:
+    """Fiches SANS emplacement (V2-96f) : géométrie = point du logement qui les porte,
+    aucune distance. Idempotent (n'écrit que ce qui diffère). Renvoie le nombre de fiches
+    réécrites."""
+    return conn.execute(
+        """UPDATE pois p SET geom = pr.geom, dist_walk_m = NULL, walk_min = NULL,
+                             dist_drive_m = NULL, drive_min = NULL
+             FROM properties pr
+            WHERE pr.id = p.property_id AND p.property_id = %s AND NOT p.has_location
+              AND pr.geom IS NOT NULL
+              AND (NOT ST_Equals(p.geom, pr.geom) OR p.dist_walk_m IS NOT NULL
+                   OR p.walk_min IS NOT NULL OR p.dist_drive_m IS NOT NULL
+                   OR p.drive_min IS NOT NULL)""",
+        (property_id,)).rowcount
 
 
 def update_poi_distances(conn, poi_id: str, *, dist_walk_m: int | None,
@@ -1893,11 +1945,20 @@ def guide_pois(conn, property_id: str) -> list[dict]:
     rows = conn.execute(
         """SELECT p.id, p.category_code, c.chapter, c.name_i18n AS category_name,
                   c.icon AS category_icon, c.map_color, c.travel_mode,
-                  p.name, ST_Y(p.geom) AS lat, ST_X(p.geom) AS lon,
+                  p.name,
+                  -- V2-96f : une fiche SANS emplacement (service en ligne) n'expose ni
+                  -- position ni distance — ni pastille, ni itinéraire, ni « 0 min ». Le
+                  -- marqueur décide, jamais une égalité de coordonnées.
+                  CASE WHEN p.has_location THEN ST_Y(p.geom) END AS lat,
+                  CASE WHEN p.has_location THEN ST_X(p.geom) END AS lon,
+                  NOT p.has_location AS no_location,
                   p.address, p.locality, p.phone, p.website, p.opening_hours, p.cuisine,
                   p.subtype, p.weekday, p.weekday_note,
                   p.description_md, p.owner_comment, p.price_level,
-                  p.dist_walk_m, p.walk_min, p.dist_drive_m, p.drive_min,
+                  CASE WHEN p.has_location THEN p.dist_walk_m END AS dist_walk_m,
+                  CASE WHEN p.has_location THEN p.walk_min END AS walk_min,
+                  CASE WHEN p.has_location THEN p.dist_drive_m END AS dist_drive_m,
+                  CASE WHEN p.has_location THEN p.drive_min END AS drive_min,
                   p.status,
                   jsonb_exists(p.completion_meta, '_nearest_of_network')
                       AS nearest_of_network,
