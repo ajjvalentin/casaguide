@@ -155,6 +155,12 @@ def test_generate_forced_accepts_imprecise_anchor(monkeypatch):
                         lambda *a, **kw: {"id": "cached", "guide_token": "tok"})
     monkeypatch.setattr(guest_guides.repo, "record_guest_generation",
                         lambda *a, **kw: None)
+    # V2-96e : le cache recopie dans une fiche propre (simulée ici).
+    monkeypatch.setattr(guest_guides.repo, "clone_guest_guide",
+                        lambda *a, **kw: ({"id": "copy", "guide_token": "tok2"},
+                                          {"pois": 0, "duration_ms": 0.0}))
+    monkeypatch.setattr(guest_guides.repo, "guest_order_quality_notes",
+                        lambda *a, **kw: None)
     res = guest_guides.generate_guest_guide(city="Bégadan", country_code="FR",
                                             allow_imprecise=True)
     assert res["cached"] is True

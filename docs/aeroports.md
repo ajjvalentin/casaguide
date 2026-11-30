@@ -163,3 +163,39 @@ Sion n'est donc plus proposé (Ardon → Genève seul).
 | Seminyak | DPS principal | DPS principal | DPS 10 min, 25,4 M (2018) |
 | Bégadan | BOD principal | BOD principal | BOD 71 min, 5,7 M (2022) |
 | Tokyo | HND principal | **HND principal, NRT second** | HND 21 min, 85,9 M (2024) ; NRT 60 min, 39,8 M (2024) ; IBR 90,4 min (hors fenêtre) |
+
+## 7. Gare et MÉTRO à l'aéroport ; rattrapage des fiches existantes (V2-96e)
+
+Dans la même requête Overpass que l'aérodrome (aucune requête de plus), à ≤ 800 m
+d'une aérogare (ou du point de l'aérodrome s'il n'en a pas) :
+
+- OSM dit **train** (`railway=station|halt`, ni `station=subway`, ni tram, monorail,
+  métro léger, funiculaire ; `train=yes` l'emporte) → « Gare ferroviaire à l'aéroport :
+  <nom> » + lien du planificateur ferroviaire du pays (`ops/data/rail_planners.json`) ;
+- OSM dit **métro** (`station=subway`, `enrich/airports.is_metro_station`) → « Métro à
+  l'aéroport : <nom> », **sans** planificateur ferroviaire ;
+- les deux présents → les deux mentions ; fret, lignes touristiques ou préservées :
+  toujours écartés. Jamais une phrase promettant une liaison vers le logement.
+
+Fait gardé dans `completion_meta._airport.metro_station` (même convention que
+`rail_station` : la clé présente à null dit « cherché, absent »).
+
+Rejeu réel du 30/11/2026 (instance overpass.ch, une requête par aéroport) :
+
+| IATA | Gare ferroviaire | Métro |
+|---|---|---|
+| HND | — | Haneda Airport Terminal 3 (羽田空港第3ターミナル), 198 m |
+| NRT | Narita Airport Terminal 2·3 (空港第2ビル), 21 m | — |
+| GVA | Genève-Aéroport, 250 m (+ lien CFF / SBB) | — |
+| ALC | — | — |
+| MAD | Aeropuerto T4, 198 m (+ lien Renfe) | Aeropuerto T4, 155 m |
+
+À Haneda, les stations Keikyu sont étiquetées `station=subway` dans OSM : le guide dit
+« Métro », ce que dit la source. Le monorail de Tokyo reste écarté.
+
+**Rattrapage** des fiches existantes (guides propriétaires et voyageur) :
+`ops/backfill_airport_stations.py` — UNE requête Overpass par guide (aucune pour un
+guide déjà à jour, aucune pour un jeu de codes déjà résolu dans le passage), sans IA ;
+fusionne `country`, `rail_station`, `metro_station` dans `_airport` et rien d'autre ;
+job `trigger='backfill'` (hors quota) avec l'avant/après ; instance à clé seulement.
+Lancer d'abord `--dry-run` ; options `--property <uuid>`, `--max-properties N`.

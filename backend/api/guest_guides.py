@@ -121,8 +121,9 @@ def generate_guest_guide(*, city: str, country_code: str,
 
     Étapes : (0) anti-abus ; (1) position — `lat`/`lon` fournis (point ajusté dans le
     tunnel) OU géocodage de l'adresse, **refus propre sur mismatch** (V2-46) ;
-    (2) **cache** — un guide guest publié à < `guest_cache_radius_m` et < `guest_cache_
-    max_age_days` est resservi (marge pure) ; (3) création de la fiche guest + commit ;
+    (2) **cache** — un guide guest GÉNÉRÉ (jamais une copie), publié à <
+    `guest_cache_radius_m` et < `guest_cache_max_age_days`, est RECOPIÉ dans une fiche
+    propre à l'acheteur (V2-96e, `repo.clone_guest_guide`, aucun appel IA) ; (3) création de la fiche guest + commit ;
     (4) `pipeline.run_with_retries` (juge auto + publication en interne) ; (5)
     `translate.run` best-effort → 7 langues. Lève `GuestGuideError`/`GuestGuideMismatch`
     sur refus métier.
@@ -175,16 +176,28 @@ def generate_guest_guide(*, city: str, country_code: str,
         else:
             accuracy = "manual"         # point du client, jamais re-géocodé
 
-        # (2) Cache de proximité (resservir un guide voisin récent).
-        cached = repo.find_recent_guest_guide_near(
+        # (2) Cache de proximité — V2-96e : UNE FICHE PAR ACHETEUR. Un guide généré
+        # voisin et récent n'est plus resservi tel quel (le second acheteur voyait
+        # l'adresse et le point du premier dans l'onglet « Arriver ») : il sert de
+        # SOURCE à la fiche propre de l'acheteur (son point, son adresse, son ancrage,
+        # son lien), contenu recopié en SQL, sans IA ni recherche web.
+        source = repo.find_recent_guest_guide_near(
             conn, lat, lon, settings.guest_cache_radius_m,
-            settings.guest_cache_max_age_days)
-        if cached is not None:
-            repo.record_guest_generation(conn, email, ip, str(cached["id"]))
+            settings.guest_cache_max_age_days, country_code=country_code)
+        if source is not None:
+            prop, trace = repo.clone_guest_guide(
+                conn, source, name=name or f"Guide — {city}", city=city,
+                country_code=country_code, lat=lat, lon=lon, address_line1=address,
+                postal_code=postal_code, region=region, geocode_accuracy=accuracy,
+                anchor_kind=anchor_kind)
+            repo.record_guest_generation(conn, email, ip, str(prop["id"]))
+            notes = repo.guest_order_quality_notes(conn, str(source["id"]))
             conn.commit()
-            log.info("Guide voyageur resservi depuis le cache : %s", cached["id"])
-            return {"property": cached, "cached": True, "summary": None,
-                    "quality": None}
+            log.info("Guide voyageur %s : copie de %s (%d lieux, %.0f ms, 0 appel IA)",
+                     prop["id"], source["id"], trace["pois"], trace["duration_ms"])
+            return {"property": prop, "cached": True, "cloned_from": str(source["id"]),
+                    "clone": trace, "summary": None,
+                    "quality": {"notes": notes} if notes else None}
 
         # (3) Création de la fiche guest (position déjà connue).
         prop = repo.create_guest_property(

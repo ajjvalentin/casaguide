@@ -608,6 +608,7 @@ psql -d casaguide -f db/migrations/045_poi_reviews.sql # lieux disparus/requalif
 psql -d casaguide -f db/migrations/046_poi_source_tags.sql # requalification = OSM a changé : pois.source_tags, motif 'criteria' (V2-94b)
 psql -d casaguide -f db/migrations/047_review_merge.sql # file de validation : état 'merged', status_by 'system' (V2-95)
 psql -d casaguide -f db/migrations/048_anchor_kind.sql # ancrage du guide voyageur (address|placed|neighborhood) sur commande et fiche (V2-96b)
+psql -d casaguide -f db/migrations/049_guest_guide_clone.sql # une fiche par acheteur : properties.cloned_from (copie d'un guide voyageur, sans FK) (V2-96e)
 
 # Backend
 cd backend
@@ -1360,6 +1361,21 @@ exposé, peer auth).
   `pax` (inconnu après), puis temps ; fenêtre vide ⇒ règle V2-96. La Zenia : ALC puis RMU ;
   Tokyo : HND puis NRT. La liste courte ajoute les grands à portée de la fenêtre (LAX
   depuis Ontario est le 7e à vol d'oiseau).
+- **Guide voyageur : UNE FICHE PAR ACHETEUR (V2-96e, migration 049)** : le cache de
+  proximité ne ressert plus la MÊME fiche (le second acheteur voyait l'adresse et le point
+  du premier dans « Arriver »). `repo.find_recent_guest_guide_near` ne cherche que parmi
+  les guides RÉELLEMENT GÉNÉRÉS (`cloned_from IS NULL`, même pays) — l'âge qui compte est
+  celui de l'origine, une chaîne de copies ne prolonge jamais un contenu — puis
+  `repo.clone_guest_guide` crée la fiche de l'acheteur (son point, son adresse, son
+  ancrage, son `guide_token`) et y recopie en SQL lieux, traductions, sections et langues
+  (colonnes lues dans le catalogue : une colonne ajoutée à `pois` est recopiée d'office),
+  SANS IA ni réseau, journalisé `system` + job `trigger='clone'` (hors quota). `cloned_from`
+  SANS clé étrangère : un `ON DELETE SET NULL` ferait d'une copie orpheline un « guide
+  généré » resservi. Les guides voyageur restent hors revérification nocturne : une copie
+  n'ajoute aucune requête Overpass. Corollaire corrigé au passage : `anchor_kind`/
+  `geocode_accuracy` n'arrivaient PAS au rendu (`get_published_property_by_token` et
+  `_property_public` les filtraient) — un guide « quartier » s'affichait en mode adresse.
+  Couvert par `test_guest_clone.py` (page ET `/data`, client IA qui échoue si appelé).
 - **Rubrique chicha suspendue (V2-96)** : `CASAGUIDE_SHISHA_ENABLED` (défaut 0) est la
   SEULE source de vérité ; à 0, passe web coupée, catégorie `shisha` filtrée à la LECTURE
   partout (`api/repo.hidden_categories`, `refresh`, `reviews`), données intouchées, aucune

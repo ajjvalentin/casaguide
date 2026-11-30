@@ -923,6 +923,11 @@ def _property_public(prop: dict) -> dict:
         "default_lang": prop["default_lang"],
         "published_langs": prop["published_langs"],
         "tourism_license": prop["tourism_license"],
+        # V2-96b/96e : comment le point a été obtenu (guide voyageur) — l'onglet
+        # « Arriver » en déduit « logement » ou « secteur ». Ces deux champs étaient
+        # filtrés ici : un guide « quartier » s'affichait en mode adresse.
+        "anchor_kind": prop.get("anchor_kind"),
+        "geocode_accuracy": prop.get("geocode_accuracy"),
         "contact": {
             "name": prop["contact_name"],
             "phone": prop["contact_phone"],

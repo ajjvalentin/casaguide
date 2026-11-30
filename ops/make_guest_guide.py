@@ -89,7 +89,9 @@ def main(argv: list[str] | None = None) -> int:
     prop = res["property"] or {}
     token = prop.get("guide_token")
     if res["cached"]:
-        log.info("✔ CACHE : guide voisin récent resservi — token %s", token)
+        log.info("✔ CACHE : fiche propre recopiée du guide %s (aucun appel IA, %s ms) — "
+                 "token %s", res.get("cloned_from"),
+                 (res.get("clone") or {}).get("duration_ms"), token)
         return 0
 
     summary = res["summary"] or {}

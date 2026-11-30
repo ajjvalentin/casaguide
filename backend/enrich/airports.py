@@ -88,6 +88,9 @@ class Airport:
     # de l'aérodrome s'il n'a pas d'aérogare dans OSM), à ≤ RAIL_STATION_MAX_M. Un FAIT
     # relevé dans OSM, jamais une promesse de liaison vers le logement. None = aucune.
     rail: dict | None = field(default=None, compare=False, hash=False)
+    # Station de MÉTRO à l'aéroport (V2-96e) : même règle de distance que la gare, sur
+    # les seuls objets que OSM dit `station=subway`. Un fait de source, None = aucune.
+    metro: dict | None = field(default=None, compare=False, hash=False)
 
 
 @dataclass(frozen=True)
@@ -299,12 +302,14 @@ TERMINAL_RADIUS_M = 4000
 RAIL_STATION_MAX_M = 800
 RAIL_SEARCH_RADIUS_M = TERMINAL_RADIUS_M + RAIL_STATION_MAX_M
 
-# Métro, tram, métro léger, monorail, funiculaire : écartés. La distinction n'est pas
-# assez fiable dans OSM pour les SIGNALER à part (étiquetage hétérogène : `station=…`,
-# `subway=yes`, `light_rail=yes`…) ; on ne garde que ce qui est sûrement du TRAIN.
-# Prix de cette prudence, mesuré le 30/11 : à Haneda, la gare Keikyu (ligne de chemin de
-# fer) est étiquetée `station=subway` parce que souterraine → écartée. On préfère taire
-# une gare réelle plutôt qu'appeler « gare ferroviaire » une station de métro.
+# Métro, tram, métro léger, monorail, funiculaire : jamais appelés « gare ferroviaire »
+# (étiquetage hétérogène : `station=…`, `subway=yes`, `light_rail=yes`…) ; on ne garde
+# comme TRAIN que ce qui l'est sûrement. Constat du 30/11 : à Haneda, la gare Keikyu est
+# étiquetée `station=subway` (souterraine) → aucune gare, et le voyageur n'apprenait rien.
+# V2-96e : ce que OSM dit MÉTRO (`station=subway`, et seulement cela) est désormais
+# SIGNALÉ à part, sous son nom de source (« Métro à l'aéroport »), sans planificateur
+# ferroviaire. Tram, monorail, métro léger, funiculaire, fret, lignes touristiques :
+# toujours écartés.
 _NOT_TRAIN_STATION = frozenset({"subway", "light_rail", "monorail", "tram", "funicular",
                                 "miniature"})
 _NOT_TRAIN_FLAGS = ("subway", "light_rail", "monorail", "tram", "funicular")
@@ -325,6 +330,22 @@ def is_train_station(tags: dict) -> bool:
     if (tags.get("station") or "").lower() in _NOT_TRAIN_STATION:
         return False
     return not any(tags.get(k) == "yes" for k in _NOT_TRAIN_FLAGS)
+
+
+def is_metro_station(tags: dict) -> bool:
+    """Station de MÉTRO selon OSM (PURE, V2-96e) : `railway=station|halt`, nommée,
+    `station=subway` — exactement ce que dit la source, rien de plus. Une station qui
+    est AUSSI une gare (`train=yes`) relève de `is_train_station`, pas d'ici. Fret,
+    ligne touristique ou préservée : écartées."""
+    if tags.get("railway") not in ("station", "halt") or not (tags.get("name") or "").strip():
+        return False
+    if (tags.get("usage") in ("tourism", "freight")
+            or tags.get("railway:traffic_mode") == "freight"
+            or tags.get("railway:preserved") == "yes"):
+        return False
+    if tags.get("train") == "yes":
+        return False
+    return (tags.get("station") or "").lower() == "subway"
 
 
 def build_osm_query(cands: list[Airport], timeout_s: int) -> str:
@@ -385,6 +406,8 @@ def match_osm(cands: list[Airport], elements: list[dict]) -> list[Airport]:
                  and (p := _pos(el)) is not None]
     stations = [(p, el) for el in elements
                 if is_train_station(el.get("tags") or {}) and (p := _pos(el)) is not None]
+    metros = [(p, el) for el in elements
+              if is_metro_station(el.get("tags") or {}) and (p := _pos(el)) is not None]
     out = []
     for a in cands:
         best = None
@@ -410,7 +433,8 @@ def match_osm(cands: list[Airport], elements: list[dict]) -> list[Airport]:
         access = near[0][1] if near and near[0][0] <= TERMINAL_RADIUS_M else None
         out.append(replace(a, osm=el, military=_is_military(el.get("tags") or {}),
                            access=access,
-                           rail=find_rail_station(center, terminals, stations)))
+                           rail=find_rail_station(center, terminals, stations),
+                           metro=find_rail_station(center, terminals, metros)))
     return out
 
 
@@ -469,7 +493,9 @@ def choice_meta(c: Choice) -> dict:
             # l'aéroport. La CLÉ présente (même à None) dit que la recherche a été faite ;
             # une fiche antérieure n'a pas la clé.
             "country": (c.airport.country or "").upper() or None,
-            "rail_station": c.airport.rail}
+            "rail_station": c.airport.rail,
+            # V2-96e : station de métro relevée à l'aéroport (même convention de clé).
+            "metro_station": c.airport.metro}
 
 
 # ── Moisson (réseau : OSRM + UNE requête Overpass ; aucun appel IA) ──────────

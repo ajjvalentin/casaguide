@@ -108,6 +108,15 @@ _UI7: dict[str, dict[str, str]] = {
                              "de": "Bahnhof am Flughafen: {name}",
                              "nl": "Treinstation op de luchthaven: {name}",
                              "sq": "Stacion hekurudhor në aeroport: {name}"},
+    # V2-96e : ce que OSM dit MÉTRO (`station=subway`) à l'aéroport. Un fait de source,
+    # sans planificateur ferroviaire, jamais la promesse d'une liaison vers le logement.
+    "airport_metro_station": {"fr": "Métro à l'aéroport : {name}",
+                              "en": "Metro at the airport: {name}",
+                              "es": "Metro en el aeropuerto: {name}",
+                              "it": "Metropolitana all'aeroporto: {name}",
+                              "de": "U-Bahn am Flughafen: {name}",
+                              "nl": "Metro op de luchthaven: {name}",
+                              "sq": "Metro në aeroport: {name}"},
     "rail_planner": {"fr": "Horaires des trains ({operator})",
                      "en": "Train times ({operator})", "es": "Horarios de trenes ({operator})",
                      "it": "Orari dei treni ({operator})", "de": "Zugverbindungen ({operator})",
@@ -180,27 +189,34 @@ _UI7: dict[str, dict[str, str]] = {
                 "de": "Beliebt", "nl": "Populair", "sq": "I njohur"},
     # V2-54 Mission C : pieds de guide voyageur (acquisition B2B + pont Holaquetal).
     "b2b_lead": {
-        "fr": "Ce guide a été généré automatiquement. Votre hôte pourrait vous offrir "
-              "bien mieux : un guide personnalisé du logement — arrivée, wifi, ses "
-              "adresses préférées.",
-        "en": "This guide was generated automatically. Your host could offer you much "
-              "more: a personalised guide to your accommodation — arrival, wifi, their "
-              "favourite spots.",
-        "es": "Esta guía se generó automáticamente. Tu anfitrión podría ofrecerte mucho "
-              "más: una guía personalizada del alojamiento — llegada, wifi, sus "
-              "direcciones favoritas.",
-        "de": "Dieser Reiseführer wurde automatisch erstellt. Ihr Gastgeber könnte "
-              "Ihnen viel mehr bieten: einen persönlichen Unterkunftsführer — Anreise, "
-              "WLAN, seine Lieblingsadressen.",
-        "nl": "Deze gids is automatisch gegenereerd. Je gastheer kan je veel meer "
-              "bieden: een persoonlijke gids voor je accommodatie — aankomst, wifi, "
-              "favoriete adressen.",
-        "it": "Questa guida è stata generata automaticamente. Il tuo host potrebbe "
-              "offrirti molto di più: una guida personalizzata dell'alloggio — arrivo, "
-              "wifi, i suoi indirizzi preferiti.",
+        # V2-96e : l'hôte AJOUTE — ce guide n'est plus présenté comme inférieur
+        # (« bien mieux » dévalorisait le guide que le voyageur venait d'acheter).
+        "fr": "Ce guide a été généré automatiquement. Votre hôte peut vous offrir "
+              "encore plus : un guide personnalisé de son logement, avec toutes les "
+              "informations utiles à votre séjour (arrivée, wifi, ses adresses "
+              "préférées).",
+        "en": "This guide was generated automatically. Your host can offer you even "
+              "more: a personalised guide to their accommodation, with all the useful "
+              "information for your stay (arrival, wifi, their favourite places).",
+        "es": "Esta guía se ha generado automáticamente. Tu anfitrión puede ofrecerte "
+              "aún más: una guía personalizada de su alojamiento, con toda la "
+              "información útil para tu estancia (llegada, wifi, sus lugares "
+              "favoritos).",
+        "de": "Dieser Reiseführer wurde automatisch erstellt. Ihr Gastgeber kann Ihnen "
+              "noch mehr bieten: einen persönlichen Führer zu seiner Unterkunft, mit "
+              "allen nützlichen Informationen für Ihren Aufenthalt (Anreise, WLAN, "
+              "seine Lieblingsadressen).",
+        "nl": "Deze gids is automatisch gegenereerd. Je gastheer kan je nog meer "
+              "bieden: een persoonlijke gids voor zijn accommodatie, met alle nuttige "
+              "informatie voor je verblijf (aankomst, wifi, zijn favoriete adressen).",
+        "it": "Questa guida è stata generata automaticamente. Il tuo host può offrirti "
+              "ancora di più: una guida personalizzata del suo alloggio, con tutte le "
+              "informazioni utili per il tuo soggiorno (arrivo, wifi, i suoi indirizzi "
+              "preferiti).",
         "sq": "Ky udhëzues u krijua automatikisht. Mikpritësi juaj mund t'ju ofrojë "
-              "shumë më tepër: një udhëzues të personalizuar të akomodimit — mbërritja, "
-              "wifi, adresat e tij të preferuara."},
+              "edhe më shumë: një udhëzues të personalizuar të akomodimit të tij, me "
+              "të gjitha informacionet e dobishme për qëndrimin tuaj (mbërritja, wifi, "
+              "adresat e tij të preferuara)."},
     "b2b_link": {
         "fr": "Découvrir l'offre pour les hôtes", "en": "See the offer for hosts",
         "es": "Ver la oferta para anfitriones", "de": "Angebot für Gastgeber ansehen",
@@ -1476,6 +1492,13 @@ def _render_from_airport(p: dict, home: str, lang: str) -> str:
             label = _t7(lang, "rail_planner").format(operator=planner.get("operator") or "")
             links.append(f'<a class="trip-btn rail" href="{_esc(planner["url"])}" '
                          f'target="_blank" rel="noopener">{_esc(label)}</a>')
+    # V2-96e : station de métro relevée à l'aéroport — le fait seul, AUCUN lien de
+    # planificateur ferroviaire (ce n'est pas un train).
+    mt = meta.get("metro_station")
+    if isinstance(mt, dict) and (mt.get("name") or "").strip():
+        facts.append(f'<p class="trip-fact">'
+                     f'{_esc(_t7(lang, "airport_metro_station").format(name=_station_label(mt)))}'
+                     f'</p>')
     return (f'<div class="trip-from-airport">{"".join(facts)}'
             f'<div class="trip-btns">{"".join(links)}</div></div>')
 

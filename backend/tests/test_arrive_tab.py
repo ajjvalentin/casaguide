@@ -228,6 +228,42 @@ def test_airport_without_station_no_fact_no_planner():
     assert "travelmode=transit" in block
 
 
+# ── V2-96e : métro à l'aéroport ─────────────────────────────────────────────────
+
+def test_airport_with_metro_only_shows_metro_fact_without_planner():
+    mt = {"name": "羽田空港第1・第2ターミナル", "name_en": "Haneda Airport Terminal 1·2",
+          "dist_m": 90}
+    block = _alc_block({"country": "ES", "rail_station": None, "metro_station": mt})
+    assert ("Métro à l'aéroport : Haneda Airport Terminal 1·2 (羽田空港第1・第2ターミナル)"
+            in block)
+    # Pas de planificateur ferroviaire pour un métro, même dans un pays qui en a un.
+    assert "Horaires des trains" not in block and "trip-btn rail" not in block
+    assert "Gare ferroviaire" not in block
+
+
+def test_airport_with_train_and_metro_shows_both_mentions():
+    st = {"name": "Aeropuerto T4", "name_en": None, "dist_m": 120}
+    mt = {"name": "Aeropuerto T4", "name_en": None, "dist_m": 60}
+    block = _alc_block({"country": "ES", "rail_station": st, "metro_station": mt})
+    assert "Gare ferroviaire à l'aéroport : Aeropuerto T4" in block
+    assert "Métro à l'aéroport : Aeropuerto T4" in block
+    assert block.count("trip-btn rail") == 1           # un seul planificateur (le train)
+
+
+def test_metro_mention_never_promises_a_connection():
+    mt = {"name": "Aeropuerto T1-T2-T3", "name_en": None, "dist_m": 60}
+    for lang in guide_page.GUIDE_LANGS:
+        arrive = _panel(_guest(pois=[_transport(
+            "Madrid-Barajas", "airport", lat=40.47, lon=-3.56, drive=30,
+            reason="principal", meta={"country": "ES", "metro_station": mt})],
+            lang=lang), "arrive")
+        text = _html.unescape(arrive)
+        assert "Aeropuerto T1-T2-T3" in text, lang
+        for bad in ("jusqu'au logement", "to your accommodation", "hasta el alojamiento",
+                    "direct", "directo"):
+            assert bad not in text, (lang, bad)
+
+
 def test_legacy_airport_record_shows_transit_link_only():
     """Fiche d'aéroport d'avant V2-96b (ni pays ni gare) : le lien d'itinéraire seul."""
     block = _alc_block({})
@@ -366,11 +402,47 @@ def test_no_terminal_falls_back_to_aerodrome_point():
     assert m.rail and m.rail["near"] == "aerodrome"
 
 
-def test_subway_only_airport_has_no_rail_fact():
+def test_subway_only_airport_has_no_rail_fact_but_a_metro_fact():
     term = {"type": "way", "id": 2, "center": {"lat": 40.010, "lon": 3.0},
             "tags": {"aeroway": "terminal"}}
     m = _match([term, _st("Metro T1", 40.0101, 3.0, station="subway", subway="yes")])
     assert m.rail is None
+    assert m.metro and m.metro["name"] == "Metro T1" and m.metro["near"] == "terminal"
+
+
+def test_train_and_metro_both_found_tram_and_monorail_never():
+    term = {"type": "way", "id": 2, "center": {"lat": 40.010, "lon": 3.0},
+            "tags": {"aeroway": "terminal"}}
+    m = _match([term, _st("Gare", 40.0105, 3.0),
+                _st("Metro", 40.0102, 3.0, station="subway"),
+                _st("Tram", 40.0101, 3.0, station="tram"),
+                _st("Mono", 40.0100, 3.0, station="monorail", monorail="yes")])
+    assert m.rail["name"] == "Gare" and m.metro["name"] == "Metro"
+
+
+def test_metro_beyond_800m_is_absent():
+    term = {"type": "way", "id": 2, "center": {"lat": 40.010, "lon": 3.0},
+            "tags": {"aeroway": "terminal"}}
+    m = _match([term, _st("Metro loin", 40.0185, 3.0, station="subway")])
+    assert m.metro is None
+
+
+@pytest.mark.parametrize("tags,expected", [
+    ({"railway": "station", "name": "M", "station": "subway"}, True),
+    ({"railway": "halt", "name": "M", "station": "subway"}, True),
+    ({"railway": "station", "name": "M", "station": "subway", "train": "yes"}, False),
+    ({"railway": "station", "name": "M", "subway": "yes"}, False),   # la source ne dit pas station=subway
+    ({"railway": "station", "name": "T", "station": "tram"}, False),
+    ({"railway": "station", "name": "L", "station": "light_rail"}, False),
+    ({"railway": "station", "name": "Mo", "station": "monorail"}, False),
+    ({"railway": "station", "name": "F", "station": "subway", "usage": "freight"}, False),
+    ({"railway": "station", "name": "P", "station": "subway",
+      "railway:preserved": "yes"}, False),
+    ({"railway": "station", "station": "subway"}, False),            # sans nom
+    ({"railway": "station", "name": "Gare"}, False),
+])
+def test_is_metro_station(tags, expected):
+    assert airports.is_metro_station(tags) is expected
 
 
 def test_choice_meta_records_country_and_station_key():
@@ -384,6 +456,7 @@ def test_choice_meta_records_country_and_station_key():
         airports.Airport(iata="ALC", type="large_airport", scheduled=True, name="A",
                          lat=38.2, lon=-0.5, country="ES"), "principal", 50.0, 40.0))
     assert "rail_station" in none and none["rail_station"] is None   # cherché, absent
+    assert "metro_station" in none and none["metro_station"] is None
 
 
 # ── 7. Table des planificateurs (donnée versionnée) ─────────────────────────────
@@ -396,6 +469,11 @@ def test_rail_planner_table_is_well_formed():
         assert re.fullmatch(r"[A-Z]{2}", cc), cc
         assert row["url"].startswith("https://") and row["operator"].strip()
     assert guide_page.rail_planners()["ES"]["operator"] == "Renfe"
+    # V2-96e : trois lignes vérifiées à la main par André (30/11), notées dans le fichier.
+    assert guide_page.rail_planners()["CH"]["url"] == "https://www.sbb.ch"
+    assert guide_page.rail_planners()["FR"]["url"] == "https://www.sncf-connect.com"
+    assert guide_page.rail_planners()["BE"]["url"] == "https://www.belgiantrain.be"
+    assert set(raw["_manual_checks"]) == {"CH", "FR", "BE"}
     assert "JP" not in guide_page.rail_planners()
 
 
@@ -403,6 +481,25 @@ def test_rail_planner_table_is_well_formed():
 
 def test_new_labels_exist_in_every_guide_language():
     for key in ("tab_arrive", "nav_take_me_area", "gps_area", "transit_route",
-                "airport_rail_station", "rail_planner"):
+                "airport_rail_station", "airport_metro_station", "rail_planner"):
         for lang in guide_page.GUIDE_LANGS:
             assert guide_page._UI7[key].get(lang, "").strip(), (key, lang)
+
+
+# ── V2-96e : pied de page du guide voyageur — l'hôte AJOUTE ─────────────────────
+
+def test_b2b_footer_says_host_adds_more_in_every_language():
+    fr = guide_page._UI7["b2b_lead"]["fr"]
+    assert fr == ("Ce guide a été généré automatiquement. Votre hôte peut vous offrir "
+                  "encore plus : un guide personnalisé de son logement, avec toutes les "
+                  "informations utiles à votre séjour (arrivée, wifi, ses adresses "
+                  "préférées).")
+    for lang in guide_page.GUIDE_LANGS:
+        txt = guide_page._UI7["b2b_lead"].get(lang, "")
+        assert txt.strip(), lang
+        for bad in ("bien mieux", "much more", "mucho más", "viel mehr", "veel meer",
+                    "molto di più", "shumë më tepër", "pourrait", "could", "podría"):
+            assert bad not in txt, (lang, bad)
+    page = guide_page.render_guide(_prop(), [], [], AREA, "tok", lang="fr",
+                                   guest_guide=True)
+    assert "Votre hôte peut vous offrir encore plus" in _html.unescape(page)

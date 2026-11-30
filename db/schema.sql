@@ -93,6 +93,10 @@ CREATE TABLE properties (
     -- Ancrage d'un guide voyageur (V2-96b, migration 048) : comment le tunnel a obtenu
     -- le point. NULL = inconnu (repli sur geocode_accuracy).
     anchor_kind      TEXT CHECK (anchor_kind IN ('address', 'placed', 'neighborhood')),
+    -- Copie d'un guide voyageur (V2-96e, migration 049) : id du guide RÉELLEMENT généré
+    -- dont cette fiche recopie le contenu ; NULL = guide généré. Sans clé étrangère
+    -- (une copie orpheline ne doit jamais redevenir candidate du cache).
+    cloned_from      UUID,
     -- Publication
     guide_token      TEXT NOT NULL UNIQUE
                      DEFAULT encode(gen_random_bytes(16), 'hex'), -- lien secret 128 bits
@@ -141,6 +145,7 @@ CREATE TABLE properties (
 );
 CREATE INDEX idx_properties_owner ON properties(owner_id);
 CREATE INDEX idx_properties_geom  ON properties USING GIST(geom);
+CREATE INDEX idx_properties_cloned_from ON properties(cloned_from) WHERE cloned_from IS NOT NULL;
 
 -- Journal des générations de guides voyageur (V2-54, anti-abus) : limites par
 -- e-mail / par IP. Voir db/migrations/035.

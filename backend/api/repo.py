@@ -26,7 +26,7 @@ _PROP_COLS = """
     default_lang, published_langs, contact_name, contact_phone,
     contact_whatsapp, contact_email, contact_backup, tourism_license,
     default_checkin_time, default_checkout_time, care_rules, cover_media_id,
-    auto_send_guide, guest_guide, anchor_kind, created_at, updated_at
+    auto_send_guide, guest_guide, anchor_kind, cloned_from, created_at, updated_at
 """
 
 
@@ -531,20 +531,175 @@ def create_guest_property(conn, *, name: str, city: str, country_code: str,
 
 
 def find_recent_guest_guide_near(conn, lat: float, lon: float,
-                                 radius_m: int, days: int) -> dict | None:
-    """Cache anti-abus (V2-54) : un guide voyageur PUBLIÉ à moins de `radius_m` du
-    point et créé dans les `days` derniers jours → on le ressert (nouveau paiement =
-    nouveau lien vers le même contenu, marge pure). Le plus proche d'abord. None sinon."""
+                                 radius_m: int, days: int,
+                                 country_code: str | None = None) -> dict | None:
+    """Cache de proximité (V2-54 → V2-96e) : un guide voyageur RÉELLEMENT GÉNÉRÉ
+    (`cloned_from IS NULL` — jamais une copie), PUBLIÉ, à moins de `radius_m` du point
+    et créé dans les `days` derniers jours. Le plus proche d'abord. None sinon.
+
+    V2-96e : le guide trouvé n'est plus resservi tel quel — il sert de SOURCE à la
+    fiche propre de l'acheteur (`clone_guest_guide`). Chercher parmi les seuls guides
+    générés garantit que l'âge qui compte est celui du contenu : une chaîne de copies
+    ne prolonge jamais un contenu de plus de `days` jours. `country_code` (si fourni)
+    écarte un guide de l'autre côté d'une frontière (numéros d'urgence, faits de zone)."""
     return conn.execute(
         f"""SELECT {_PROP_COLS} FROM properties
             WHERE guest_guide AND NOT demo AND status = 'published' AND geom IS NOT NULL
+              AND cloned_from IS NULL
+              AND (%s::text IS NULL OR country_code = upper(%s::text))
               AND created_at > now() - make_interval(days => %s)
               AND ST_DWithin(geom::geography,
                              ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s)
             ORDER BY geom <-> ST_SetSRID(ST_MakePoint(%s, %s), 4326)
             LIMIT 1""",
-        (days, lon, lat, radius_m, lon, lat),
+        (country_code, country_code, days, lon, lat, radius_m, lon, lat),
     ).fetchone()
+
+
+def _copy_columns(conn, table: str, exclude: tuple[str, ...]) -> list[str]:
+    """Colonnes d'une table lues dans le CATALOGUE, moins `exclude` : une colonne
+    ajoutée demain à `pois` est recopiée d'office (aucune liste figée à tenir à jour)."""
+    rows = conn.execute(
+        """SELECT column_name FROM information_schema.columns
+           WHERE table_schema = current_schema() AND table_name = %s
+           ORDER BY ordinal_position""", (table,)).fetchall()
+    return [r["column_name"] for r in rows if r["column_name"] not in exclude]
+
+
+def _copy_children(conn, table: str, parent_col: str, src_id: str, dst_id: str,
+                   *, child_table: str | None = None,
+                   child_fk: str | None = None) -> tuple[int, int]:
+    """Recopie les lignes de `table` (rattachées à `src_id` par `parent_col`) vers
+    `dst_id`, avec de NOUVEAUX identifiants, puis leurs lignes filles de `child_table`
+    (clé `child_fk` → nouvel id). Renvoie (lignes, lignes filles). SQL pur, aucune
+    donnée ne transite par Python hors les identifiants."""
+    import uuid  # noqa: PLC0415
+    old_ids = [str(r["id"]) for r in conn.execute(
+        f"SELECT id FROM {table} WHERE {parent_col} = %s ORDER BY id", (src_id,))]
+    if not old_ids:
+        return 0, 0
+    new_ids = [str(uuid.uuid4()) for _ in old_ids]
+    cols = _copy_columns(conn, table, ("id", parent_col, "created_at", "updated_at"))
+    collist = ", ".join(cols)
+    sel = ", ".join(f"t.{c}" for c in cols)
+    conn.execute(
+        f"""INSERT INTO {table} (id, {parent_col}, {collist})
+            SELECT m.new_id, %s, {sel}
+              FROM {table} t
+              JOIN unnest(%s::uuid[], %s::uuid[]) AS m(old_id, new_id) ON t.id = m.old_id""",
+        (dst_id, old_ids, new_ids))
+    n_child = 0
+    if child_table:
+        ccols = _copy_columns(conn, child_table, (child_fk, "updated_at"))
+        cl = ", ".join(ccols)
+        cs = ", ".join(f"c.{x}" for x in ccols)
+        n_child = conn.execute(
+            f"""INSERT INTO {child_table} ({child_fk}, {cl})
+                SELECT m.new_id, {cs}
+                  FROM {child_table} c
+                  JOIN unnest(%s::uuid[], %s::uuid[]) AS m(old_id, new_id)
+                    ON c.{child_fk} = m.old_id""",
+            (old_ids, new_ids)).rowcount
+    return len(old_ids), n_child
+
+
+def clone_guest_guide(conn, source: dict, *, name: str, city: str,
+                      country_code: str, lat: float, lon: float,
+                      address_line1: str | None = None,
+                      postal_code: str | None = None, region: str | None = None,
+                      geocode_accuracy: str = "manual",
+                      anchor_kind: str | None = None) -> tuple[dict, dict]:
+    """UNE FICHE PAR ACHETEUR (V2-96e). Crée la fiche guide voyageur PROPRE au nouvel
+    acheteur — son point, son adresse saisie, son ancrage, son lien (`guide_token`
+    neuf) — et y RECOPIE le contenu du guide généré `source` : lieux (`pois`, temps de
+    trajet compris, tels quels : écart ≤ rayon du cache), traductions des lieux,
+    sections et leurs traductions, langues publiées. Faits de commune : recopiés sous
+    la commune saisie par l'acheteur si elle diffère de celle de la source et n'en a
+    pas déjà (jamais un écrasement, âge d'origine conservé).
+
+    AUCUN appel IA ni réseau : SQL pur, dans la transaction de l'appelant. Écritures
+    journalisées comme une génération (auteur `system`, lot + job `trigger='clone'`).
+    La source n'est PAS modifiée. Les médias ne sont pas recopiés (un guide voyageur
+    n'en a pas ; une clé de stockage partagée lierait les deux fiches).
+
+    Renvoie (fiche publiée, trace)."""
+    import time  # noqa: PLC0415
+    import uuid  # noqa: PLC0415
+
+    from enrich import journal  # noqa: PLC0415
+
+    t0 = time.perf_counter()
+    src_id = str(source["id"])
+    owner_id = guest_guide_owner_id(conn)
+    row = conn.execute(
+        """INSERT INTO properties
+              (owner_id, name, address_line1, postal_code, city, region,
+               country_code, default_lang, published_langs, guest_guide, demo,
+               geom, geocode_source, geocode_accuracy, anchor_kind, cloned_from,
+               status)
+           SELECT %s, %s, %s, %s, %s, %s, %s, s.default_lang, s.published_langs,
+                  TRUE, FALSE, ST_SetSRID(ST_MakePoint(%s, %s), 4326), 'manual', %s,
+                  %s, s.id, 'draft'
+             FROM properties s WHERE s.id = %s
+           RETURNING id""",
+        (owner_id, name, address_line1 or city, postal_code, city, region,
+         country_code.upper(), lon, lat, geocode_accuracy, anchor_kind, src_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"guide source introuvable : {src_id}")
+    new_id = str(row["id"])
+
+    batch_id = str(uuid.uuid4())
+    job_id = conn.execute(
+        """INSERT INTO enrichment_jobs (property_id, trigger, status, started_at)
+           VALUES (%s, 'clone', 'running', now()) RETURNING id""",
+        (new_id,)).fetchone()["id"]
+    journal.declare(conn, "system", batch_id=batch_id, job_id=str(job_id))
+
+    n_pois, n_poi_tr = _copy_children(conn, "pois", "property_id", src_id, new_id,
+                                      child_table="poi_translations", child_fk="poi_id")
+    n_secs, n_sec_tr = _copy_children(conn, "property_sections", "property_id", src_id,
+                                      new_id, child_table="section_translations",
+                                      child_fk="section_id")
+
+    # Faits de COMMUNE (`area_facts` par pays + nom de commune) : la source les lit sous
+    # SA commune. Si l'acheteur a saisi un autre nom, ils seraient perdus → recopiés
+    # sous le sien, seulement s'ils n'y existent pas (jamais d'écrasement).
+    n_facts = 0
+    if ((source.get("city") or "").strip().casefold() != (city or "").strip().casefold()
+            and (source.get("country_code") or "").upper() == country_code.upper()):
+        n_facts = conn.execute(
+            """INSERT INTO area_facts (country_code, admin_area, fact_type, content,
+                                       source, fetched_at)
+               SELECT country_code, %s, fact_type, content, source, fetched_at
+                 FROM area_facts WHERE country_code = %s AND admin_area = %s
+               ON CONFLICT (country_code, admin_area, fact_type) DO NOTHING""",
+            (city, country_code.upper(), source.get("city"))).rowcount
+
+    conn.execute("UPDATE properties SET status = 'published', updated_at = now() "
+                 "WHERE id = %s", (new_id,))
+    trace = {"cloned_from": src_id, "source_created_at": str(source.get("created_at")),
+             "pois": n_pois, "poi_translations": n_poi_tr, "sections": n_secs,
+             "section_translations": n_sec_tr, "area_facts": n_facts,
+             "ai_calls": 0, "cost_cts": 0,
+             "duration_ms": round((time.perf_counter() - t0) * 1000, 1)}
+    conn.execute(
+        """UPDATE enrichment_jobs SET status = 'done', finished_at = now(),
+                  steps = jsonb_build_object('clone', %s::jsonb)
+           WHERE id = %s""", (json.dumps(trace), job_id))
+    prop = conn.execute(f"SELECT {_PROP_COLS} FROM properties WHERE id = %s",
+                        (new_id,)).fetchone()
+    return prop, trace
+
+
+def guest_order_quality_notes(conn, property_id: str) -> str | None:
+    """Notes de qualité de la commande qui a GÉNÉRÉ ce guide (V2-57), pour les
+    reporter sur une copie (V2-96e : même contenu, mêmes manques). None si aucune."""
+    row = conn.execute(
+        """SELECT quality_notes FROM guest_guide_orders
+           WHERE property_id = %s AND quality_notes IS NOT NULL
+           ORDER BY delivered_at DESC NULLS LAST LIMIT 1""", (property_id,)).fetchone()
+    return row["quality_notes"] if row else None
 
 
 def get_demo_guide_token(conn) -> str | None:
@@ -1396,13 +1551,15 @@ def count_jobs_current_month(conn, property_id: str) -> int:
     qui n'a rien produit — clé IA invalide, serveurs OSM indisponibles… — ne
     doit pas consommer le quota du propriétaire (M-01). Les jobs de traduction
     (trigger='translate', M-09) ne sont pas des enrichissements : hors quota. Pas plus
-    que la revérification nocturne (trigger='refresh', V2-93), lancée par le système."""
+    que la revérification nocturne (trigger='refresh', V2-93), lancée par le système,
+    ni la copie d'un guide voyageur (trigger='clone') ou un rattrapage ('backfill'),
+    V2-96e."""
     return conn.execute(
         """SELECT count(*) AS n FROM enrichment_jobs
            WHERE property_id = %s
              AND created_at >= date_trunc('month', now())
              AND status <> 'failed'
-             AND trigger NOT IN ('translate', 'refresh')""",
+             AND trigger NOT IN ('translate', 'refresh', 'clone', 'backfill')""",
         (property_id,),
     ).fetchone()["n"]
 
@@ -1417,7 +1574,7 @@ def count_owner_jobs_current_month(conn, owner_id: str) -> int:
            WHERE p.owner_id = %s
              AND j.created_at >= date_trunc('month', now())
              AND j.status <> 'failed'
-             AND j.trigger NOT IN ('translate', 'refresh')""",
+             AND j.trigger NOT IN ('translate', 'refresh', 'clone', 'backfill')""",
         (owner_id,),
     ).fetchone()["n"]
 
@@ -1477,7 +1634,10 @@ def get_published_property_by_token(conn, token: str) -> dict | None:
                   ST_Y(geom) AS lat, ST_X(geom) AS lon,
                   default_lang, published_langs, access_mode, guest_guide,
                   contact_name, contact_phone, contact_whatsapp, contact_email,
-                  contact_backup, tourism_license, cover_media_id
+                  contact_backup, tourism_license, cover_media_id,
+                  -- V2-96e : l'ancrage (V2-96b) n'arrivait jamais au rendu — un guide
+                  -- « quartier » s'affichait en mode adresse. Lu ici, une fois.
+                  anchor_kind, geocode_accuracy
            FROM properties
            WHERE guide_token = %s AND status = 'published'""",
         (token,),
@@ -1496,7 +1656,8 @@ def get_published_property_by_id(conn, property_id: str) -> dict | None:
                   ST_Y(geom) AS lat, ST_X(geom) AS lon,
                   default_lang, published_langs, access_mode, guide_token, guest_guide,
                   contact_name, contact_phone, contact_whatsapp, contact_email,
-                  contact_backup, tourism_license, cover_media_id
+                  contact_backup, tourism_license, cover_media_id,
+                  anchor_kind, geocode_accuracy
            FROM properties
            WHERE id = %s AND status = 'published'""",
         (property_id,),

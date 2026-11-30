@@ -185,3 +185,33 @@ def test_replay_keeps_every_allowed_value(scratch_db):
     for name, (_t, _c, _m, values) in checks.items():
         assert name in after, f"{name} a disparu au rejeu"
         assert set(values) <= set(after[name][3]), f"{name} rétrécie au rejeu"
+
+
+def test_049_clone_column_is_replayable(scratch_db):
+    """V2-96e (migration 049) : `properties.cloned_from` existe sur une base neuve
+    (schema.sql), survit au rejeu complet, et 049 se rejoue une seconde fois sans
+    erreur sur une base qui porte une copie. Aucune clé étrangère (une copie orpheline
+    ne doit jamais redevenir candidate du cache)."""
+    for f in (ROOT / "db" / "schema.sql", ROOT / "db" / "seed.sql", *MIGRATIONS):
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    with psycopg.connect(scratch_db) as conn:
+        owner = conn.execute(
+            "INSERT INTO owners (email, full_name) VALUES ('c@example.invalid', 'R') "
+            "RETURNING id").fetchone()[0]
+        conn.execute(
+            "INSERT INTO properties (owner_id, name, address_line1, city, country_code, "
+            "guest_guide, cloned_from) VALUES (%s, 'C', 'Rue 1', 'Sion', 'CH', TRUE, %s)",
+            (owner, str(uuid.uuid4())))
+        conn.commit()
+    mig = ROOT / "db" / "migrations" / "049_guest_guide_clone.sql"
+    r = _psql(scratch_db, mig)
+    assert r.returncode == 0, r.stderr[-800:]
+    with psycopg.connect(scratch_db) as conn:
+        assert conn.execute("SELECT count(*) FROM properties WHERE cloned_from IS NOT NULL"
+                            ).fetchone()[0] == 1
+        fks = conn.execute(
+            "SELECT count(*) FROM pg_constraint WHERE contype = 'f' "
+            "AND conrelid = 'properties'::regclass "
+            "AND pg_get_constraintdef(oid) LIKE '%%(cloned_from)%%'").fetchone()[0]
+        assert fks == 0
