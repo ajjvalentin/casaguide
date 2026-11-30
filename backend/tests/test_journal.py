@@ -78,13 +78,18 @@ def _snap(conn, poi_id):
 # ── Le déclencheur ───────────────────────────────────────────────────────────
 
 def test_tracked_columns_are_exactly_lockable_fields():
-    """Même garde qu'en V2-91 : la liste du déclencheur (migration ET schema.sql)
-    est EXACTEMENT `locks.LOCKABLE_FIELDS`."""
-    for path in (ROOT / "db" / "migrations" / "043_content_changes.sql",
-                 ROOT / "db" / "schema.sql"):
+    """Même garde qu'en V2-91 : la liste du déclencheur est EXACTEMENT
+    `locks.LOCKABLE_FIELDS` dans la 043 (historique), puis `LOCKABLE_FIELDS` +
+    `journal.EXTRA_TRACKED` (V2-94 : `source_ref`) dans la 045 et schema.sql."""
+    expected = {"043_content_changes.sql": LOCKABLE_FIELDS,
+                "045_poi_reviews.sql": LOCKABLE_FIELDS + journal.EXTRA_TRACKED,
+                "schema.sql": LOCKABLE_FIELDS + journal.EXTRA_TRACKED}
+    for name, want in expected.items():
+        path = (ROOT / "db" / name if name == "schema.sql"
+                else ROOT / "db" / "migrations" / name)
         m = re.search(r"tracked CONSTANT text\[\] := ARRAY\[(.*?)\];", path.read_text(), re.S)
         assert m, path
-        assert tuple(re.findall(r"'(\w+)'", m.group(1))) == LOCKABLE_FIELDS, path
+        assert tuple(re.findall(r"'(\w+)'", m.group(1))) == want, path
 
 
 def test_retained_field_change_one_row_per_field_exact_values(conn, prop):

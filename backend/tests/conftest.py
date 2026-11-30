@@ -52,3 +52,20 @@ def _overpass_public_by_default():
         yield
     finally:
         settings.overpass_api_key, settings.overpass_url = prev
+
+
+@pytest.fixture(autouse=True)
+def _no_real_rematch_nor_judge(monkeypatch):
+    """V2-94 : une fiche OSM « disparue » déclenche la recherche d'un remplaçant
+    (Overpass) et une demande ouverte appelle le juge (Claude + web). Aucun test ne
+    doit partir sur le réseau : les défauts lèvent ; les tests qui exercent ces
+    chemins injectent leurs propres fetcher / juge."""
+    from enrich import rematch, reviews
+
+    def _no_net(*_a, **_k):
+        raise RuntimeError("réseau interdit en test (remplaçant)")
+
+    def _no_judge(*_a, **_k):
+        raise RuntimeError("réseau interdit en test (juge)")
+    monkeypatch.setattr(rematch, "default_fetch", _no_net)
+    monkeypatch.setattr(reviews, "_default_ask", _no_judge)

@@ -204,7 +204,8 @@ def test_nothing_changed_only_check_columns_written(conn, prop):
     assert rep.modified == 0 and rep.checked == 1
     assert _changes(conn, poi) == []
     assert after["last_checked_at"] is not None and after["source_state"] == "ok"
-    ignore = {"last_checked_at", "source_state", "source_state_since"}
+    ignore = {"last_checked_at", "source_state", "source_state_since",
+              "last_attempt_at"}   # V2-94 : colonne de contrôle de plus
     assert {k: v for k, v in after.items() if k not in ignore} == \
         {k: v for k, v in before.items() if k not in ignore}
 
@@ -282,8 +283,9 @@ def test_recently_checked_property_not_due(conn, prop):
     _run(conn, prop, FakeOSM({_ref(conn, poi): _same(conn, poi)}))
     assert prop not in refresh.due_properties(conn)
     assert refresh.due_properties(conn, property_id=prop) == [prop]
-    conn.execute("UPDATE pois SET last_checked_at = now() - interval '8 days' "
-                 "WHERE id = %s", (poi,))
+    # V2-94 : un contrôle réussi date aussi la tentative (`last_attempt_at`).
+    conn.execute("UPDATE pois SET last_checked_at = now() - interval '8 days', "
+                 "last_attempt_at = now() - interval '8 days' WHERE id = %s", (poi,))
     conn.commit()
     assert prop in refresh.due_properties(conn)
 
@@ -384,7 +386,11 @@ def test_dry_run_writes_nothing_same_report(conn, prop):
     assert dry.steps() == {"checked": 3, "modified": 1,
                            "modified_by_field": {"website": 1}, "closed": 0,
                            "missing": 1, "locked_skipped": 1, "not_recheckable": 1,
-                           "not_checked": 0}
+                           "not_checked": 0,
+                           # V2-94 : compteurs du remplaçant et de la file.
+                           "requalified": 0, "relinked": 0, "reviews_opened": 0,
+                           "reviews_judged": 0, "would_remove": 0, "removed": 0,
+                           "reviews_obsolete": 0}
     assert dry.changes == real.changes
 
 

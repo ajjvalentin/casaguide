@@ -187,9 +187,11 @@ d'écriture sur `pois` ne peut y échapper.
 | Annulation | `revert`, `reverts_id` = la ligne annulée | toujours |
 
 Champs suivis : ceux de `enrich.locks.LOCKABLE_FIELDS` (éditables + `geom`, noté
-`{"lat","lon"}`). **Pas** tracés : distances, `fetched_at`, `updated_at`,
+`{"lat","lon"}`), plus `source_ref` (V2-94, `journal.EXTRA_TRACKED` : le rattachement à
+un remplaçant, § 6). **Pas** tracés : distances, `fetched_at`, `updated_at`,
 `completion_meta`, `human_fields`, `status_by`, `status_at`, ni les colonnes
-de contrôle `last_checked_at` / `source_state` / `source_state_since` (V2-93, bruit). Une fiche `suggested`
+de contrôle `last_checked_at` / `last_attempt_at` / `source_state` / `source_state_since`
+(V2-93/94, bruit). Une fiche `suggested`
 rafraîchie à chaque moisson n'écrit **rien**. Hors périmètre : traductions
 (dérivées), sections (écrites par le seul propriétaire), `area_facts` (mission à
 venir : leur rafraîchissement passe par des appels IA) et
@@ -257,9 +259,13 @@ trois champs simples. Aucun appel IA (aucune ligne `api_costs`).
 | Champs | `phone`, `website`, `opening_hours` — rien d'autre (nom, adresse, position, description, coup de cœur intouchés) |
 | Non revérifiables | fiches `web`, `claude`, `owner` (aucun identifiant à réinterroger) : comptées, jamais touchées |
 
-Un logement est **dû** quand une de ses fiches n'a jamais été contrôlée ou l'a été il y
-a plus de `CASAGUIDE_REFRESH_MAX_AGE_DAYS` (7 j) : le timer tourne chaque nuit mais ne
-traite que les dus, la charge s'étale d'elle-même.
+Un logement est **dû** quand une de ses fiches n'a jamais été tentée ou ne l'a pas été
+depuis plus de `CASAGUIDE_REFRESH_MAX_AGE_DAYS` (7 j) : le timer tourne chaque nuit mais
+ne traite que les dus, la charge s'étale d'elle-même. **V2-94** : l'âge se lit sur la plus
+récente de `last_checked_at` (dernier contrôle RÉUSSI) et `last_attempt_at` (dernière
+tentative, même impossible — Overture hors cache). Avant ce correctif, « TEST-52 Murcia »
+était recontrôlé chaque nuit : ses 4 fiches Overture hors cache ne recevaient jamais de
+date. Une panne réseau, elle, ne date rien (le logement est repris la nuit suivante).
 
 **Sources.** OSM : Overpass `node(id:…)`/`way(id:…)`/`relation(id:…)`, paquets de
 `CASAGUIDE_REFRESH_BATCH_SIZE` (100 — un logement typique de ~125 fiches en deux
@@ -283,17 +289,20 @@ remplacé si OSM en donne un aujourd'hui, conservé si OSM reste muet. **Même r
 ré-enrichissement à la demande (`db.upsert_pois`). Un champ **vidé** par le propriétaire
 est verrouillé : le système ne le remplit plus.
 
-### Lieu fermé ou disparu
+### Lieu fermé, disparu ou requalifié
 
-**Constaté, jamais retiré** : `pois.source_state` = `closed` (OSM `is_closed` : fermé,
-désaffecté, date de fin passée…) ou `missing` (l'élément n'existe plus) ;
-`source_state_since` = depuis quand ; la fiche reste `approved` et servie. Aucun champ
-n'est reporté depuis un élément fermé ou disparu. Le retrait passe par le juge et le
-propriétaire (V2-94).
+**Constaté, jamais retiré par le seul constat** : `pois.source_state` = `closed` (OSM
+`is_closed` : fermé, désaffecté, date de fin passée…), `missing` (l'élément n'existe
+plus) ou `requalified` (V2-94 : l'élément existe, n'est pas fermé, mais ses étiquettes ne
+correspondent plus à la catégorie de la fiche — `overpass.category_matches` ; jamais si
+le propriétaire a classé le lieu lui-même, `category_code` dans `human_fields` ; pas
+d'Overture) ; `source_state_since` = depuis quand ; la fiche reste `approved` et servie.
+Aucun champ n'est reporté depuis un élément fermé, disparu ou requalifié. La suite —
+remplaçant, file de validation, juge — est au § 6.
 
 ```sql
 SELECT name, source_ref, source_state, source_state_since FROM pois
-WHERE property_id = '<uuid>' AND source_state IN ('closed', 'missing');
+WHERE property_id = '<uuid>' AND source_state IN ('closed', 'missing', 'requalified');
 ```
 
 ### Lire un passage
@@ -301,7 +310,9 @@ WHERE property_id = '<uuid>' AND source_state IN ('closed', 'missing');
 Un job `enrichment_jobs` par logement (`trigger='refresh'`, **hors quota** du
 propriétaire) ; bilan dans `steps.refresh` : `checked`, `modified` (fiches),
 `modified_by_field`, `closed`, `missing`, `locked_skipped` (la source dit autre chose mais
-le champ est verrouillé), `not_recheckable`, `not_checked` (Overture hors cache). Chaque
+le champ est verrouillé), `not_recheckable`, `not_checked` (Overture hors cache), et depuis
+V2-94 `requalified`, `relinked`, `reviews_opened`, `reviews_judged`, `would_remove`,
+`removed`, `reviews_obsolete` (§ 6). Chaque
 modification est une ligne `update` du journal (§ 4), auteur `system`, avec le lot et
 le job du passage. `last_checked_at` est posé sur toute fiche contrôlée ; une écriture
 qui ne change que ces colonnes ne bouge pas `updated_at`.
@@ -419,3 +430,109 @@ verrouillé. Pour figer l'ancienne valeur, c'est au **propriétaire** de la sais
 édition verrouille le champ). Un retour arrière sert donc à réparer une erreur
 ponctuelle (source vandalisée, bug), pas à refuser durablement une donnée de la source.
 
+---
+
+## 6. Lieux disparus ou requalifiés : remplaçant, file de validation, juge (V2-94)
+
+**Invariant : un lieu n'est retiré d'un guide que par le propriétaire, ou par le juge
+au-dessus du seuil quand aucune garde ne s'applique ; jamais par le seul constat de la
+source.** Et tant que `CASAGUIDE_REVIEW_AUTO_APPLY=0` (défaut), RIEN n'est retiré : le
+juge rend son avis, il est enregistré, et la fiche reste affichée.
+
+Pourquoi : « disparu à la source » ne veut pas dire « lieu fermé ». La recette du 23/11
+(50 guides, 4 081 fiches) a classé 14 fiches supprimées et 15 requalifiées, dont
+« Aéroport de Sion » (`relation/8904897`, supprimée d'OSM — l'aéroport existe toujours)
+et « Aéroport international de Genève » (requalifiée) : l'objet OSM avait été remplacé
+ou réétiqueté, pas le lieu.
+
+### Ordre de traitement d'une fiche à problème (dans `refresh_property`)
+
+1. **Requalification** (§ 5).
+2. **Remplaçant** (`enrich/rematch.py`, fiches OSM `missing` ou `requalified`, **à chaque
+   contrôle tant que le constat dure**) : Overpass autour de la fiche, sélecteurs de la
+   moisson pour sa catégorie, rayon `CASAGUIDE_REMATCH_RADIUS_M` (300 m) ou
+   `CASAGUIDE_REMATCH_RADIUS_LARGE_M` (2 000 m) pour `CASAGUIDE_REMATCH_LARGE_CATEGORIES`
+   (aéroport, gare, hôpital, centre commercial, plage). Écartés : l'élément d'origine, les
+   fermés, ceux qui ne correspondent pas à la catégorie, les sans-nom. Score =
+   `fusion.name_similarity` sur le nom et la variante locale (`_name_local`).
+   **Rattachement** si et seulement si EXACTEMENT un candidat atteint
+   `CASAGUIDE_REMATCH_MIN_SIMILARITY` (0,85) et que le nom de la fiche n'est pas
+   générique : `source_ref` prend la nouvelle valeur, `source_state='ok'`, rien d'autre ;
+   les trois champs simples suivent la nouvelle source au même passage, sous les verrous.
+   Une ligne de journal `update` `source_ref` (auteur `system`, lot de la nuit),
+   annulable par `ops/revert_changes.py --change <id>`.
+   - Remplaçant déjà présent comme **autre fiche retenue** : pas de rattachement, demande
+     `duplicate` (constat factuel, sans juge).
+   - Présent comme fiche `suggested`/`rejected` : pas de rattachement, la demande part au
+     propriétaire (`must_ask_owner`, `evidence.replacement_existing`).
+   - Recherche en échec réseau : rien n'est ouvert ce soir-là pour cette fiche.
+3. **Persistance** : une demande n'est ouverte que si le constat dure depuis
+   `CASAGUIDE_REVIEW_MIN_DAYS` (7 j : vu à deux contrôles hebdomadaires).
+4. **Juge** (`judge.build_removal_prompt`, recherche web) puis **application**.
+
+### La file — `poi_reviews` (migration 045)
+
+| `state` | Sens |
+|---|---|
+| `pending` | en attente (une seule par fiche, garanti par un index unique) ; la fiche reste affichée |
+| `auto_applied` | retirée par le juge (AUTO_APPLY=1) ; annulable (`undo`) |
+| `accepted` | retrait accepté par le propriétaire |
+| `dismissed` | le propriétaire garde le lieu — vaut pour CET épisode (`source_state_since`) : pas de réouverture tant que l'épisode dure ; un nouvel épisode rouvre |
+| `obsolete` | l'état est redevenu `ok`, ou la fiche n'est plus retenue (`resolved_by='system'`) |
+
+**Gardes** (`evidence.guards`, `must_ask_owner`) — demande TOUJOURS posée au propriétaire,
+quel que soit le juge : fiche avec un champ dans `human_fields` ; catégorie vitale
+(`hospital`, `pharmacy`, `police` — plancher V2-80) ; retrait qui viderait la catégorie du
+guide ; remplaçant présent comme fiche non retenue. Recalculées au moment d'appliquer.
+
+**Juge.** Sortie JSON stricte validée (`verdict` remove|keep, `confidence` 0–1, `reason`,
+`evidence_url` http(s) ou null) ; toute réponse non conforme ou tout échec laisse la
+demande `pending` sans avis (`evidence.judge_error`) — rien n'est retiré. Coûts dans
+`api_costs` (`operation='review'`, job de la nuit), essais ratés compris. Plafond
+`CASAGUIDE_REVIEW_MAX_AI_CALLS` (20) **par passage** : au-delà, jugé une nuit suivante.
+
+**Application.** `remove` à confiance ≥ `CASAGUIDE_REVIEW_REMOVE_THRESHOLD` (0,90), sans
+garde : avec AUTO_APPLY=1, fiche `rejected` (`status_by='judge'`, journal `judge`),
+demande `auto_applied` ; avec AUTO_APPLY=0, `evidence.would_auto_apply=true` et rien
+d'autre. Une demande `duplicate` sans garde suit la même règle (journal `system`).
+
+| Réglage | Défaut |
+|---|---|
+| `CASAGUIDE_REMATCH_RADIUS_M` / `_LARGE_M` | 300 / 2000 |
+| `CASAGUIDE_REMATCH_LARGE_CATEGORIES` | `airport,train_station,hospital,mall,beach` |
+| `CASAGUIDE_REMATCH_MIN_SIMILARITY` | 0.85 |
+| `CASAGUIDE_REVIEW_MIN_DAYS` | 7 |
+| `CASAGUIDE_REVIEW_MAX_AI_CALLS` | 20 (par passage) |
+| `CASAGUIDE_REVIEW_MAX_SEARCHES` | 4 (recherches web par appel) |
+| `CASAGUIDE_REVIEW_REMOVE_THRESHOLD` | 0.90 |
+| `CASAGUIDE_REVIEW_AUTO_APPLY` | 0 |
+
+### Lire la file
+
+```sql
+SELECT r.id, p.name, r.reason, r.state, r.source_state_since, r.must_ask_owner,
+       r.judge_verdict, r.judge_confidence, r.judge_reason,
+       r.evidence->'guards' AS guards, r.evidence->'would_auto_apply' AS would,
+       r.evidence->'replacement'->'candidates' AS candidats
+FROM poi_reviews r JOIN pois p ON p.id = r.poi_id
+WHERE r.state = 'pending' ORDER BY r.created_at;
+```
+
+API propriétaire (aucun écran dans V2-94) : `GET /api/properties/{id}/reviews?state=pending`,
+`POST …/reviews/{rid}/accept | dismiss | undo`.
+
+### Passage à blanc
+
+`--dry-run` fait les lectures Overpass (remplaçants compris), n'écrit rien et n'appelle
+PAS le juge ; `--dry-run --with-judge` l'appelle réellement (payant ; coût affiché, non
+écrit en base). Le détail de chaque fiche à problème s'affiche (`⚠ {…}` : état, candidats
+remplaçants et scores, demande qui serait ouverte, avis du juge). Pour juger un constat
+plus récent que 7 jours, poser `CASAGUIDE_REVIEW_MIN_DAYS=0` le temps de la commande.
+
+### Activer le retrait automatique
+
+Seulement quand l'écran propriétaire (voir et annuler un retrait) existe, et après
+lecture des avis accumulés (`would_auto_apply`) pendant la période d'observation :
+`CASAGUIDE_REVIEW_AUTO_APPLY=1` dans `backend/.env`. Revenir à 0 suffit à l'arrêter ;
+un retrait appliqué s'annule par `POST …/reviews/{rid}/undo` (ou
+`ops/revert_changes.py --change <evidence.applied_change_id>`).

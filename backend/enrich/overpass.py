@@ -1295,7 +1295,8 @@ def fetch_elements_by_refs(refs: list[str], *, client: httpx.Client | None = Non
 
 def fetch_by_refs(refs: list[str], *, client: httpx.Client | None = None,
                   batch_size: int | None = None, policy: RetryPolicy | None = None,
-                  sleep: "Callable[[float], None] | None" = None) -> dict[str, dict]:
+                  sleep: "Callable[[float], None] | None" = None,
+                  with_tags: bool = False) -> dict[str, dict]:
     """Interroge Overpass PAR IDENTIFIANT (`node/123`, `way/45`, `relation/6`), par
     paquets de `batch_size` (défaut `settings.refresh_batch_size`). Renvoie, par
     `source_ref` demandé : `{state, phone, website, opening_hours}` avec `state` =
@@ -1306,14 +1307,46 @@ def fetch_by_refs(refs: list[str], *, client: httpx.Client | None = None,
     suivant interrogé. LÈVE si un paquet échoue partout : jamais de « disparu » sur une
     réponse douteuse. Un `source_ref` de forme inconnue est ignoré (absent du
     résultat). `policy` / `sleep` : transmis à `_post_overpass` (la revérification
-    passe `refresh_policy()`, V2-93b)."""
+    passe `refresh_policy()`, V2-93b).
+
+    `with_tags` (V2-94) : chaque entrée porte aussi `tags` (étiquettes brutes de
+    l'élément, `None` s'il a disparu) — sert la détection de la requalification."""
     valid = [r for r in dict.fromkeys(refs) if _REF_RE.match(r or "")]
     elements = fetch_elements_by_refs(valid, client=client, batch_size=batch_size,
                                       policy=policy, sleep=sleep)
-    return {ref: (_source_entry(elements[ref]) if ref in elements
-                  else {"state": "missing", "phone": None, "website": None,
-                        "opening_hours": None})
-            for ref in valid}
+    out: dict[str, dict] = {}
+    for ref in valid:
+        el = elements.get(ref)
+        entry = (_source_entry(el) if el is not None
+                 else {"state": "missing", "phone": None, "website": None,
+                       "opening_hours": None})
+        if with_tags:
+            entry["tags"] = (el.get("tags") or {}) if el is not None else None
+        out[ref] = entry
+    return out
+
+
+def fetch_around(selectors: list[str], lat: float, lon: float, radius_m: int, *,
+                 client: httpx.Client | None = None, policy: RetryPolicy | None = None,
+                 sleep: "Callable[[float], None] | None" = None) -> list[dict]:
+    """Éléments BRUTS (`type`, `id`, `tags`, position) portant l'un des `selectors`
+    dans un rayon autour d'un point — recherche d'un remplaçant (V2-94). Même requête
+    que la moisson (`_build_query`), mêmes garanties que la revérification : une
+    réponse douteuse (miroir périmé, résultat partiel) est refusée — sans quoi un
+    miroir en retard rendrait l'élément d'origine comme son propre « remplaçant »."""
+    if not selectors:
+        return []
+    own = client is None
+    client = client or httpx.Client(timeout=settings.overpass_timeout_s + 10)
+    timeout_s = settings.refresh_overpass_timeout_s
+    try:
+        data = _post_overpass(client, _build_query(selectors, lat, lon, radius_m, timeout_s),
+                              timeout_s=timeout_s, raw=True, accept=_refresh_refusal,
+                              policy=policy, sleep=sleep)
+    finally:
+        if own:
+            client.close()
+    return list(data.get("elements") or [])
 
 
 # Nom local pour montrer au chauffeur (V2-66) : langue « du pays » (tag `name:<lang>`)

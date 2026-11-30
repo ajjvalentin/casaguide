@@ -258,6 +258,34 @@ class Settings:
     # miroir à jour a quelques minutes de retard.
     refresh_max_source_lag_hours: float = float(
         os.getenv("CASAGUIDE_REFRESH_MAX_SOURCE_LAG_HOURS", "48"))
+    # ── Lieux disparus ou requalifiés (V2-94, enrich/rematch.py + enrich/reviews.py) ──
+    # Recherche d'un remplaçant autour de la fiche : rayon normal, et rayon LARGE pour
+    # les objets étendus (le nœud d'un aéroport peut être à 1 km de son ancien contour).
+    rematch_radius_m: int = int(os.getenv("CASAGUIDE_REMATCH_RADIUS_M", "300"))
+    rematch_radius_large_m: int = int(os.getenv("CASAGUIDE_REMATCH_RADIUS_LARGE_M", "2000"))
+    rematch_large_categories: tuple = tuple(
+        c.strip() for c in os.getenv(
+            "CASAGUIDE_REMATCH_LARGE_CATEGORIES",
+            "airport,train_station,hospital,mall,beach").split(",") if c.strip())
+    # Rattachement si et seulement si EXACTEMENT un candidat atteint ce score de nom.
+    rematch_min_similarity: float = float(
+        os.getenv("CASAGUIDE_REMATCH_MIN_SIMILARITY", "0.85"))
+    # File de validation : un constat (disparu, fermé, requalifié) n'ouvre une demande
+    # qu'après avoir duré ce nombre de jours (deux contrôles hebdomadaires).
+    review_min_days: int = int(os.getenv("CASAGUIDE_REVIEW_MIN_DAYS", "7"))
+    # Plafond d'appels au juge PAR PASSAGE (au-delà : demandes jugées une nuit suivante).
+    review_max_ai_calls: int = int(os.getenv("CASAGUIDE_REVIEW_MAX_AI_CALLS", "20"))
+    # Recherches web par appel du juge (coût maîtrisé).
+    review_max_searches: int = int(os.getenv("CASAGUIDE_REVIEW_MAX_SEARCHES", "4"))
+    review_max_tokens: int = int(os.getenv("CASAGUIDE_REVIEW_MAX_TOKENS", "2000"))
+    # Seuil de confiance d'un verdict `remove` pour un retrait automatique.
+    review_remove_threshold: float = float(
+        os.getenv("CASAGUIDE_REVIEW_REMOVE_THRESHOLD", "0.90"))
+    # Retrait automatique DÉSACTIVÉ par défaut : le verdict est enregistré
+    # (`evidence.would_auto_apply`), rien n'est retiré tant que le propriétaire n'a pas
+    # d'écran pour voir et annuler un retrait.
+    review_auto_apply: bool = os.getenv("CASAGUIDE_REVIEW_AUTO_APPLY", "0").strip().lower() in (
+        "1", "true", "yes", "on")
     # Contrainte MÉMOIRE (VPS 3,8 Go de RAM) : DuckDB plafonné, débordement EN FLUX sur
     # disque (`temp_directory`), parallélisme borné, ordre d'insertion non préservé (permet
     # au COPY de streamer au lieu de tout tamponner). Jamais de chargement intégral en RAM.

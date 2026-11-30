@@ -42,6 +42,10 @@ import psycopg
 from psycopg import pq
 
 ACTORS = ("system", "judge", "owner", "support")
+# Colonnes suivies par `trg_pois_journal` HORS champs verrouillables (V2-94,
+# migration 045) : `source_ref` — le rattachement à un remplaçant est journalisé et
+# annulable. Liste du déclencheur = `locks.LOCKABLE_FIELDS` + celle-ci (garde par test).
+EXTRA_TRACKED: tuple[str, ...] = ("source_ref",)
 REVERTIBLE_ACTORS = ("system", "judge")
 
 _SET_SQL = ("SELECT set_config('holaguia.actor', %s, true), "

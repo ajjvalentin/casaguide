@@ -238,3 +238,115 @@ def judge_pois(prop: dict, pois: list[dict],
         _judge_batches(prop, missing, zt, batch_size, ask, verdicts, attempts,
                        label="retry")
     return verdicts, attempts
+
+
+# ── V2-94 : juge des RETRAITS (lieu disparu, fermé ou requalifié à la source) ──
+#
+# Prompt DISTINCT de celui du tri de moisson ci-dessus (qui détecte du bruit dans un
+# lot) : ici, UNE fiche déjà retenue par le propriétaire, que la source dit disparue,
+# fermée ou requalifiée. Le juge vérifie sur le web si le LIEU existe toujours. Le
+# doute profite au maintien : retirer à tort un lieu vivant est pire que garder un
+# lieu fermé une semaine de plus (le propriétaire voit la demande de toute façon).
+
+REMOVAL_VERDICTS = ("remove", "keep")
+
+_REMOVAL_STATE_FR = {
+    "missing": "l'objet a été SUPPRIMÉ d'OpenStreetMap",
+    "closed": "OpenStreetMap marque le lieu FERMÉ (étiquette de fermeture ou date de fin)",
+    "requalified": ("l'objet existe toujours dans OpenStreetMap mais ses étiquettes ne "
+                    "correspondent PLUS à la catégorie de la fiche"),
+}
+
+_REMOVAL_CRITERIA = """\
+Tu vérifies UNE fiche d'un guide d'accueil de logement de vacances. Le propriétaire a
+retenu ce lieu ; la source cartographique (OpenStreetMap/Overture) signale aujourd'hui un
+problème. ATTENTION : « disparu de la source » ne veut PAS dire « lieu fermé ». Très
+souvent l'objet cartographique a seulement été REMPLACÉ (un point devenu un contour, une
+fusion de doublons, un réétiquetage), et le lieu réel existe toujours — un aéroport, une
+gare, un supermarché ou un centre commercial ne disparaissent presque jamais.
+
+Ta tâche : chercher sur le web (site officiel, fiche Google/Maps, presse locale, annuaire
+récent) si CE LIEU, à CETTE adresse, est toujours en activité et correspond toujours à sa
+catégorie.
+
+- `remove` UNIQUEMENT avec une preuve POSITIVE et RÉCENTE de fermeture définitive, de
+  disparition ou de changement d'activité (« fermé définitivement », local repris par une
+  autre enseigne d'une autre catégorie, démolition…).
+- `keep` si le lieu semble actif, si tu ne trouves rien de probant, ou s'il ne s'agit
+  vraisemblablement que d'une modification cartographique. Le DOUTE profite TOUJOURS au
+  maintien.
+- `confidence` : ta certitude sur TON verdict (0.0 à 1.0). Une fermeture affirmée par une
+  seule source ancienne ne dépasse pas 0.6.
+- `evidence_url` : l'URL de la source la plus probante consultée (null si aucune)."""
+
+
+def build_removal_prompt(prop: dict, poi: dict, observation: dict,
+                         rejected_candidates: list[dict] | None = None) -> str:
+    """Prompt du juge des retraits pour UNE fiche. PURE.
+
+    `prop` : {city, country_code} ; `poi` : {name, category_code, locality, address,
+    phone, website} ; `observation` : {state, days} ; `rejected_candidates` :
+    candidats remplaçants examinés et écartés ({name, ref, score, distance_m,
+    excluded})."""
+    commune = poi.get("locality") or prop.get("city") or "?"
+    lines = [f"- Nom : {poi.get('name')}",
+             f"- Catégorie : {poi.get('category_code')}",
+             f"- Commune : {commune} ({prop.get('country_code') or '?'})"]
+    for label, key in (("Adresse", "address"), ("Téléphone", "phone"),
+                       ("Site web", "website")):
+        if poi.get(key):
+            lines.append(f"- {label} : {poi[key]}")
+    state = observation.get("state")
+    days = observation.get("days")
+    dur = f" (constaté depuis {days} jour(s))" if days is not None else ""
+    lines.append(f"- Constat de la source : {_REMOVAL_STATE_FR.get(state, state)}{dur}")
+    cands = [c for c in (rejected_candidates or []) if c.get("name")]
+    if cands:
+        lines.append("- Objets voisins examinés comme remplaçants possibles et écartés :")
+        for c in cands[:8]:
+            why = c.get("excluded") or "score de nom insuffisant ou ambigu"
+            dist = f", à {c['distance_m']} m" if c.get("distance_m") is not None else ""
+            lines.append(f"    · {c['name']} (similarité {c.get('score')}{dist} — {why})")
+    return (f"{_REMOVAL_CRITERIA}\n\nFICHE :\n" + "\n".join(lines) + "\n\n"
+            "Réponds UNIQUEMENT par un objet JSON valide, sans markdown :\n"
+            '{"verdict": "remove" ou "keep", "confidence": 0.0 à 1.0, '
+            '"reason": "une phrase", "evidence_url": "https://…" ou null}')
+
+
+@dataclass(frozen=True)
+class RemovalVerdict:
+    verdict: str            # 'remove' | 'keep'
+    confidence: float       # 0..1
+    reason: str
+    evidence_url: str | None
+
+
+class RemovalVerdictError(ValueError):
+    """Réponse du juge des retraits non conforme au contrat (invariant 3)."""
+
+
+def parse_removal_verdict(data) -> RemovalVerdict:
+    """Valide STRICTEMENT la réponse du juge des retraits. PURE. Lève
+    `RemovalVerdictError` au moindre écart : verdict hors liste, confiance non
+    numérique ou hors [0, 1], raison vide, URL qui n'est pas http(s). Aucun
+    défaut silencieux : un verdict invalide n'est jamais utilisé."""
+    if not isinstance(data, dict):
+        raise RemovalVerdictError("objet JSON attendu")
+    verdict = data.get("verdict")
+    if verdict not in REMOVAL_VERDICTS:
+        raise RemovalVerdictError(f"verdict invalide : {verdict!r}")
+    conf = data.get("confidence")
+    if isinstance(conf, bool) or not isinstance(conf, (int, float)):
+        raise RemovalVerdictError(f"confiance non numérique : {conf!r}")
+    conf = float(conf)
+    if not 0.0 <= conf <= 1.0:
+        raise RemovalVerdictError(f"confiance hors [0, 1] : {conf}")
+    reason = data.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        raise RemovalVerdictError("raison absente")
+    url = data.get("evidence_url")
+    if url is not None:
+        if not isinstance(url, str) or not url.strip().lower().startswith(("http://", "https://")):
+            raise RemovalVerdictError(f"evidence_url invalide : {url!r}")
+        url = url.strip()
+    return RemovalVerdict(verdict, conf, reason.strip(), url)

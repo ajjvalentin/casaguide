@@ -21,7 +21,8 @@ from .assets import RevalidatingStaticFiles, asset_version, versioned
 from .config import missing_production_config, settings
 from .deps import build_mailer
 from .routers import (auth, billing, calendars, enrich, guest_pay, guide, help,
-                      journal, languages, media, pois, properties, send, share)
+                      journal, languages, media, pois, properties, reviews, send,
+                      share)
 
 log = logging.getLogger("casaguide.api")
 
@@ -125,6 +126,7 @@ app.include_router(share.router)
 app.include_router(send.router)
 app.include_router(pois.router)
 app.include_router(journal.router)
+app.include_router(reviews.router)
 app.include_router(media.router)
 app.include_router(enrich.router)
 app.include_router(guest_pay.router)

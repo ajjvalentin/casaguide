@@ -534,6 +534,15 @@ patron des secrets). NULL = pas de surcharge → code du logement (zéro backfil
     variables de TRANSACTION, jamais de session. Retour arrière sûr :
     `journal.revert_change`/`revert_batch`, `ops/revert_changes.py` (auteur `support`).
     Détail : `docs/ops.md` § 4. Couvert par `test_journal.py` et `test_api.py`.
+    V2-94 (migration 045) : `source_ref` est aussi suivi (`journal.EXTRA_TRACKED`).
+23. **Un lieu n'est retiré d'un guide que par le propriétaire, ou par le juge
+    au-dessus du seuil quand aucune garde ne s'applique ; jamais par le seul constat
+    de la source (V2-94, migration 045).** Disparu/fermé/requalifié à la source ⇒
+    remplaçant d'abord (`enrich/rematch.py`, rattachement journalisé et annulable),
+    puis file `poi_reviews` après `CASAGUIDE_REVIEW_MIN_DAYS`, juge (`enrich/reviews.py`),
+    gardes (`human_fields`, catégorie vitale, dernière de sa catégorie) ⇒ toujours le
+    propriétaire. `CASAGUIDE_REVIEW_AUTO_APPLY=0` par défaut : rien n'est retiré.
+    Détail : `docs/ops.md` § 6. Couvert par `test_reviews.py`.
 
 ## Commandes
 
@@ -583,6 +592,7 @@ psql -d casaguide -f db/migrations/041_poi_subtype.sql # sous-type sport/loisir 
 psql -d casaguide -f db/migrations/042_poi_provenance.sql # provenance par champ : pois.human_fields + status_by/status_at + reprise de l'existant (V2-91)
 psql -d casaguide -f db/migrations/043_content_changes.sql # journal daté des modifications (content_changes + déclencheur trg_pois_journal) (V2-92)
 psql -d casaguide -f db/migrations/044_poi_source_check.sql # revérification planifiée : pois.last_checked_at / source_state / source_state_since (V2-93)
+psql -d casaguide -f db/migrations/045_poi_reviews.sql # lieux disparus/requalifiés : pois.last_attempt_at, 'requalified', source_ref journalisé, file poi_reviews (V2-94)
 
 # Backend
 cd backend

@@ -554,8 +554,13 @@ CREATE TABLE pois (
     -- auprès de la source (fetched_at = date de moisson) et ce que la source en dit.
     last_checked_at    TIMESTAMPTZ,
     source_state       TEXT CONSTRAINT pois_source_state_check
-                       CHECK (source_state IN ('ok', 'closed', 'missing')),  -- NULL = jamais contrôlé
+                       CHECK (source_state IN ('ok', 'closed', 'missing', 'requalified')),
+                       -- NULL = jamais contrôlé ; 'requalified' (V2-94, migration 045) :
+                       -- l'élément existe mais ne correspond plus à la catégorie
     source_state_since TIMESTAMPTZ,                -- depuis quand la source est dans cet état
+    -- V2-94 (migration 045) : dernière TENTATIVE de contrôle, aboutie ou non (Overture
+    -- hors cache) ; `last_checked_at` = dernier contrôle RÉUSSI.
+    last_attempt_at    TIMESTAMPTZ,
     sort_order     INT NOT NULL DEFAULT 0,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -680,16 +685,21 @@ END $$;
 -- V2-93 (migration 044) : sur `pois`, `updated_at` reste la date de la dernière
 -- modification RÉELLE : une écriture dont SEULES les colonnes de contrôle changent de
 -- valeur (revérification sans changement) ne le bouge pas. Toute autre écriture le pose,
--- comme avant (y compris une écriture qui ne change aucune valeur).
+-- comme avant (y compris une écriture qui ne change aucune valeur). V2-94 (migration
+-- 045) : `last_attempt_at` rejoint les colonnes de contrôle.
 DROP TRIGGER IF EXISTS trg_pois_updated ON pois;
 CREATE TRIGGER trg_pois_updated BEFORE UPDATE ON pois
     FOR EACH ROW
-    WHEN ((to_jsonb(OLD) - ARRAY['last_checked_at', 'source_state', 'source_state_since'])
+    WHEN ((to_jsonb(OLD) - ARRAY['last_checked_at', 'last_attempt_at', 'source_state',
+                                 'source_state_since'])
               IS DISTINCT FROM
-          (to_jsonb(NEW) - ARRAY['last_checked_at', 'source_state', 'source_state_since'])
-          OR (OLD.last_checked_at, OLD.source_state, OLD.source_state_since)
+          (to_jsonb(NEW) - ARRAY['last_checked_at', 'last_attempt_at', 'source_state',
+                                 'source_state_since'])
+          OR (OLD.last_checked_at, OLD.last_attempt_at, OLD.source_state,
+              OLD.source_state_since)
               IS NOT DISTINCT FROM
-             (NEW.last_checked_at, NEW.source_state, NEW.source_state_since))
+             (NEW.last_checked_at, NEW.last_attempt_at, NEW.source_state,
+              NEW.source_state_since))
     EXECUTE FUNCTION set_updated_at();
 
 -- Exemple de requête clé (guide voyageur) : POI approuvés triés par distance
@@ -743,11 +753,14 @@ $$;
 CREATE OR REPLACE FUNCTION journal_pois() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
-    -- Colonnes suivies = enrich.locks.LOCKABLE_FIELDS (garde par test) ; `status` à part.
+    -- Colonnes suivies = enrich.locks.LOCKABLE_FIELDS, puis les colonnes suivies HORS
+    -- champs verrouillables = enrich.journal.EXTRA_TRACKED (V2-94 : `source_ref`, le
+    -- rattachement à un remplaçant) — garde par test ; `status` à part.
     tracked CONSTANT text[] := ARRAY['category_code', 'name', 'address', 'locality',
                                      'phone', 'website', 'opening_hours', 'cuisine',
                                      'weekday', 'weekday_note', 'description_md',
-                                     'owner_comment', 'geom'];
+                                     'owner_comment', 'geom',
+                                     'source_ref'];
     retained CONSTANT text[] := ARRAY['approved', 'edited'];
     v_actor  text   := COALESCE(NULLIF(current_setting('holaguia.actor', true), ''), 'system');
     v_batch  uuid   := NULLIF(current_setting('holaguia.batch_id', true), '')::uuid;
@@ -833,3 +846,43 @@ DROP TRIGGER IF EXISTS trg_pois_journal ON pois;
 CREATE TRIGGER trg_pois_journal
     AFTER INSERT OR UPDATE OR DELETE ON pois
     FOR EACH ROW EXECUTE FUNCTION journal_pois();
+
+-- ============================================================================
+-- 9. FILE DE VALIDATION DES LIEUX (V2-94, migration 045 — source de vérité : la migration)
+-- ============================================================================
+-- File de validation (V2-94). `kind` : 'removal' seulement pour l'instant.
+CREATE TABLE IF NOT EXISTS poi_reviews (
+    id                 BIGSERIAL PRIMARY KEY,
+    property_id        UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    poi_id             UUID NOT NULL REFERENCES pois(id) ON DELETE CASCADE,
+    kind               TEXT NOT NULL DEFAULT 'removal'
+                       CONSTRAINT poi_reviews_kind_check CHECK (kind IN ('removal')),
+    reason             TEXT NOT NULL
+                       CONSTRAINT poi_reviews_reason_check
+                       CHECK (reason IN ('missing', 'closed', 'requalified', 'duplicate')),
+    -- L'épisode de la source auquel la demande se rapporte (pois.source_state_since à
+    -- l'ouverture) : un « garder » vaut pour cet épisode, pas pour le suivant.
+    source_state_since TIMESTAMPTZ,
+    -- Constat, candidats remplaçants écartés et pourquoi, vérification web, gardes,
+    -- would_auto_apply, identifiant de la ligne de journal d'un retrait appliqué.
+    evidence           JSONB NOT NULL DEFAULT '{}'::jsonb,
+    judge_verdict      TEXT CONSTRAINT poi_reviews_judge_verdict_check
+                       CHECK (judge_verdict IN ('remove', 'keep')),   -- NULL = non consulté
+    judge_confidence   REAL CONSTRAINT poi_reviews_judge_confidence_check
+                       CHECK (judge_confidence BETWEEN 0 AND 1),
+    judge_reason       TEXT,
+    must_ask_owner     BOOLEAN NOT NULL DEFAULT FALSE,
+    state              TEXT NOT NULL DEFAULT 'pending'
+                       CONSTRAINT poi_reviews_state_check
+                       CHECK (state IN ('pending', 'auto_applied', 'accepted', 'dismissed',
+                                        'obsolete')),
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    resolved_at        TIMESTAMPTZ,
+    resolved_by        TEXT CONSTRAINT poi_reviews_resolved_by_check
+                       CHECK (resolved_by IN ('judge', 'owner', 'system'))
+);
+CREATE INDEX IF NOT EXISTS idx_poi_reviews_property ON poi_reviews(property_id, state);
+CREATE INDEX IF NOT EXISTS idx_poi_reviews_poi      ON poi_reviews(poi_id);
+-- Une seule demande en attente par (fiche, nature) — garantie en base.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_poi_reviews_pending
+    ON poi_reviews(poi_id, kind) WHERE state = 'pending';
