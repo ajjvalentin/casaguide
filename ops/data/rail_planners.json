@@ -1,0 +1,13 @@
+{
+  "_doc": "V2-96b — planificateur ferroviaire officiel par pays (clé = code ISO 3166-1 alpha-2 du pays de l'AÉROPORT). Lien affiché dans « Venir depuis l'aéroport » SEULEMENT si une gare ferroviaire est relevée à l'aéroport. Pays absent = aucun lien. Chaque ligne a été vérifiée (adresse qui répond + site officiel de l'opérateur) ; une ligne non confirmée n'y figure pas. CH (sbb.ch), FR (sncf-connect.com) et BE (belgiantrain.be) retirées le 30/11/2026 : non confirmées (page vide ou refus de lecture automatique) — à valider par André avant de les rajouter.",
+  "_verified_on": "2026-11-30",
+  "planners": {
+    "AT": {"operator": "ÖBB", "url": "https://www.oebb.at"},
+    "DE": {"operator": "Deutsche Bahn", "url": "https://www.bahn.de"},
+    "ES": {"operator": "Renfe", "url": "https://www.renfe.com"},
+    "GB": {"operator": "National Rail", "url": "https://www.nationalrail.co.uk"},
+    "IT": {"operator": "Trenitalia", "url": "https://www.trenitalia.com"},
+    "NL": {"operator": "NS", "url": "https://www.ns.nl"},
+    "PT": {"operator": "CP", "url": "https://www.cp.pt"}
+  }
+}

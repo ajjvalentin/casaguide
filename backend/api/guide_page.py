@@ -26,6 +26,7 @@ import json
 import re
 import unicodedata
 import urllib.parse as _url
+from pathlib import Path
 from typing import Any
 
 from enrich import airports as _airports                 # V2-96d : ordre des aéroports
@@ -78,6 +79,39 @@ _UI7: dict[str, dict[str, str]] = {
     # V2-67 : bouton « écouter » du nom local (prononciation par l'appareil).
     "listen": {"fr": "Écouter", "en": "Listen", "es": "Escuchar", "it": "Ascolta",
                "de": "Anhören", "nl": "Beluisteren", "sq": "Dëgjo"},
+    # V2-96b — onglet « Arriver » du guide voyageur (premier onglet) et ses libellés.
+    "tab_arrive": {"fr": "Arriver", "en": "Getting there", "es": "Cómo llegar",
+                   "it": "Come arrivare", "de": "Anreise", "nl": "Aankomst",
+                   "sq": "Si të arrini"},
+    # Bandeau quand le point n'est PAS l'adresse (quartier choisi, précision « commune ») :
+    # on guide vers le secteur, jamais « vers le logement ».
+    "nav_take_me_area": {"fr": "Me guider vers le secteur", "en": "Take me to the area",
+                         "es": "Llévame a la zona", "it": "Portami nella zona",
+                         "de": "Zur Gegend navigieren", "nl": "Breng me naar de buurt",
+                         "sq": "Më çoni në zonë"},
+    "gps_area": {"fr": "Coordonnées GPS du secteur", "en": "GPS coordinates of the area",
+                 "es": "Coordenadas GPS de la zona", "it": "Coordinate GPS della zona",
+                 "de": "GPS-Koordinaten der Gegend", "nl": "GPS-coördinaten van de buurt",
+                 "sq": "Koordinatat GPS të zonës"},
+    # « Venir depuis l'aéroport » : itinéraire Google Maps en transports en commun.
+    "transit_route": {"fr": "Itinéraire en transports en commun",
+                      "en": "Public transport route", "es": "Ruta en transporte público",
+                      "it": "Percorso con i mezzi pubblici",
+                      "de": "Route mit öffentlichen Verkehrsmitteln",
+                      "nl": "Route met het openbaar vervoer",
+                      "sq": "Itinerar me transport publik"},
+    # Un FAIT relevé dans OSM — jamais la promesse d'une liaison vers le logement.
+    "airport_rail_station": {"fr": "Gare ferroviaire à l'aéroport : {name}",
+                             "en": "Railway station at the airport: {name}",
+                             "es": "Estación de tren en el aeropuerto: {name}",
+                             "it": "Stazione ferroviaria all'aeroporto: {name}",
+                             "de": "Bahnhof am Flughafen: {name}",
+                             "nl": "Treinstation op de luchthaven: {name}",
+                             "sq": "Stacion hekurudhor në aeroport: {name}"},
+    "rail_planner": {"fr": "Horaires des trains ({operator})",
+                     "en": "Train times ({operator})", "es": "Horarios de trenes ({operator})",
+                     "it": "Orari dei treni ({operator})", "de": "Zugverbindungen ({operator})",
+                     "nl": "Treintijden ({operator})", "sq": "Oraret e trenave ({operator})"},
     # V2-71 : titre de l'encart « activités du secteur » (surf, randonnée…).
     "activities_title": {"fr": "Activités du secteur", "en": "Activities in the area",
                          "es": "Actividades de la zona", "it": "Attività della zona",
@@ -302,7 +336,9 @@ _POI_VISIBLE = 4
 
 _TAB_ORDER = ["home", "emergency", "around"]
 # Ancres d'URL FIXES (non localisées) : liens profonds + retour arrière stables.
-_TAB_HASH = {"home": "logement", "emergency": "urgences", "around": "autour"}
+# « arrive » (V2-96b) : premier onglet du guide VOYAGEUR (comment rejoindre le point).
+_TAB_HASH = {"home": "logement", "emergency": "urgences", "around": "autour",
+             "arrive": "arriver"}
 _SECTION_TAB = {"A": "home", "B": "home", "C": "home", "D": "emergency",
                 "E": "around", "F": "around", "G": "around", "H": "around",
                 "I": "home"}
@@ -337,7 +373,22 @@ _CHAPTER_TAB_NAMES: dict[tuple[str, str], dict[str, str]] = {
 # « en un tap » dans la section qui les déclare (A_arrival), et non en cartes
 # POI ordinaires (M-14). La gare routière (bus_station, M-21) rejoint les
 # aéroports/gares — hub d'arrivée fréquent là où il n'y a pas de gare ferroviaire.
-_TRANSPORT_CATEGORIES = {"airport", "train_station", "bus_station"}
+# V2-96b — ORDRE d'affichage des trajets, règle EXPLICITE écrite une fois : aéroports,
+# puis gares, puis gares routières (avant : effet du tri alphabétique SQL sur le code
+# de catégorie, qui mettait les gares routières AVANT les gares). Vaut pour la section
+# d'arrivée du guide de logement ET l'onglet « Arriver » du guide voyageur.
+_TRANSPORT_ORDER = ("airport", "train_station", "bus_station")
+_TRANSPORT_CATEGORIES = frozenset(_TRANSPORT_ORDER)
+
+
+def order_transport(pois: list[dict]) -> list[dict]:
+    """Trajets dans l'ordre `_TRANSPORT_ORDER` (tri STABLE : à catégorie égale, l'ordre
+    reçu est gardé), puis les aéroports par motif (`airports.order_airports`, V2-96d :
+    principal, second…). PURE."""
+    ranked = sorted(pois, key=lambda p: (_TRANSPORT_ORDER.index(p["category_code"])
+                                         if p.get("category_code") in _TRANSPORT_ORDER
+                                         else len(_TRANSPORT_ORDER)))
+    return _airports.order_airports(ranked)
 
 # Carte des urgences : « le proche d'abord » (V2-63). Dans l'urgence on cherche le
 # lieu voisin, pas la province — une carte de 33 pastilles cadrée jusqu'à 45 km est
@@ -1184,17 +1235,22 @@ def _latlon(lat: Any, lon: Any) -> str:
     return f"{lat},{lon}"
 
 
-def _render_nav_banner(home_lat: Any, home_lon: Any, lang: str = "fr") -> str:
+def _render_nav_banner(home_lat: Any, home_lon: Any, lang: str = "fr", *,
+                       area: bool = False) -> str:
     """Bandeau de navigation universelle (M-20) : « Me guider vers le logement ».
     Deux gros boutons en destination seule (Google Maps + Waze) — l'app démarre de
-    la position réelle du voyageur. C'est LE geste principal de la section."""
+    la position réelle du voyageur. C'est LE geste principal de la section.
+
+    `area` (V2-96b, guide voyageur) : le point n'est PAS l'adresse (quartier choisi sans
+    toucher au point, précision « commune ») → « Me guider vers le secteur »."""
     if home_lat is None or home_lon is None:
         return ""
     home = _latlon(home_lat, home_lon)
     gmaps = f"https://www.google.com/maps/dir/?api=1&destination={home}"
     waze = f"https://waze.com/ul?ll={home}&navigate=yes"
-    return (f'<div class="nav-banner" aria-label="{_esc(_t(lang, "nav_take_me"))}">'
-            f'<p class="nav-banner-title">{_esc(_t(lang, "nav_take_me"))}</p>'
+    title = _t7(lang, "nav_take_me_area") if area else _t(lang, "nav_take_me")
+    return (f'<div class="nav-banner" aria-label="{_esc(title)}">'
+            f'<p class="nav-banner-title">{_esc(title)}</p>'
             f'<div class="nav-banner-btns">'
             f'<a class="nav-btn gmaps" href="{gmaps}" target="_blank" '
             f'rel="noopener">Google Maps</a>'
@@ -1294,13 +1350,46 @@ def _render_poi_local(p: dict, lang: str) -> str:
     return "".join(rows)
 
 
-def _render_arrival_meta(prop: dict, lang: str = "fr") -> str:
+def _guest_street_address(prop: dict) -> str:
+    """Adresse de RUE d'un guide voyageur, ou "" (V2-96b). Le tunnel ne demande pas
+    toujours une rue : `address_line1` vaut alors la commune (repli NOT NULL de
+    `create_guest_property`) — ce n'est pas une adresse, on ne l'affiche pas."""
+    line1 = (prop.get("address_line1") or "").strip()
+    if not line1 or line1.casefold() == (prop.get("city") or "").strip().casefold():
+        return ""
+    return _address_string(prop)
+
+
+def guest_anchor_is_area(prop: dict) -> bool:
+    """Le point d'un guide VOYAGEUR désigne-t-il un SECTEUR plutôt qu'une adresse
+    (V2-96b) ? Règle d'André (30/11) :
+      · ancrage `address` (adresse trouvée) ou `placed` (point placé/déplacé par le
+        client) → destination exacte → False ;
+      · ancrage `neighborhood` (quartier choisi sans toucher au point) → True ;
+      · ancrage inconnu (guides antérieurs) → règle du brief : précision `city` → True,
+        `rooftop`/`street`/`manual` (ou absente) → False."""
+    kind = prop.get("anchor_kind")
+    if kind in ("address", "placed"):
+        return False
+    if kind == "neighborhood":
+        return True
+    return (prop.get("geocode_accuracy") or "") == "city"
+
+
+def _render_arrival_meta(prop: dict, lang: str = "fr", *, guest: bool = False,
+                         area: bool = False) -> str:
+    """Adresse et GPS à copier. Guide voyageur (`guest`, V2-96b) : la rue seulement si
+    elle a été saisie ET que le point est l'adresse ; un point de SECTEUR (`area`) ne
+    montre aucune adresse de rue et dit que ses coordonnées sont celles du secteur."""
     rows: list[str] = []
-    address = _address_string(prop)
+    if guest:
+        address = "" if area else _guest_street_address(prop)
+    else:
+        address = _address_string(prop)
     if address:
         rows.append(_copy_row(_t(lang, "address"), address, lang))
     if prop.get("lat") is not None and prop.get("lon") is not None:
-        rows.append(_copy_row(_t(lang, "gps"),
+        rows.append(_copy_row(_t7(lang, "gps_area") if area else _t(lang, "gps"),
                               _gps_string(prop["lat"], prop["lon"]), lang))
     if not rows:
         return ""
@@ -1319,14 +1408,89 @@ def _render_situation_map(lat: Any, lon: Any) -> str:
     return '<div class="situ-map" id="situ-map" aria-hidden="true"></div>'
 
 
+# ── « Venir depuis l'aéroport » (V2-96b) ────────────────────────────────────────
+# Sous le trajet en voiture de chaque aéroport : (a) un itinéraire Google Maps en
+# transports en commun aéroport → point du guide ; (b) la gare ferroviaire relevée À
+# l'aéroport (fait OSM gardé avec la fiche, `completion_meta._airport.rail_station`) ;
+# (c) le planificateur ferroviaire officiel du pays de l'aéroport, seulement si (b).
+# On ne dit JAMAIS qu'une liaison mène au logement : nous ne le savons pas.
+
+_RAIL_PLANNERS_PATH = (Path(__file__).resolve().parents[2]
+                       / "ops" / "data" / "rail_planners.json")
+_rail_planners_cache: dict[str, dict] | None = None
+
+
+def rail_planners() -> dict[str, dict]:
+    """Table versionnée {code pays ISO: {operator, url}} (`ops/data/rail_planners.json`),
+    lue une fois par processus. Illisible → {} (aucun lien, jamais d'erreur au rendu)."""
+    global _rail_planners_cache
+    if _rail_planners_cache is None:
+        try:
+            raw = json.loads(_RAIL_PLANNERS_PATH.read_text(encoding="utf-8"))
+            _rail_planners_cache = {k.upper(): v for k, v in (raw.get("planners") or {}).items()
+                                    if isinstance(v, dict) and v.get("url")
+                                    and re.match(r"^https://", v["url"])}
+        except (OSError, ValueError):
+            _rail_planners_cache = {}
+    return _rail_planners_cache
+
+
+def _airport_meta(p: dict) -> dict:
+    meta = p.get("airport_meta")
+    if meta is None:
+        meta = (p.get("completion_meta") or {}).get("_airport")
+    return meta if isinstance(meta, dict) else {}
+
+
+def _station_label(st: dict) -> str:
+    """Nom de la gare : le nom local, précédé de sa forme latine s'il est dans une autre
+    écriture (« Narita Airport Terminal 2·3 (空港第2ビル) »)."""
+    name = (st.get("name") or "").strip()
+    name_en = (st.get("name_en") or "").strip()
+    if name_en and name_en != name and _is_non_latin(name):
+        return f"{name_en} ({name})"
+    return name
+
+
+def _render_from_airport(p: dict, home: str, lang: str) -> str:
+    """Bloc « Venir depuis l'aéroport » d'une fiche d'aéroport. Sans coordonnées de
+    l'aéroport : rien (aucun itinéraire à proposer)."""
+    if p.get("lat") is None or p.get("lon") is None:
+        return ""
+    # Virgule encodée %2C (documentation Google « Maps URLs »).
+    enc = lambda s: s.replace(",", "%2C")  # noqa: E731
+    transit = (f"https://www.google.com/maps/dir/?api=1"
+               f"&origin={enc(_latlon(p['lat'], p['lon']))}&destination={enc(home)}"
+               f"&travelmode=transit")
+    links = [f'<a class="trip-btn transit" href="{_esc(transit)}" target="_blank" '
+             f'rel="noopener">{_esc(_t7(lang, "transit_route"))}</a>']
+    facts: list[str] = []
+    meta = _airport_meta(p)
+    st = meta.get("rail_station")
+    if isinstance(st, dict) and (st.get("name") or "").strip():
+        facts.append(f'<p class="trip-fact">'
+                     f'{_esc(_t7(lang, "airport_rail_station").format(name=_station_label(st)))}'
+                     f'</p>')
+        planner = rail_planners().get((meta.get("country") or "").upper())
+        if planner:
+            label = _t7(lang, "rail_planner").format(operator=planner.get("operator") or "")
+            links.append(f'<a class="trip-btn rail" href="{_esc(planner["url"])}" '
+                         f'target="_blank" rel="noopener">{_esc(label)}</a>')
+    return (f'<div class="trip-from-airport">{"".join(facts)}'
+            f'<div class="trip-btns">{"".join(links)}</div></div>')
+
+
 def _render_transport(pois: list[dict], home_lat: Any, home_lon: Any,
-                      lang: str = "fr") -> str:
+                      lang: str = "fr", *, area: bool = False) -> str:
+    """Blocs de trajet (M-14). `area` (V2-96b) : le point est un SECTEUR → l'étiquette
+    d'accessibilité ne dit pas « vers le logement »."""
     if not pois or home_lat is None or home_lon is None:
         return ""
     home = _latlon(home_lat, home_lon)
     trips: list[str] = []
-    # V2-96d : aéroports par motif (principal avant second…) — gares inchangées.
-    for p in _airports.order_airports(pois):
+    # V2-96b : ordre EXPLICITE des catégories (aéroports, gares, gares routières), puis
+    # aéroports par motif (V2-96d : principal avant second…).
+    for p in order_transport(pois):
         name = _esc(p["name"])
         drive = p.get("drive_min")
         dur = (f'<span class="trip-dur">{_esc(str(drive))} {_esc(_t(lang, "drive"))}</span>'
@@ -1340,10 +1504,13 @@ def _render_transport(pois: list[dict], home_lat: Any, home_lon: Any,
         # Un seul bouton : Waze (pas d'origine) serait redondant avec le bandeau.
         btn = (f'<a class="trip-btn gmaps" href="{gmaps}" target="_blank" '
                f'rel="noopener">{_esc(_t(lang, "view_route"))}</a>')
+        from_airport = (_render_from_airport(p, home, lang)
+                        if p.get("category_code") == "airport" else "")
         trips.append(
             f'<div class="trip"><div class="trip-head"><b>{name}</b>{dur}</div>'
-            f'<div class="trip-btns">{btn}</div></div>')
-    return (f'<div class="transport" aria-label="{_esc(_t(lang, "nav_to_home"))}">'
+            f'<div class="trip-btns">{btn}</div>{from_airport}</div>')
+    aria = _t7(lang, "nav_take_me_area") if area else _t(lang, "nav_to_home")
+    return (f'<div class="transport" aria-label="{_esc(aria)}">'
             f'{"".join(trips)}</div>')
 
 
@@ -2546,8 +2713,11 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
     transport_pois = [p for p in pois if p["category_code"] in _TRANSPORT_CATEGORIES]
     host_visible = any(set((s.get("field_schema") or {}).get("poi_categories") or [])
                        & _TRANSPORT_CATEGORIES for s in sections)
+    # V2-96b : le guide VOYAGEUR rend ses trajets dans l'onglet « Arriver » (toujours
+    # présent quand le point est connu) → même anti-doublon que la section d'arrivée.
+    arrive_tab = guest_guide and prop.get("lat") is not None and prop.get("lon") is not None
     arrival_ctx = ({"prop": prop, "pois": transport_pois, "lat": prop.get("lat"),
-                    "lon": prop.get("lon")} if host_visible else None)
+                    "lon": prop.get("lon")} if (host_visible or arrive_tab) else None)
 
     def _chapter_card_pois(ch: str) -> list[dict]:
         cps = [p for p in pois if p["chapter"] == ch]
@@ -2571,13 +2741,19 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
     # Répartition chapitre par chapitre dans les trois espaces (V2-09). Un chapitre
     # dont sections et POI vont au même espace produit UN bloc ; le chapitre C
     # (sections → « logement », commerces → « autour ») produit deux blocs.
-    panels: dict[str, list[str]] = {"home": [], "emergency": [], "around": []}
-    # Guide voyageur (V2-54) : guide AMPUTÉ — seulement « Autour de vous » et
-    # « Urgences » (aucun onglet Logement → ni carte de situation, ni check-in/wifi/
-    # règles maison, données propriétaires absentes de toute façon). L'onglet « Autour »
-    # d'abord : c'est le produit. Les sections/POI destinés à « home » ne sont tout
-    # simplement jamais émis.
-    tab_order = ["around", "emergency"] if guest_guide else list(_TAB_ORDER)
+    panels: dict[str, list[str]] = {"home": [], "emergency": [], "around": [],
+                                    "arrive": []}
+    # Guide voyageur (V2-54) : guide AMPUTÉ — aucun onglet Logement (ni check-in/wifi/
+    # règles maison : données propriétaires absentes de toute façon). Les sections/POI
+    # destinés à « home » ne sont tout simplement jamais émis.
+    # V2-96b : un voyageur veut d'abord savoir comment rejoindre l'adresse choisie → le
+    # PREMIER onglet, ouvert par défaut, est « Arriver » (bandeau, adresse/GPS, carte de
+    # situation, trajets) ; puis « Autour » (le produit) et « Urgences ».
+    if guest_guide:
+        tab_order = (["arrive", "around", "emergency"] if arrive_tab
+                     else ["around", "emergency"])
+    else:
+        tab_order = list(_TAB_ORDER)
     # POI réellement rendus en cartes dans « Autour de vous » (V2-12) : sert de
     # source à la grille de services (mêmes POI, même ordre → tuiles ↔ blocs 1:1).
     around_card_pois: list[dict] = []
@@ -2684,17 +2860,13 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
     # voit la carte AVANT la liste (recette réelle) ; elle situe d'un coup d'œil. La
     # grille de services et les puces de filtre suivent, les listes en dessous.
     if has_map:
-        # V2-72 : UNE seule carte dans « Autour ». Pour un guide voyageur, le MÉDAILLON
-        # pays (V2-59, situer le pays d'un coup d'œil) est posé DANS la carte principale
-        # (coin) au lieu d'une 2e carte de situation redondante — `#situ-medallion` enfant
-        # de `#map` : il se cache avec elle en mode filtré (`.fact-filtered > #map`), et
-        # `initMedallion` (app.js) l'initialise. Étant EN TÊTE (V2-72b), il est dans le
-        # viewport au chargement → son IntersectionObserver déclenche (fini le médaillon
-        # bâti « sous le pli », jamais vu). Un guide propriétaire garde sa carte de
-        # situation dans l'onglet « Logement » (inchangée), sans médaillon ici.
-        medallion = ('<div class="situ-medallion" id="situ-medallion" aria-hidden="true">'
-                     '</div>' if guest_guide and prop.get("lat") is not None else '')
-        around_inner.append(f'<div id="map">{medallion}</div>')
+        # UNE seule carte dans « Autour » (V2-72). Historique : V2-72 y avait posé le
+        # médaillon pays du guide voyageur, faute de carte de situation chez lui.
+        # V2-96b : le guide voyageur a désormais SA carte de situation (onglet « Arriver »)
+        # → le médaillon pays y retourne (coin de la carte de situation, dessin V2-59) et
+        # quitte « Autour » : un seul élément qui situe, plus de doublon. Sans onglet
+        # « Arriver » (point inconnu) il n'y a pas de médaillon du tout (il lui faut un point).
+        around_inner.append('<div id="map"></div>')
     # Grille de services (V2-12) : navigation principale (sur mobile, une grille d'icônes
     # bat dix intitulés). Tuiles adossées à un fait de zone (V2-07 volet 1bis) + tuile
     # « Activités » (V2-73, famille propre placée EN TÊTE — le contenu qui différencie).
@@ -2723,11 +2895,29 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
 
     # Onglets + panneaux (V2-09). Sans JS, tous les panneaux restent visibles
     # (CSS gated sur `html.js`) → aucune perte de contenu (noscript = rouleau).
+    # Onglet « Arriver » du guide voyageur (V2-96b) : les briques de la section d'arrivée
+    # du guide de logement, RÉUTILISÉES (pas copiées), dans le même ordre — bandeau,
+    # adresse/GPS, carte de situation (+ médaillon pays), trajets. Aucune donnée de
+    # propriétaire (check-in, wifi, règles) : le guide voyageur n'en a pas.
+    arrive_inner: list[str] = []
+    if arrive_tab:
+        area = guest_anchor_is_area(prop)
+        arrive_inner = [
+            _render_nav_banner(prop.get("lat"), prop.get("lon"), lang, area=area),
+            _render_arrival_meta(prop, lang, guest=True, area=area),
+            ('<div class="situ-wrap">'
+             + _render_situation_map(prop.get("lat"), prop.get("lon"))
+             + '<div class="situ-medallion" id="situ-medallion" aria-hidden="true"></div>'
+             '</div>'),
+            _render_transport(transport_pois, prop.get("lat"), prop.get("lon"), lang,
+                              area=area),
+        ]
     _labels = {"home": _t(lang, "tab_home"), "emergency": _t(lang, "tab_emergency"),
-               "around": _t(lang, "tab_around")}
+               "around": _t(lang, "tab_around"), "arrive": _t7(lang, "tab_arrive")}
     _inner = {"home": "".join(panels["home"]),
               "emergency": "".join(emergency_inner),
-              "around": "".join(around_inner)}
+              "around": "".join(around_inner),
+              "arrive": "".join(x for x in arrive_inner if x)}
     tabs_btns, panels_html = [], []
     _first_tab = tab_order[0]
     for key in tab_order:

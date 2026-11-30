@@ -71,7 +71,7 @@ async function runHarness(chrome, port, harness) {
   }
 }
 
-test("V2-72b : le médaillon pays est bâti dans la carte « Autour »", async (t) => {
+test("V2-96b : onglet « Arriver » — carte de situation + médaillon pays bâti une fois", async (t) => {
   const chrome = requireChrome("guide-medallion.test.mjs");   // pas de navigateur → LÈVE (V2-76)
   if (!chrome) { t.skip("aucun navigateur — cf. bandeau final"); return; }   // hatch explicite
   const server = await startServer();

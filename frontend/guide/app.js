@@ -288,7 +288,8 @@ function initMap() {
 // chemins d'entrée (onglet direct, bascule mini-carte) passent par `activate` → un seul
 // point de vérité.
 function recenterAround() {
-  ensureMedallion();   // V2-72b : garantit le médaillon quand « Autour » devient visible
+  // V2-96b : plus de médaillon ici — il vit dans la carte de situation (« Arriver »),
+  // bâti par sa propre visibilité ; le bâtir depuis « Autour » le ferait panneau masqué.
   const map = window._guideMap;
   if (!map) return;
   map.invalidateSize();
@@ -456,9 +457,10 @@ function initSituationMap() {
     if (built) return;
     built = true;
     try {
-      // V2-59 : un guide VOYAGEUR (data-guest-guide) situe le lieu avant de lister —
-      // vue quartier (z13), marqueur NEUTRE (📍), et un tap va à la carte principale
-      // (déjà dans « Autour »). Un guide propriétaire garde z15, 🏠, bascule d'onglet.
+      // V2-59 : un guide VOYAGEUR (data-guest-guide) situe le lieu — vue quartier (z13),
+      // marqueur NEUTRE (📍). Un guide propriétaire garde z15, 🏠. V2-96b : la carte de
+      // situation du voyageur vit dans l'onglet « Arriver » → un tap bascule vers
+      // « Autour de vous », comme pour le guide propriétaire.
       const guest = document.body.dataset.guestGuide === "1";
       const map = L.map(mapEl, { zoomControl: false })   // zoomControl = option de contrôle, sûre partout
         .setView([P.lat, P.lon], guest ? 13 : 15);       // zoom de QUARTIER (contexte, pas la parcelle)
@@ -479,10 +481,7 @@ function initSituationMap() {
       }).addTo(map);
       // Bascule via l'API LEAFLET elle-même : un écouteur DOM concurrent était capturé
       // par les handlers Leaflet (le tap ne basculait pas — recette 10/09).
-      const go = guest
-        ? () => { const m = document.getElementById("map");
-            if (m) m.scrollIntoView({ behavior: "smooth", block: "center" }); }
-        : () => { if (window._activateTab) window._activateTab("around"); };
+      const go = () => { if (window._activateTab) window._activateTab("around"); };
       map.on("click", go);
       marker.on("click", go);
       setTimeout(() => map.invalidateSize(), 80);
@@ -512,6 +511,9 @@ function initSituationMap() {
 // médaillon s'estompe, jamais de vignette cassée). Un tap suit la carte de situation.
 function buildMedallion(P, onTap) {
   const medEl = document.getElementById("situ-medallion");
+  // Déjà bâti (V2-96b : la carte de situation ET l'observateur du médaillon visent le
+  // même élément) → jamais une 2e init (Leaflet lèverait, le médaillon serait masqué).
+  if (window._medMap) return;
   if (!medEl || !window.L || P.lat == null || P.lon == null) return;
   try {
     const m = L.map(medEl, { zoomControl: false, attributionControl: false })
@@ -538,10 +540,11 @@ function buildMedallion(P, onTap) {
   }
 }
 
-// V2-72 : médaillon pays posé DANS la carte principale « Autour » (guide voyageur) — une
-// seule carte, plus de doublon avec la carte de situation. Bâti à la PREMIÈRE VISIBILITÉ
-// RÉELLE (discipline V2-53e), jamais sur un conteneur caché. Décoratif (aucun tap). No-op
-// pour un guide propriétaire (`#situ-medallion` absent ici) ou si déjà bâti (`_medMap`).
+// Médaillon pays du guide voyageur. V2-72 l'avait posé dans la carte « Autour » ; V2-96b
+// le ramène dans le coin de la carte de SITUATION (onglet « Arriver », dessin V2-59) : un
+// seul élément qui situe. Bâti à la PREMIÈRE VISIBILITÉ RÉELLE (discipline V2-53e), jamais
+// sur un conteneur caché. No-op pour un guide propriétaire (`#situ-medallion` absent) ou
+// si déjà bâti (`_medMap`).
 function ensureMedallion() {
   if (window._medMap) return;
   const medEl = document.getElementById("situ-medallion");
@@ -578,8 +581,9 @@ function showMapOffline(mapEl) {
 // Une seule page : navigation sans rechargement, état dans l'URL (#logement /
 // #urgences / #autour) pour que liens profonds + retour arrière fonctionnent.
 // Les ancres de section (#<code>) mènent au bon onglet et défilent jusqu'à elle.
-const TAB_HASH = { home: "logement", emergency: "urgences", around: "autour" };
-const HASH_TAB = { logement: "home", urgences: "emergency", autour: "around" };
+// « arriver » (V2-96b) : premier onglet du guide VOYAGEUR (comment rejoindre le point).
+const TAB_HASH = { home: "logement", emergency: "urgences", around: "autour", arrive: "arriver" };
+const HASH_TAB = { logement: "home", urgences: "emergency", autour: "around", arriver: "arrive" };
 
 // ── Mode filtré « une catégorie = un écran » (V2-12b) ────────────────────────
 // Un tap sur une tuile de la grille (#autour/{code}) n'est plus un simple
@@ -709,9 +713,11 @@ function initTabs() {
     if (tabKey === "around" && window._guideMap) {
       setTimeout(recenterAround, 30);
     }
-    // Idem carte de situation à l'ouverture de l'onglet Logement (V2-53).
-    if (tabKey === "home" && window._situMap) {
+    // Idem carte de situation à l'ouverture de l'onglet Logement (V2-53) ou de l'onglet
+    // « Arriver » du guide voyageur (V2-96b, même carte, même médaillon).
+    if ((tabKey === "home" || tabKey === "arrive") && window._situMap) {
       setTimeout(() => window._situMap.invalidateSize(), 30);
+      if (window._medMap) setTimeout(() => window._medMap.invalidateSize(), 30);
     }
     // Carte de l'onglet Urgences (V2-61) : construite à la 1re activation (conteneur
     // visible → cadrage juste), puis invalidateSize + recadrage à chaque retour.

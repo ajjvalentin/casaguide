@@ -90,6 +90,9 @@ CREATE TABLE properties (
     geom             GEOMETRY(Point, 4326),        -- rempli par le géocodage
     geocode_source   TEXT,                         -- 'nominatim' | 'google' | 'manual'
     geocode_accuracy TEXT,                         -- 'rooftop' | 'street' | 'city'
+    -- Ancrage d'un guide voyageur (V2-96b, migration 048) : comment le tunnel a obtenu
+    -- le point. NULL = inconnu (repli sur geocode_accuracy).
+    anchor_kind      TEXT CHECK (anchor_kind IN ('address', 'placed', 'neighborhood')),
     -- Publication
     guide_token      TEXT NOT NULL UNIQUE
                      DEFAULT encode(gen_random_bytes(16), 'hex'), -- lien secret 128 bits
@@ -169,6 +172,8 @@ CREATE TABLE guest_guide_orders (
     region            TEXT,
     lat               DOUBLE PRECISION,
     lon               DOUBLE PRECISION,
+    -- Ancrage choisi dans le tunnel (V2-96b, migration 048) : address|placed|neighborhood.
+    anchor_kind       TEXT CHECK (anchor_kind IN ('address', 'placed', 'neighborhood')),
     status            TEXT NOT NULL DEFAULT 'pending',  -- pending|paid|generating|done|failed
     property_id       UUID REFERENCES properties(id) ON DELETE SET NULL,
     guide_token       TEXT,

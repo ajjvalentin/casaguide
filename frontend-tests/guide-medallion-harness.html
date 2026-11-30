@@ -1,11 +1,13 @@
 <!doctype html>
-<!-- Harnais headless du MÉDAILLON pays DANS la carte « Autour » (V2-72b). Pilote le VRAI
-     /frontend/guide/app.js (initMap + initMedallion) sur le DOM du guide voyageur : la
-     carte EN TÊTE de « Autour » (onglet actif au chargement), `#situ-medallion` enfant de
-     `#map`. Vérifie que le médaillon EST construit (un conteneur Leaflet apparaît dedans) —
-     le bug V2-72 était qu'il restait vide (sous le pli → IntersectionObserver muet).
-     Leaflet est stubé : `L.map(el)` marque son conteneur `.leaflet-container`. Verdict
-     dans #result. Hors frontend/. -->
+<!-- Harnais headless du MÉDAILLON pays et de l'onglet « Arriver » du guide voyageur
+     (V2-96b ; reprend V2-72b). Pilote le VRAI /frontend/guide/app.js sur le DOM rendu par
+     le SSR : onglets Arriver / Autour / Urgences, « Arriver » actif au chargement, carte
+     de situation + médaillon pays (frère, `.situ-wrap`) dans « Arriver », « Autour » avec
+     une carte SANS médaillon. Vérifie : le médaillon est construit UNE fois (la carte de
+     situation et l'observateur du médaillon visent le même élément — jamais de 2e init),
+     la carte de situation est bâtie, un tap sur elle ouvre « Autour », le hash #arriver
+     ramène « Arriver ». Leaflet est stubé : `L.map(el)` marque son conteneur
+     `.leaflet-container` et journalise l'id. Verdict dans #result. Hors frontend/. -->
 <html lang="fr">
 <head><meta charset="utf-8"><title>guide-medallion-harness</title>
 <style>html.js .tab-panel:not(.tab-active){display:none}</style>
@@ -14,11 +16,19 @@
   // Stub Leaflet : L.map(el) « prend » le conteneur (classe .leaflet-container, comme le
   // vrai Leaflet) → on peut vérifier qu'un médaillon a bien été bâti dans #situ-medallion.
   window.__mapEls = [];
+  window.__clicks = {};
   window.L = {
     map(el) {
-      if (el && el.classList) el.classList.add("leaflet-container");
-      window.__mapEls.push((el && el.id) || "");
-      const m = { setView() { return m; }, on() { return m; }, invalidateSize() { return m; },
+      if (el && el.classList) {
+        if (el.classList.contains("leaflet-container"))
+          throw new Error("Map container is already initialized.");   // comme le vrai Leaflet
+        el.classList.add("leaflet-container");
+      }
+      const id = (el && el.id) || "";
+      window.__mapEls.push(id);
+      const m = { setView() { return m; },
+                  on(ev, cb) { if (ev === "click") window.__clicks[id] = cb; return m; },
+                  invalidateSize() { return m; },
                   fitBounds() { return m; }, removeLayer() { return m; } };
       return m;
     },
@@ -30,18 +40,32 @@
                                getLatLng() { return { lat: ll[0], lng: ll[1] }; } }; },
   };
   try { Object.defineProperty(navigator, "serviceWorker", { value: undefined }); } catch (_) {}
+  window.scrollTo = () => {};
+  // IntersectionObserver mock (motif guide-situ-map) : déclenche TOUS les observateurs
+  // tout de suite — la carte de situation ET celui du médaillon partent ensemble, ce qui
+  // éprouve la garde contre la double initialisation.
+  window.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; }
+    observe(el) { setTimeout(() => this.cb([{ isIntersecting: true, target: el }]), 0); }
+    disconnect() {}
+  };
 </script>
 </head>
 <body data-token="tok" data-api-base="/g/tok" data-lang="fr" data-default-lang="fr" data-guest-guide="1">
 <div class="wrap">
   <nav class="guide-tabs" role="tablist">
-    <button class="tab on" role="tab" data-tab="around" id="tabbtn-around" aria-controls="tab-around" aria-selected="true">Autour</button>
+    <button class="tab on" role="tab" data-tab="arrive" id="tabbtn-arrive" aria-controls="tab-arrive" aria-selected="true">Arriver</button>
+    <button class="tab" role="tab" data-tab="around" id="tabbtn-around" aria-controls="tab-around" aria-selected="false">Autour</button>
     <button class="tab" role="tab" data-tab="emergency" id="tabbtn-emergency" aria-controls="tab-emergency" aria-selected="false">Urgences</button>
   </nav>
   <main>
-    <!-- V2-72b : carte EN TÊTE, médaillon enfant de #map -->
-    <section class="tab-panel tab-active" data-tab="around" id="tab-around" role="tabpanel">
-      <div id="map"><div class="situ-medallion" id="situ-medallion" aria-hidden="true"></div></div>
+    <!-- V2-96b : DOM tel que rendu par guide_page (onglet « Arriver » du guide voyageur) -->
+    <section class="tab-panel tab-active" data-tab="arrive" id="tab-arrive" role="tabpanel">
+      <div class="nav-banner"><p class="nav-banner-title">Me guider vers le logement</p></div>
+      <div class="situ-wrap"><div class="situ-map" id="situ-map" aria-hidden="true" style="height:180px"></div><div class="situ-medallion" id="situ-medallion" aria-hidden="true" style="width:92px;height:92px"></div></div>
+    </section>
+    <section class="tab-panel" data-tab="around" id="tab-around" role="tabpanel">
+      <div id="map"></div>
       <nav class="svc-toc" id="autour" aria-label="Services"></nav>
     </section>
     <section class="tab-panel" data-tab="emergency" id="tab-emergency" role="tabpanel">urgences</section>
@@ -60,14 +84,30 @@
   (async () => {
     try {
       await import("/frontend/guide/app.js");
-      await wait(80);   // laisse l'IntersectionObserver / le lazy build se déclencher
+      await wait(120);  // laisse les IntersectionObserver / le lazy build se déclencher
       const med = document.getElementById("situ-medallion");
-      // La carte principale doit être bâtie…
-      if (!chk(document.getElementById("map").classList.contains("leaflet-container"),
-        "la carte principale est bâtie (conteneur Leaflet)")) return done();
-      // …ET le médaillon DANS elle (le cœur du correctif V2-72b).
-      chk(med.classList.contains("leaflet-container"),
-        "le médaillon pays est bâti DANS #map (conteneur Leaflet)");
+      const isOn = (k) => document.getElementById("tab-" + k).classList.contains("tab-active");
+      chk(isOn("arrive") && !isOn("around"),
+        "V2-96b : « Arriver » est l'onglet actif à l'ouverture (sans hash)");
+      chk(document.getElementById("situ-map").classList.contains("leaflet-container"),
+        "la carte de situation de « Arriver » est bâtie");
+      chk(med.classList.contains("leaflet-container") && getComputedStyle(med).display !== "none",
+        "le médaillon pays est bâti dans « Arriver » et reste visible");
+      const medInits = window.__mapEls.filter((x) => x === "situ-medallion").length;
+      chk(medInits === 1, "le médaillon n'est initialisé qu'UNE fois (vu " + medInits + ")");
+      chk(!document.querySelector("#map .situ-medallion"),
+        "« Autour » n'a plus de médaillon");
+      // Un tap sur la carte de situation ouvre « Autour ».
+      if (window.__clicks["situ-map"]) window.__clicks["situ-map"]();
+      await wait(60);
+      chk(isOn("around") && location.hash === "#autour",
+        "un tap sur la carte de situation ouvre « Autour » (#autour)");
+      // Le hash #arriver ramène « Arriver ».
+      location.hash = "#arriver";
+      await wait(60);
+      chk(isOn("arrive") && !isOn("around"), "#arriver ramène l'onglet « Arriver »");
+      chk(window.__mapEls.filter((x) => x === "situ-medallion").length === 1,
+        "aucune ré-initialisation du médaillon après les changements d'onglet");
       done();
     } catch (e) {
       chk(false, "exception : " + ((e && e.message) || e)); done();

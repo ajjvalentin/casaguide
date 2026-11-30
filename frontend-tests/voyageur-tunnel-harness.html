@@ -6,9 +6,16 @@
      TDZ sur syncPay). On vérifie qu'après le refus imprécis : la carte s'affiche, le
      message d'imprécision paraît, le CHOIX DE QUARTIERS est proposé, le PAIEMENT reste
      BLOQUÉ tant qu'aucun quartier/point n'est choisi, et le bouton « Situer » est réarmé.
-     Choisir un quartier débloque le paiement. Verdict dans #result. Hors frontend/. -->
+     Choisir un quartier débloque le paiement. V2-96b : le TYPE D'ANCRAGE envoyé au
+     checkout (quartier non touché → neighborhood ; point déplacé → placed ; adresse
+     précise acceptée → address). La redirection Stripe est remplacée par une import map
+     (aucune navigation). Verdict dans #result. Hors frontend/. -->
 <html lang="fr">
-<head><meta charset="utf-8"><title>voyageur-tunnel-harness</title></head>
+<head><meta charset="utf-8"><title>voyageur-tunnel-harness</title>
+<script type="importmap">
+{"imports": {"/frontend/js/redirect.js": "data:text/javascript,export function redirect(u){window.__redirected=u}"}}
+</script>
+</head>
 <body>
 <div id="app"></div>
 <pre id="result">PENDING</pre>
@@ -26,12 +33,20 @@
   };
   window.__clickMap = (lat, lng) => mapClickCb && mapClickCb({ latlng: { lat, lng } });
 
-  // Fetch simulé : géocodage MISMATCH (cas Tokyo), quartiers, prix.
+  // Fetch simulé : géocodage MISMATCH (cas Tokyo), quartiers, prix. `__geo` est
+  // remplaçable (V2-96b : seconde passe avec une adresse précise). Les corps envoyés au
+  // checkout sont capturés dans `__checkouts`.
+  window.__geo = { found: true, accuracy: "mismatch", mismatch: true, lat: 35.6812, lon: 139.7671 };
+  window.__checkouts = [];
   window.fetch = async (path, opts = {}) => {
     const p = String(path);
     const json = (b) => new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } });
     if (p.endsWith("/api/guest-guides/geocode"))
-      return json({ found: true, accuracy: "mismatch", mismatch: true, lat: 35.6812, lon: 139.7671 });
+      return json(window.__geo);
+    if (p.endsWith("/api/guest-guides/checkout")) {
+      window.__checkouts.push(JSON.parse(opts.body || "{}"));
+      return json({ url: "https://checkout.example/s", token: "tok" });
+    }
     if (p.endsWith("/api/guest-guides/neighborhoods"))
       return json([{ name: "Shibuya", lat: 35.6619, lon: 139.7041 },
                    { name: "Ginza", lat: 35.6717, lon: 139.7650 }]);
@@ -120,6 +135,43 @@
       const h2 = app.querySelector(".voyageur-recap h2");
       chk(!!h2 && /Shibuya/.test(h2.textContent),
         "le récapitulatif se titre sur le quartier retenu (Shibuya)");
+
+      // (7) V2-96b : quartier choisi, point NON touché → anchor_kind « neighborhood ».
+      step = "anchorHood";
+      const lastCheckout = () => window.__checkouts[window.__checkouts.length - 1] || {};
+      payBtn.click();
+      await wait(40);
+      chk(window.__checkouts.length === 1 && lastCheckout().anchor_kind === "neighborhood",
+        "V2-96b : quartier non touché → anchor_kind « neighborhood » (vu "
+        + JSON.stringify(lastCheckout().anchor_kind) + ")");
+      // (8) Le client déplace ensuite le point → « placed ».
+      window.__clickMap(35.6625, 139.7052);
+      await wait(10);
+      payBtn.click();
+      await wait(40);
+      chk(lastCheckout().anchor_kind === "placed",
+        "V2-96b : point déplacé à la main → anchor_kind « placed » (vu "
+        + JSON.stringify(lastCheckout().anchor_kind) + ")");
+
+      // (9) Seconde passe : adresse précise acceptée telle quelle → « address ».
+      step = "anchorAddress";
+      window.__geo = { found: true, accuracy: "rooftop", mismatch: false, lat: 35.66, lon: 139.70 };
+      locate.click();
+      await wait(80);
+      const payBtn2 = [...app.querySelectorAll(".voyageur-recap button")].pop();
+      if (!chk(!!payBtn2 && !payBtn2.disabled,
+        "adresse précise : paiement disponible sans ajustement")) return done();
+      payBtn2.click();
+      await wait(40);
+      chk(lastCheckout().anchor_kind === "address",
+        "V2-96b : adresse trouvée acceptée → anchor_kind « address » (vu "
+        + JSON.stringify(lastCheckout().anchor_kind) + ")");
+      window.__clickMap(35.661, 139.701);
+      await wait(10);
+      payBtn2.click();
+      await wait(40);
+      chk(lastCheckout().anchor_kind === "placed",
+        "V2-96b : adresse précise puis point déplacé → « placed »");
 
       done();
     } catch (e) {

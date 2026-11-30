@@ -110,6 +110,7 @@ def generate_guest_guide(*, city: str, country_code: str,
                          lat: float | None = None, lon: float | None = None,
                          address: str | None = None, postal_code: str | None = None,
                          region: str | None = None, name: str | None = None,
+                         anchor_kind: str | None = None,
                          email: str | None = None, ip: str | None = None,
                          use_claude: bool = True, do_translate: bool = True,
                          enforce_limits: bool = True, allow_imprecise: bool = False,
@@ -131,7 +132,12 @@ def generate_guest_guide(*, city: str, country_code: str,
 
     `allow_imprecise` (V2-68c) : dérogation de RECETTE — laisse passer un ancrage
     imprécis (« city ») quand l'administrateur sait ce qu'il fait (`ops/
-    make_guest_guide.py --force`). Jamais utilisé par le tunnel ni le webhook."""
+    make_guest_guide.py --force`). Jamais utilisé par le tunnel ni le webhook.
+
+    `anchor_kind` (V2-96b) : comment le tunnel a obtenu le point (`address` | `placed`
+    | `neighborhood`), recopié sur la fiche — l'onglet « Arriver » en déduit s'il guide
+    vers le logement ou vers le secteur. Un point fourni n'est JAMAIS re-géocodé : il
+    est enregistré tel quel (`accuracy='manual'`)."""
     beat = heartbeat or (lambda: None)
     with db.connect() as conn:
         # Un ACHAT payé génère toujours (le paiement EST le gate) → `enforce_limits`
@@ -165,8 +171,9 @@ def generate_guest_guide(*, city: str, country_code: str,
                             "couvrira un secteur large.", geo["accuracy"], city,
                             country_code)
             lat, lon, accuracy = geo["lat"], geo["lon"], geo["accuracy"]
+            anchor_kind = None          # la précision du géocodage fait foi
         else:
-            accuracy = "manual"
+            accuracy = "manual"         # point du client, jamais re-géocodé
 
         # (2) Cache de proximité (resservir un guide voisin récent).
         cached = repo.find_recent_guest_guide_near(
@@ -183,7 +190,8 @@ def generate_guest_guide(*, city: str, country_code: str,
         prop = repo.create_guest_property(
             conn, name=name or f"Guide — {city}", city=city,
             country_code=country_code, lat=lat, lon=lon, address_line1=address,
-            postal_code=postal_code, region=region, geocode_accuracy=accuracy)
+            postal_code=postal_code, region=region, geocode_accuracy=accuracy,
+            anchor_kind=anchor_kind)
         property_id = str(prop["id"])
         repo.record_guest_generation(conn, email, ip, property_id)
         conn.commit()
@@ -377,6 +385,7 @@ def fulfill_order_bg(order_id: str, mailer, base_url: str) -> None:
             city=order["city"], country_code=order["country_code"],
             lat=order["lat"], lon=order["lon"], address=order["address_line1"],
             postal_code=order["postal_code"], region=order["region"],
+            anchor_kind=order.get("anchor_kind"),
             email=order["email"], ip=order["ip"],
             use_claude=True, do_translate=True, enforce_limits=False,
             heartbeat=_beat)

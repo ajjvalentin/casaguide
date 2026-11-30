@@ -448,6 +448,13 @@ h3{font-size:16px;font-weight:600;margin:0 0 6px}
 .trip-btn{flex:1 1 0;min-width:120px;text-align:center;border-radius:9px;padding:9px 12px;
           font-weight:600;font-size:13.5px;color:#fff;text-decoration:none}
 .trip-btn.gmaps{background:#1A73E8}   /* bleu Google Maps (planification) */
+/* « Venir depuis l'aéroport » (V2-96b) : sous le trajet en voiture, séparé d'un filet ;
+   boutons secondaires (contour) pour laisser le trajet en voiture en premier plan. */
+.trip-from-airport{border-top:1px dashed var(--line);margin-top:10px;padding-top:9px}
+.trip-from-airport .trip-btns{margin-top:6px}
+.trip-fact{margin:0;font-size:13.5px;color:var(--ink)}
+.trip-btn.transit,.trip-btn.rail{background:none;color:var(--sea);border:1px solid var(--sea);
+          padding:8px 11px}
 
 /* ── area_facts ──────────────────────────────────────────────────────────── */
 .facts{background:var(--shell);border:1px solid var(--line);border-radius:12px;padding:15px 17px;margin-bottom:9px;font-size:14px}

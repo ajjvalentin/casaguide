@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
@@ -57,6 +58,10 @@ class GuestCheckoutIn(BaseModel):
     region: str | None = Field(default=None, max_length=120)
     lat: float | None = None
     lon: float | None = None
+    # V2-96b : comment le tunnel a obtenu le point — adresse trouvée et acceptée
+    # (`address`), point placé/déplacé par le client (`placed`), quartier choisi sans
+    # toucher au point (`neighborhood`). Absent = inconnu (appel direct, ancien front).
+    anchor_kind: Literal["address", "placed", "neighborhood"] | None = None
     lang: str = "fr"
 
 
@@ -248,7 +253,11 @@ def create_guest_checkout(payload: GuestCheckoutIn, conn: Conn, request: Request
         conn, email=str(payload.email), lang=payload.lang, ip=_client_ip(request),
         city=payload.city, country_code=payload.country_code,
         address_line1=payload.address_line1, postal_code=payload.postal_code,
-        region=payload.region, lat=payload.lat, lon=payload.lon)
+        region=payload.region, lat=payload.lat, lon=payload.lon,
+        # Un ancrage n'a de sens qu'avec un point : sans lat/lon, la génération
+        # géocode et la précision du géocodage fait foi.
+        anchor_kind=(payload.anchor_kind
+                     if payload.lat is not None and payload.lon is not None else None))
     base = _public_base(request)
     success_url = f"{base}/#/voyageur/merci/{order['token']}"
     cancel_url = f"{base}/#/voyageur?annule=1"

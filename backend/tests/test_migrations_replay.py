@@ -8,7 +8,7 @@ ajoutée plus tard (cas réels : 042 sans 'system', 044 sans 'requalified').
 
 Le test construit une base jetable (schema.sql + seed.sql, comme une base neuve), y pose
 AU MOINS une ligne pour CHAQUE valeur admise par CHAQUE contrainte CHECK à liste de
-valeurs des tables `pois` et `poi_reviews` — listes LUES dans le catalogue, pas recopiées :
+valeurs des tables `pois`, `poi_reviews`, `properties` et `guest_guide_orders` (V2-96b) — listes LUES dans le catalogue, pas recopiées :
 une valeur ajoutée demain est couverte d'office —, puis rejoue toutes les migrations comme
 `deploy.sh` (psql, ON_ERROR_STOP). Il échoue si l'une d'elles casse.
 """
@@ -28,7 +28,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = sorted((ROOT / "db" / "migrations").glob("*.sql"))
-TABLES = ("pois", "poi_reviews")
+TABLES = ("pois", "poi_reviews", "properties", "guest_guide_orders")
 
 # Contraintes à liste attendues aujourd'hui (le test vérifie qu'il les reconnaît toutes :
 # un format de catalogue non compris ne doit pas passer en silence).
@@ -36,6 +36,8 @@ EXPECTED = {
     "pois_source_state_check", "pois_status_by_check", "pois_human_fields_check",
     "poi_reviews_kind_check", "poi_reviews_reason_check", "poi_reviews_state_check",
     "poi_reviews_resolved_by_check", "poi_reviews_judge_verdict_check",
+    # V2-96b (migration 048) : ancrage du guide voyageur, sur la fiche et la commande.
+    "properties_anchor_kind_check", "guest_guide_orders_anchor_kind_check",
 }
 # Contraintes CHECK de ces tables qui ne sont PAS des listes (bornes numériques).
 NOT_LISTS = {"pois_weekday_check", "poi_reviews_judge_confidence_check"}
@@ -132,6 +134,15 @@ def _populate(conn, checks) -> int:
         for v in values:
             if table == "pois":
                 new_poi(**{col: [v] if mode == "subset" else v})
+            elif table == "properties":
+                conn.execute(
+                    f"INSERT INTO properties (owner_id, name, address_line1, city, "
+                    f"country_code, {col}) VALUES (%s, 'Rejeu', 'Rue 1', 'Sion', 'CH', %s)",
+                    (owner, v))
+            elif table == "guest_guide_orders":
+                conn.execute(
+                    f"INSERT INTO guest_guide_orders (email, city, country_code, {col}) "
+                    f"VALUES ('rejeu@example.invalid', 'Sion', 'CH', %s)", (v,))
             else:
                 cols = {"reason": "missing", col: v}
                 if col == "state" and v != "pending":

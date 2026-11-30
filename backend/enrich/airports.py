@@ -84,6 +84,10 @@ class Airport:
     # Le centre d'un aérodrome tombe sur les pistes : OSRM s'y accroche à une voie de
     # service (Alicante depuis La Zenia : 74 min vers le centre, 53 vers l'aérogare).
     access: tuple | None = field(default=None, compare=False, hash=False)
+    # Gare ferroviaire À l'aéroport (V2-96b) : la plus proche d'une aérogare (ou du point
+    # de l'aérodrome s'il n'a pas d'aérogare dans OSM), à ≤ RAIL_STATION_MAX_M. Un FAIT
+    # relevé dans OSM, jamais une promesse de liaison vers le logement. None = aucune.
+    rail: dict | None = field(default=None, compare=False, hash=False)
 
 
 @dataclass(frozen=True)
@@ -289,16 +293,77 @@ _TYPE_RANK = {"relation": 0, "way": 1, "node": 2}
 
 TERMINAL_RADIUS_M = 4000
 
+# Gare à l'aéroport (V2-96b) : une gare ou halte ferroviaire à ≤ 800 m d'une aérogare
+# de l'aéroport. Cherchée dans la MÊME requête (aucune requête de plus), dans un cercle
+# qui couvre toute aérogare retenue (≤ TERMINAL_RADIUS_M du point) + la marge.
+RAIL_STATION_MAX_M = 800
+RAIL_SEARCH_RADIUS_M = TERMINAL_RADIUS_M + RAIL_STATION_MAX_M
+
+# Métro, tram, métro léger, monorail, funiculaire : écartés. La distinction n'est pas
+# assez fiable dans OSM pour les SIGNALER à part (étiquetage hétérogène : `station=…`,
+# `subway=yes`, `light_rail=yes`…) ; on ne garde que ce qui est sûrement du TRAIN.
+# Prix de cette prudence, mesuré le 30/11 : à Haneda, la gare Keikyu (ligne de chemin de
+# fer) est étiquetée `station=subway` parce que souterraine → écartée. On préfère taire
+# une gare réelle plutôt qu'appeler « gare ferroviaire » une station de métro.
+_NOT_TRAIN_STATION = frozenset({"subway", "light_rail", "monorail", "tram", "funicular",
+                                "miniature"})
+_NOT_TRAIN_FLAGS = ("subway", "light_rail", "monorail", "tram", "funicular")
+
+
+def is_train_station(tags: dict) -> bool:
+    """Gare ou halte FERROVIAIRE (PURE) : `railway=station|halt`, nommée, et ni métro,
+    ni tram, ni métro léger, ni monorail, ni funiculaire — sauf si l'objet dit aussi
+    `train=yes` (gare d'échange). Une gare touristique ou préservée est écartée."""
+    if tags.get("railway") not in ("station", "halt") or not (tags.get("name") or "").strip():
+        return False
+    if (tags.get("usage") in ("tourism", "freight")
+            or tags.get("railway:traffic_mode") == "freight"
+            or tags.get("railway:preserved") == "yes"):
+        return False
+    if tags.get("train") == "yes":
+        return True
+    if (tags.get("station") or "").lower() in _NOT_TRAIN_STATION:
+        return False
+    return not any(tags.get(k) == "yes" for k in _NOT_TRAIN_FLAGS)
+
 
 def build_osm_query(cands: list[Airport], timeout_s: int) -> str:
     """UNE requête légère : par candidat, l'aérodrome de même code IATA dans un petit
-    cercle, et ses aérogares (`aeroway=terminal`) autour de son point."""
+    cercle, ses aérogares (`aeroway=terminal`) autour de son point, et (V2-96b) les gares
+    et haltes ferroviaires assez proches pour être « à l'aéroport »."""
     clauses = "".join(
         f'nwr["aeroway"="aerodrome"]["iata"~"(^|;){a.iata}(;|$)"]'
         f'(around:{OSM_MATCH_RADIUS_M},{a.lat},{a.lon});'
         f'nwr["aeroway"="terminal"](around:{TERMINAL_RADIUS_M},{a.lat},{a.lon});'
+        f'nwr["railway"~"^(station|halt)$"](around:{RAIL_SEARCH_RADIUS_M},{a.lat},{a.lon});'
         for a in cands)
     return f"[out:json][timeout:{timeout_s}];({clauses});out center tags;"
+
+
+def _station_fact(el: dict, dist_m: float, near: str) -> dict:
+    """Ce que la fiche garde de la gare (`completion_meta._airport.rail_station`)."""
+    tags = el.get("tags") or {}
+    name_en = (tags.get("name:en") or tags.get("int_name") or "").strip() or None
+    return {"name": tags["name"].strip(), "name_en": name_en,
+            "dist_m": int(round(dist_m)), "near": near,
+            "osm": f'{el.get("type")}/{el.get("id")}'}
+
+
+def find_rail_station(center: tuple[float, float], terminals: list[tuple[float, float]],
+                      stations: list[tuple[tuple[float, float], dict]]) -> dict | None:
+    """Gare ferroviaire de l'aéroport (PURE) : la plus proche d'une AÉROGARE (toutes
+    celles à ≤ TERMINAL_RADIUS_M du centre), ou du centre de l'aérodrome s'il n'en a
+    aucune ; retenue seulement à ≤ RAIL_STATION_MAX_M. None sinon."""
+    from .overpass import haversine_m   # noqa: PLC0415
+    mine = [t for t in terminals
+            if haversine_m(center[0], center[1], t[0], t[1]) <= TERMINAL_RADIUS_M]
+    anchors, near = (mine, "terminal") if mine else ([center], "aerodrome")
+    best = None
+    for pos, el in stations:
+        d = min(haversine_m(a[0], a[1], pos[0], pos[1]) for a in anchors)
+        if d <= RAIL_STATION_MAX_M and (best is None or d < best[0]):
+            best = (d, el)
+    return _station_fact(best[1], best[0], near) if best else None
 
 
 def _pos(el: dict) -> tuple[float, float] | None:
@@ -318,6 +383,8 @@ def match_osm(cands: list[Airport], elements: list[dict]) -> list[Airport]:
     terminals = [p for el in elements
                  if (el.get("tags") or {}).get("aeroway") == "terminal"
                  and (p := _pos(el)) is not None]
+    stations = [(p, el) for el in elements
+                if is_train_station(el.get("tags") or {}) and (p := _pos(el)) is not None]
     out = []
     for a in cands:
         best = None
@@ -342,7 +409,8 @@ def match_osm(cands: list[Airport], elements: list[dict]) -> list[Airport]:
         near = sorted((haversine_m(center[0], center[1], t[0], t[1]), t) for t in terminals)
         access = near[0][1] if near and near[0][0] <= TERMINAL_RADIUS_M else None
         out.append(replace(a, osm=el, military=_is_military(el.get("tags") or {}),
-                           access=access))
+                           access=access,
+                           rail=find_rail_station(center, terminals, stations)))
     return out
 
 
@@ -396,7 +464,12 @@ def choice_meta(c: Choice) -> dict:
     return {"reason": c.reason, "iata": c.airport.iata, "type": c.airport.type,
             "scheduled": True, "drive_min_selection": c.drive_min,
             "crow_km": c.crow_km, "source": "ourairports",
-            "pax": c.airport.pax, "pax_year": c.airport.pax_year}
+            "pax": c.airport.pax, "pax_year": c.airport.pax_year,
+            # V2-96b : pays de l'aéroport (planificateur ferroviaire) et gare relevée à
+            # l'aéroport. La CLÉ présente (même à None) dit que la recherche a été faite ;
+            # une fiche antérieure n'a pas la clé.
+            "country": (c.airport.country or "").upper() or None,
+            "rail_station": c.airport.rail}
 
 
 # ── Moisson (réseau : OSRM + UNE requête Overpass ; aucun appel IA) ──────────

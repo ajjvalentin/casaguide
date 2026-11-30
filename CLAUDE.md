@@ -607,6 +607,7 @@ psql -d casaguide -f db/migrations/044_poi_source_check.sql # revérification pl
 psql -d casaguide -f db/migrations/045_poi_reviews.sql # lieux disparus/requalifiés : pois.last_attempt_at, 'requalified', source_ref journalisé, file poi_reviews (V2-94)
 psql -d casaguide -f db/migrations/046_poi_source_tags.sql # requalification = OSM a changé : pois.source_tags, motif 'criteria' (V2-94b)
 psql -d casaguide -f db/migrations/047_review_merge.sql # file de validation : état 'merged', status_by 'system' (V2-95)
+psql -d casaguide -f db/migrations/048_anchor_kind.sql # ancrage du guide voyageur (address|placed|neighborhood) sur commande et fiche (V2-96b)
 
 # Backend
 cd backend

@@ -662,3 +662,51 @@ def test_quality_note_tells_failure_from_absence():
                                "police": "OverpassError: HTTP 504"}}, [], None)["notes"]
     assert "moisson EN ÉCHEC" in q and "pharmacie, police" in q
     assert "introuvables : hôpital/clinique" in q
+
+
+# ── V2-96b : type d'ANCRAGE du tunnel, de la commande jusqu'à la génération ─────
+
+def test_anchor_kind_travels_from_checkout_to_generation(pay, monkeypatch):
+    """Le tunnel dit comment il a obtenu le point ; la commande le garde et la
+    génération le reçoit (pour la fiche) — avec le point TEL QUEL, jamais re-géocodé."""
+    client, _, _ = pay
+    seen: list[dict] = []
+
+    def _capture(**kw):
+        seen.append(kw)
+        return _stub_generate(**kw)
+
+    monkeypatch.setattr(guest_guides, "generate_guest_guide", _capture)
+    out = _checkout(client, "anchor@paytest.com", anchor_kind="neighborhood")
+    order = _order_by_token(out["token"])
+    assert order["anchor_kind"] == "neighborhood"
+    _webhook(client, _completed_event("evt_t", order["stripe_session_id"], str(order["id"])))
+    assert seen and seen[0]["anchor_kind"] == "neighborhood"
+    assert (seen[0]["lat"], seen[0]["lon"]) == (38.35, -0.48)
+
+
+def test_anchor_kind_rejects_unknown_value_and_needs_a_point(pay):
+    client, _, _ = pay
+    r = client.post("/api/guest-guides/checkout",
+                    json={"email": "bad@paytest.com", "city": "Alicante",
+                          "country_code": "ES", "lat": 38.35, "lon": -0.48,
+                          "anchor_kind": "rooftop"})
+    assert r.status_code == 422
+    # Ancien front (sans le champ) : accepté, ancrage inconnu.
+    out = _checkout(client, "legacy@paytest.com")
+    assert _order_by_token(out["token"])["anchor_kind"] is None
+
+
+def test_retry_with_a_new_point_marks_it_placed(pay):
+    """La reprise après échec : le client repose le point à la main → `placed`."""
+    client, _, _ = pay
+    out = _checkout(client, "replace@paytest.com", anchor_kind="neighborhood")
+    order = _order_by_token(out["token"])
+    with psycopg.connect(settings.db_dsn) as conn:
+        conn.execute("UPDATE guest_guide_orders SET status='failed', paid_at=now() "
+                     "WHERE id=%s", (order["id"],))
+        conn.commit()
+    r = client.post(f"/api/guest-guides/orders/{out['token']}/retry",
+                    json={"lat": 38.36, "lon": -0.49})
+    assert r.status_code == 200
+    assert _order_by_token(out["token"])["anchor_kind"] == "placed"

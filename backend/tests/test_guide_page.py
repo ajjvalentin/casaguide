@@ -571,11 +571,13 @@ def test_guest_situation_header_title_and_country_line():
     assert 'og:title" content="Orihuela Costa —' in html
     # Ligne de situation : région + pays + drapeau.
     assert "Alicante, Espagne 🇪🇸" in html
-    # V2-72 : UNE seule carte dans « Autour » — le médaillon pays est DANS la carte
-    # principale (coin), plus de 2e carte de situation redondante côté guest.
-    assert 'id="situ-medallion"' in html                 # médaillon conservé
-    assert 'id="situ-map"' not in html                   # carte de situation séparée SUPPRIMÉE (guest)
-    assert '<div id="map"><div class="situ-medallion"' in html   # médaillon enfant de #map
+    # V2-96b : la carte de situation vit dans l'onglet « Arriver » et porte le médaillon
+    # pays dans son coin (dessin V2-59) ; « Autour » garde UNE carte, sans médaillon.
+    assert html.count('id="situ-medallion"') == 1
+    assert ('<div class="situ-wrap"><div class="situ-map" id="situ-map" aria-hidden="true">'
+            '</div><div class="situ-medallion" id="situ-medallion"') in html
+    assert '<div id="map"></div>' in html                # plus de médaillon dans « Autour »
+    assert html.find('id="situ-medallion"') < html.find('id="tab-around"')
     # 7 langues : SQ localise le pays (Babel).
     assert "Spanjë" in guide_page.render_guide(prop, [], [], AREA_FACTS, "tok",
                                                guest_guide=True, lang="sq")
@@ -659,9 +661,9 @@ def test_guest_footer_blocks_b2b_and_holaquetal_bridge():
 
 
 def test_guest_guide_render_is_amputated_to_around_and_emergency():
-    """V2-54 : un guide voyageur ne rend QUE « Autour de vous » + « Urgences » — pas
-    d'onglet Logement (donc pas de carte de situation, ni check-in/wifi/règles) et un
-    marqueur de carte NEUTRE (signalé par `data-guest-guide`)."""
+    """V2-54 : un guide voyageur n'a PAS d'onglet Logement (ni check-in/wifi/règles) et
+    un marqueur de carte NEUTRE (signalé par `data-guest-guide`). V2-96b : ses onglets
+    sont « Arriver » (actif par défaut), « Autour de vous », « Urgences »."""
     sections = [_section("A_arrival", "A", _ARRIVAL_SCHEMA)]   # → onglet Logement
     pois = [_airport(), _poi("La Marejada", "restaurant", "F")]  # resto (F) → Autour
     prop = _prop(lat=37.928, lon=-0.748)
@@ -675,18 +677,16 @@ def test_guest_guide_render_is_amputated_to_around_and_emergency():
     html = guide_page.render_guide(prop, sections, pois, AREA_FACTS, "tok",
                                    guest_guide=True)
     assert '<nav class="guide-tabs"' in html
-    for key in ("around", "emergency"):
+    for key in ("arrive", "around", "emergency"):
         assert f'data-tab="{key}"' in html and f'id="tab-{key}"' in html
     assert 'data-tab="home"' not in html and 'id="tab-home"' not in html
-    # « Autour de vous » est l'onglet actif par défaut. V2-72 : UNE seule carte dans
-    # « Autour », le médaillon pays est DANS la carte principale (plus de carte de
-    # situation séparée), plus d'onglet Logement (absent).
-    assert 'class="tab-panel tab-active" data-tab="around"' in html
+    # V2-96b : « Arriver » est l'onglet actif par défaut ; la carte de situation et le
+    # médaillon pays y vivent (plus dans « Autour »).
+    assert 'class="tab-panel tab-active" data-tab="arrive"' in html
     assert 'id="tab-home"' not in html
-    assert 'id="situ-map"' not in html                       # carte de situation séparée supprimée
-    med_at = html.find('id="situ-medallion"')
-    around_at = html.find('id="tab-around"')
-    assert med_at != -1 and med_at > around_at   # médaillon dans le panneau « Autour »
+    arrive_at, around_at = html.find('id="tab-arrive"'), html.find('id="tab-around"')
+    assert arrive_at < html.find('id="situ-map"') < around_at
+    assert arrive_at < html.find('id="situ-medallion"') < around_at
     # Marqueur neutre signalé au client ; la valeur demeure (urgences + contenu Autour).
     assert 'data-guest-guide="1"' in html
     assert "112" in html and "La Marejada" in html
@@ -1169,7 +1169,7 @@ def test_single_page_no_new_routes_hashes_are_fixed():
                                    [], {}, "tok")
     # Les panneaux portent les data-tab attendus ; le mapping hash est stable.
     assert guide_page._TAB_HASH == {"home": "logement", "emergency": "urgences",
-                                    "around": "autour"}
+                                    "around": "autour", "arrive": "arriver"}
     for key in ("home", "emergency", "around"):
         assert f'id="tab-{key}"' in html
 

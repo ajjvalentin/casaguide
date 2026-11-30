@@ -26,7 +26,7 @@ _PROP_COLS = """
     default_lang, published_langs, contact_name, contact_phone,
     contact_whatsapp, contact_email, contact_backup, tourism_license,
     default_checkin_time, default_checkout_time, care_rules, cover_media_id,
-    auto_send_guide, guest_guide, created_at, updated_at
+    auto_send_guide, guest_guide, anchor_kind, created_at, updated_at
 """
 
 
@@ -505,6 +505,7 @@ def create_guest_property(conn, *, name: str, city: str, country_code: str,
                           postal_code: str | None = None, region: str | None = None,
                           default_lang: str = "fr",
                           geocode_accuracy: str = "manual",
+                          anchor_kind: str | None = None,
                           demo: bool = False) -> dict:
     """Crée une fiche GUIDE VOYAGEUR (V2-54) : possédée par l'owner système,
     `guest_guide=TRUE`, position DÉJÀ connue (le point est ajusté dans le tunnel →
@@ -518,12 +519,13 @@ def create_guest_property(conn, *, name: str, city: str, country_code: str,
         f"""INSERT INTO properties
               (owner_id, name, address_line1, postal_code, city, region,
                country_code, default_lang, guest_guide, demo,
-               geom, geocode_source, geocode_accuracy)
+               geom, geocode_source, geocode_accuracy, anchor_kind)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, TRUE, %s,
-                    ST_SetSRID(ST_MakePoint(%s, %s), 4326), 'manual', %s)
+                    ST_SetSRID(ST_MakePoint(%s, %s), 4326), 'manual', %s, %s)
             RETURNING {_PROP_COLS}""",
         (owner_id, name, address_line1 or city, postal_code, city, region,
-         country_code.upper(), default_lang, demo, lon, lat, geocode_accuracy),
+         country_code.upper(), default_lang, demo, lon, lat, geocode_accuracy,
+         anchor_kind),
     ).fetchone()
     return row
 
@@ -586,7 +588,7 @@ def count_guest_generations(conn, *, email: str | None = None,
 
 _GUEST_ORDER_COLS = """
     id, token, stripe_session_id, email, lang, ip, city, country_code,
-    address_line1, postal_code, region, lat, lon, status, property_id,
+    address_line1, postal_code, region, lat, lon, anchor_kind, status, property_id,
     guide_token, error, quality_notes, paid_at, delivered_at, created_at, updated_at
 """
 
@@ -595,17 +597,19 @@ def create_guest_order(conn, *, email: str, lang: str, ip: str | None,
                        city: str, country_code: str,
                        address_line1: str | None = None,
                        postal_code: str | None = None, region: str | None = None,
-                       lat: float | None = None, lon: float | None = None) -> dict:
+                       lat: float | None = None, lon: float | None = None,
+                       anchor_kind: str | None = None) -> dict:
     """Crée une commande `pending` (avant le Checkout). Le `token` (128 bits) est la
-    clé du parcours sans compte (suivi/reprise/renvoi)."""
+    clé du parcours sans compte (suivi/reprise/renvoi). `anchor_kind` (V2-96b) : comment
+    le tunnel a obtenu le point (`address` | `placed` | `neighborhood`), NULL si inconnu."""
     return conn.execute(
         f"""INSERT INTO guest_guide_orders
               (email, lang, ip, city, country_code, address_line1, postal_code,
-               region, lat, lon)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+               region, lat, lon, anchor_kind)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             RETURNING {_GUEST_ORDER_COLS}""",
         (email, lang, ip, city, country_code.upper(), address_line1, postal_code,
-         region, lat, lon),
+         region, lat, lon, anchor_kind),
     ).fetchone()
 
 
@@ -696,9 +700,10 @@ def update_guest_order_point(conn, order_id: str, *, lat: float, lon: float,
                              address_line1: str | None = None) -> None:
     """Reprise (V2-54 §3) : le vacancier a ajusté le point après un échec géocodage.
     N'agit que sur une commande déjà payée non aboutie (jamais une `pending` : pas de
-    génération sans paiement)."""
+    génération sans paiement). V2-96b : le point est alors posé À LA MAIN par le
+    client → `anchor_kind='placed'`."""
     conn.execute(
-        "UPDATE guest_guide_orders SET lat=%s, lon=%s, "
+        "UPDATE guest_guide_orders SET lat=%s, lon=%s, anchor_kind='placed', "
         "address_line1=COALESCE(%s, address_line1), updated_at=now() "
         "WHERE id=%s AND status IN ('paid','failed','generating')",
         (lat, lon, address_line1, order_id))
@@ -1745,7 +1750,9 @@ def guide_pois(conn, property_id: str) -> list[dict]:
                   -- V2-89 : OSM dit `tobacco=yes` → puce « vend du tabac ».
                   jsonb_exists(p.completion_meta, '_sells_tobacco') AS sells_tobacco_tag,
                   -- V2-96d : motif du choix d'aéroport → ordre d'affichage.
-                  p.completion_meta->'_airport'->>'reason' AS airport_reason
+                  p.completion_meta->'_airport'->>'reason' AS airport_reason,
+                  -- V2-96b : pays + gare relevée à l'aéroport (« Venir depuis l'aéroport »).
+                  p.completion_meta->'_airport' AS airport_meta
            FROM pois p
            JOIN poi_categories c ON c.code = p.category_code
            WHERE p.property_id = %s AND p.status IN ('approved', 'edited')"""

@@ -300,6 +300,11 @@ function renderAdresse(root) {
       // (`mounted`) pour ne PAS débloquer le paiement sans ajustement réel du client.
       let anchored = precise;
       let anchorCity = city;
+      // Type d'ancrage (V2-96b), enregistré avec la commande puis sur le guide : adresse
+      // trouvée et acceptée telle quelle, point placé/déplacé à la main, ou quartier
+      // choisi sans toucher au point. L'onglet « Arriver » guide vers le LOGEMENT dans
+      // les deux premiers cas, vers le SECTEUR dans le troisième.
+      let anchorKind = precise ? "address" : null;
       const payBtn = el("button", { class: "btn btn-primary btn-block", type: "button" },
         tr("pay", { price: "" }).trim());
       let priceLabel = tr("pay", { price: "" }).trim();
@@ -318,7 +323,7 @@ function renderAdresse(root) {
             email, city: anchorCity, country_code: cc,
             address_line1: addr1, postal_code: pc,
             region: anchorCity !== city ? city : null,   // quartier choisi → ville en région
-            lat: pt.lat, lon: pt.lon, lang: LANG });
+            lat: pt.lat, lon: pt.lon, anchor_kind: anchorKind, lang: LANG });
           redirect(r.url);
         } catch (e) {
           payBtn.disabled = false;
@@ -338,11 +343,12 @@ function renderAdresse(root) {
           b.onclick = () => {
             let m2 = false;
             getPoint = mountAdjustMap(mapEl, { lat: h.lat, lon: h.lon, zoom: 14 }, () => {
-              if (!m2) return; anchored = true; syncPay();
+              if (!m2) return; anchored = true; anchorKind = "placed"; syncPay();
             });
             m2 = true;
             anchorCity = h.name;            // le guide s'ancre et se titre sur le quartier
             anchored = true;                // choisir un quartier VAUT ancrage
+            anchorKind = "neighborhood";    // … mais le point reste le centre du quartier
             [...chips.children].forEach((c) => c.classList.remove("on"));
             b.classList.add("on");
             const h2 = recap.querySelector("h2");
@@ -370,7 +376,7 @@ function renderAdresse(root) {
       let mounted = false;
       getPoint = mountAdjustMap(mapEl, start, () => {
         if (!mounted) return;              // montage : pas une interaction du client
-        anchored = true; syncPay();
+        anchored = true; anchorKind = "placed"; syncPay();
       });
       mounted = true;
 
