@@ -360,6 +360,37 @@ def choose(origin: tuple[float, float], matched: list[Airport],
     return final, missing
 
 
+def display_rank(poi: dict) -> int:
+    """Rang d'AFFICHAGE d'une fiche d'aéroport selon son motif (V2-96d) : principal 0,
+    second 1, regional 2, fallback 3 ; sans motif (fiche antérieure à V2-96) ou motif
+    inconnu : après toutes celles qui en ont un. Le motif vient de
+    `completion_meta._airport.reason`, exposé par les requêtes en `airport_reason`."""
+    reason = poi.get("airport_reason")
+    if reason is None:
+        reason = ((poi.get("completion_meta") or {}).get("_airport") or {}).get("reason")
+    return REASONS.index(reason) if reason in REASONS else len(REASONS)
+
+
+def order_airports(pois: list[dict]) -> list[dict]:
+    """LA fonction de tri d'affichage des aéroports (V2-96d), partagée par la section
+    d'arrivée, les cartes de chapitre en repli et la liste du propriétaire.
+
+    Constat (La Zenia, 30/11) : la règle choisit Alicante « principal » et Murcie
+    « second », mais l'affichage, rangé par temps de route, montrait Murcie d'abord.
+    Les aéroports s'ordonnent donc par motif (`display_rank`) ; le tri est STABLE : à
+    motif égal ou absent, l'ordre reçu (temps de route, comportement d'avant) est gardé.
+    Seules les places occupées par des aéroports sont réordonnées : gares et gares
+    routières ne bougent pas, ni entre elles ni par rapport aux aéroports."""
+    slots = [i for i, p in enumerate(pois) if p.get("category_code") == "airport"]
+    if len(slots) < 2:
+        return list(pois)
+    ranked = sorted((pois[i] for i in slots), key=display_rank)
+    out = list(pois)
+    for i, p in zip(slots, ranked):
+        out[i] = p
+    return out
+
+
 def choice_meta(c: Choice) -> dict:
     """Ce que la fiche garde de son choix (`completion_meta._airport`)."""
     return {"reason": c.reason, "iata": c.airport.iata, "type": c.airport.type,

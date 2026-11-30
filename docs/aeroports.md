@@ -1,4 +1,4 @@
-# Aéroports utiles au voyageur (V2-96, V2-96c)
+# Aéroports utiles au voyageur (V2-96, V2-96c, V2-96d)
 
 **Proche ≠ utile.** Jusqu'à V2-96, le guide proposait les trois aérodromes les plus
 proches en temps de route (V2-44). À La Zenia, cela donnait six terrains inutiles au
@@ -108,6 +108,27 @@ jamais une position inventée. La fiche se pose sur l'aérogare quand OSM en con
 (`completion_meta._airport.position = "terminal"`).
 
 Le **juge ne peut pas rejeter l'aéroport principal** (`judge.protected_reason`).
+
+## 3 bis. Ordre d'affichage (V2-96d)
+
+Le motif du choix (`completion_meta._airport.reason`) décide aussi de l'ORDRE à
+l'écran : principal, second, régional, repli ; à motif égal ou absent, l'ordre d'avant
+(temps de route). Constat du 30/11 : la règle avait choisi Alicante principal, mais la
+section d'arrivée de La Zenia montrait Murcie (44 min) avant Alicante (52 min).
+
+Une seule fonction, `enrich/airports.order_airports` (tri stable ; seules les places
+occupées par des aéroports sont permutées, gares et gares routières ne bougent pas ;
+une fiche sans motif, antérieure à V2-96, passe après celles qui en ont un). Appelée
+par :
+
+- `api/repo.guide_pois` : section d'arrivée et `/g/{token}/data` ;
+- `api/guide_page._render_transport` : blocs de trajet de la section d'arrivée ;
+- `api/guide_page._render_pois` : cartes de chapitre en repli (section d'arrivée masquée) ;
+- `api/repo.list_pois` : espace propriétaire (lieux suggérés ; le front garde l'ordre
+  de l'API).
+
+Les requêtes exposent le motif en colonne `airport_reason`. Aucun PDF ni export ne
+liste d'aéroports (l'affiche `poster.py` ne porte que le QR).
 
 ## 4. Guides existants
 

@@ -28,6 +28,7 @@ import unicodedata
 import urllib.parse as _url
 from typing import Any
 
+from enrich import airports as _airports                 # V2-96d : ordre des aéroports
 from enrich import overpass as _overpass                 # V2-89 : règles tabac par pays
 
 from . import i18n as _i18n_mod
@@ -1324,7 +1325,8 @@ def _render_transport(pois: list[dict], home_lat: Any, home_lon: Any,
         return ""
     home = _latlon(home_lat, home_lon)
     trips: list[str] = []
-    for p in pois:
+    # V2-96d : aéroports par motif (principal avant second…) — gares inchangées.
+    for p in _airports.order_airports(pois):
         name = _esc(p["name"])
         drive = p.get("drive_min")
         dur = (f'<span class="trip-dur">{_esc(str(drive))} {_esc(_t(lang, "drive"))}</span>'
@@ -1536,6 +1538,10 @@ def _render_pois(pois: list[dict], lang: str = "fr", tab_hash: str = "",
             lst.sort(key=lambda p: (
                 0 if (p.get("owner_comment") or "").strip() else 1,
                 _shown_minutes(p)))
+        if code == "airport":
+            # V2-96d — cartes en repli (section d'arrivée masquée) : même ordre que les
+            # trajets, par motif ; l'ordre ci-dessus départage à motif égal ou absent.
+            lst = _airports.order_airports(lst)
         cat_name = _esc(_seed_label(lang, _i18n_mod.poi_category_key(code),
                                     lst[0].get("category_name"), code))
         is_resto = code == "restaurant"

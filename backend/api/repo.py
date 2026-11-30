@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from enrich import airports as _airports
 from enrich.journal import acting
 from enrich.settings import settings as _enrich_settings
 from enrich.locks import EDITABLE_FIELDS
@@ -1067,7 +1068,9 @@ _POI_SELECT = (
     "p.source, p.source_ref, p.status, p.fetched_at, "
     "p.human_fields, p.status_by, "
     # V2-95 : suivi par la source (mention « N'est plus suivi par sa source »).
-    "p.source_state, p.last_checked_at "
+    "p.source_state, p.last_checked_at, "
+    # V2-96d : motif du choix d'aéroport → ordre d'affichage (airports.order_airports).
+    "p.completion_meta->'_airport'->>'reason' AS airport_reason "
     "FROM pois p JOIN poi_categories c ON c.code = p.category_code "
     "WHERE p.property_id = %s" + _NOT_HIDDEN)
 
@@ -1084,7 +1087,8 @@ def list_pois(conn, property_id: str, status: str | None) -> list[dict]:
         q += " AND p.status = %s"
         params.append(status)
     q += " ORDER BY p.category_code, p.dist_walk_m NULLS LAST, p.name"
-    return conn.execute(q, params).fetchall()
+    # V2-96d : aéroports par motif (principal, second…), le reste dans l'ordre SQL.
+    return _airports.order_airports(conn.execute(q, params).fetchall())
 
 
 def get_poi_full(conn, property_id: str, poi_id: str) -> dict | None:
@@ -1720,7 +1724,7 @@ def guide_sections(conn, property_id: str) -> list[dict]:
 def guide_pois(conn, property_id: str) -> list[dict]:
     """POI approuvés/édités uniquement (jamais 'suggested' ni 'rejected'),
     avec la catégorie (icône/couleur du seed). Distances déjà en base."""
-    return conn.execute(
+    rows = conn.execute(
         """SELECT p.id, p.category_code, c.chapter, c.name_i18n AS category_name,
                   c.icon AS category_icon, c.map_color, c.travel_mode,
                   p.name, ST_Y(p.geom) AS lat, ST_X(p.geom) AS lon,
@@ -1739,7 +1743,9 @@ def guide_pois(conn, property_id: str) -> list[dict]:
                   p.completion_meta->>'_access' AS access,
                   p.completion_meta->'_local'->>'approx' AS local_approx,
                   -- V2-89 : OSM dit `tobacco=yes` → puce « vend du tabac ».
-                  jsonb_exists(p.completion_meta, '_sells_tobacco') AS sells_tobacco_tag
+                  jsonb_exists(p.completion_meta, '_sells_tobacco') AS sells_tobacco_tag,
+                  -- V2-96d : motif du choix d'aéroport → ordre d'affichage.
+                  p.completion_meta->'_airport'->>'reason' AS airport_reason
            FROM pois p
            JOIN poi_categories c ON c.code = p.category_code
            WHERE p.property_id = %s AND p.status IN ('approved', 'edited')"""
@@ -1749,6 +1755,8 @@ def guide_pois(conn, property_id: str) -> list[dict]:
                     p.dist_walk_m NULLS LAST, p.name""",
         (property_id, hidden_categories()),
     ).fetchall()
+    # V2-96d : aéroports par motif (section d'arrivée, /data) ; le reste inchangé.
+    return _airports.order_airports(rows)
 
 
 def guide_media(conn, property_id: str) -> list[dict]:
