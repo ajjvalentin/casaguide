@@ -96,7 +96,7 @@ def _key(name: str | None) -> str:
     return " ".join("".join(c if c.isalnum() else " " for c in s.lower()).split())
 
 
-def merge_items(old: list | None, fresh: list | None) -> list:
+def merge_items(old: list | None, fresh: list | None, *, key=None) -> list:
     """Fusionne la mémoire et une collecte fraîche — INVARIANT V2-78/V2-56c : **la mémoire
     s'enrichit, ne se vide pas**.
 
@@ -104,13 +104,22 @@ def merge_items(old: list | None, fresh: list | None) -> list:
     rendu SURVIT (le web est capricieux — un guide ne doit pas maigrir parce qu'une
     recherche a moins bien répondu). L'ordre est déterministe : les frais d'abord, dans
     leur ordre, puis les rescapés de la mémoire dans le leur → idempotent.
+
+    `key` : identité d'un élément (défaut : son `name` normalisé). Un élément sans
+    identité ne survit pas (il ne pourrait pas être reconnu au passage suivant).
     """
+    ident = key or (lambda it: _key(it.get("name")))
     fresh = [it for it in (fresh or []) if isinstance(it, dict)]
     old = [it for it in (old or []) if isinstance(it, dict)]
-    seen = {_key(it.get("name")) for it in fresh if _key(it.get("name"))}
-    survivors = [it for it in old
-                 if _key(it.get("name")) and _key(it.get("name")) not in seen]
+    seen = {ident(it) for it in fresh if ident(it)}
+    survivors = [it for it in old if ident(it) and ident(it) not in seen]
     return fresh + survivors
+
+
+def activity_key(it: dict) -> str:
+    """Identité d'une ACTIVITÉ (V2-97) : l'activité ET son lieu — « Surf » à deux plages
+    reste deux entrées."""
+    return _key(" ".join(str(it.get(k) or "") for k in ("activity", "place_name")))
 
 
 def merge_map(old: dict | None, fresh: dict | None) -> dict:
@@ -169,3 +178,158 @@ def memory_contradictions(steps: dict | None, costs: dict | None) -> list[dict]:
         if billed > 0 and all(s == "memory" for s in sources):
             out.append({"pass": op, "cost_cts": round(billed, 2)})
     return out
+
+
+# ── V2-97 : RETROUVER la mémoire par le LIEU, plus par le nom tapé ────────────
+#
+# Constat (prod, 30/11) : deux guides à La Zenia, 113 m d'écart — le second a tout repayé
+# (`why=absent`) parce que la mémoire était rangée sous `prop.city`, une SAISIE (« orihuela »,
+# « ORIHUELA », « Orihuela », « La Zenia » : quatre fois le même lieu). Deux natures de faits,
+# deux clés. La doctrine ci-dessus (fraîcheur + version, `memory_decision`) est INCHANGÉE :
+# seule la manière de retrouver le fait change.
+
+# Faits RÉGLEMENTAIRES : fixés par la commune (numéros d'urgence, tri, bruit) → clé =
+# pays + commune OFFICIELLE du point (géocodage inverse), quelle que soit la saisie.
+REGULATORY_FACT_TYPES = ("emergency_numbers", "waste_rules", "noise_rules")
+
+
+def is_regulatory(fact_type: str) -> bool:
+    """Nature d'un fait de secteur. Tout ce qui n'est pas réglementaire est GÉOGRAPHIQUE
+    (lieux, services, activités : retrouvés par la proximité du point)."""
+    return fact_type in REGULATORY_FACT_TYPES
+
+
+def share_radius_m(density: int | None, cfg) -> int:
+    """RAYON DE PARTAGE d'un fait géographique pour un guide de densité `density` (lieux de
+    sortie nommés dans 5 km). PURE ; réglages dans `cfg` (settings), aucune valeur en dur.
+
+      · densité inconnue ou nulle → rayon de base (5 km) ;
+      · densité < seuil rural (60) → rayon rural (10 km) ;
+      · sinon base × √(pivot / densité), borné entre le plancher (1 km) et la base.
+    """
+    base = cfg.sector_share_base_m
+    if not density or density <= 0:
+        return int(base)
+    if density < cfg.sector_share_rural_density:
+        return int(cfg.sector_share_rural_m)
+    r = base * (cfg.sector_share_pivot_density / density) ** 0.5
+    return int(round(max(cfg.sector_share_floor_m, min(base, r))))
+
+
+def norm_place(name: str | None) -> str:
+    """Forme normalisée d'un nom de commune (clé) : sans accents, casse neutralisée,
+    ponctuation → espace. MÊME règle que `dedup._norm` (et que la fonction SQL
+    `casaguide_norm` de la migration 051 — parité testée)."""
+    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    return " ".join("".join(c if c.isalnum() else " " for c in s.lower()).split())
+
+
+# Niveaux Nominatim. Commune : `city` > `town` > `village` > `municipality` — la
+# `municipality` n'est qu'un dernier recours : en France elle désigne l'ARRONDISSEMENT
+# (« Nîmes » pour Le Grau-du-Roi, mesuré le 01/12) ; une clé plus fine ne fait que moins
+# partager, une clé trop large partagerait des règles fausses.
+_COMMUNE_KEYS = ("city", "town", "village", "municipality")
+# Localité lisible (quartier, lieu-dit) : le premier niveau présent et DIFFÉRENT de la
+# commune. `suburb` d'abord : c'est le nom que l'on reconnaît (Seminyak, Ciutat Vella).
+_LOCALITY_KEYS = ("suburb", "quarter", "neighbourhood", "hamlet", "village")
+# Préfixes de lotissement retirés du libellé (« Urbanización La Zenia II » → « La Zenia »).
+_DEVELOPMENT_PREFIX = ("urbanizacion ", "urbanización ", "urb. ", "urb ",
+                       "residencial ", "lotissement ")
+_TRAILING_ROMAN = (" ii", " iii", " iv", " v", " vi")
+
+
+def _clean_locality(name: str) -> str:
+    s = (name or "").strip()
+    low = s.lower()
+    for p in _DEVELOPMENT_PREFIX:
+        if low.startswith(p):
+            s = s[len(p):].strip()
+            low = s.lower()
+            break
+    for suf in _TRAILING_ROMAN:
+        if low.endswith(suf) and len(s) > len(suf) + 2:
+            s = s[: -len(suf)].strip()
+            break
+    return s
+
+
+_PARTICLES = {"de", "del", "della", "di", "du", "des", "da", "do", "dos", "das", "la",
+              "le", "les", "el", "els", "lo", "los", "las", "sa", "ses", "y", "i", "e",
+              "et", "en", "sur", "sous", "am", "an", "im", "der", "die", "van", "von",
+              "aan", "op", "ter", "ten"}
+
+
+def _cap_word(w: str, first: bool) -> str:
+    if not w:
+        return w
+    if "'" in w or "’" in w:                       # l'escala → L'Escala, d'avray → d'Avray
+        q = "'" if "'" in w else "’"
+        head, _, tail = w.partition(q)
+        return (_cap_word(head, first) if first else head.lower()) + q + _cap_word(tail, True)
+    if not first and w.lower() in _PARTICLES:
+        return w.lower()
+    return w[:1].upper() + w[1:].lower()
+
+
+def _cap(s: str) -> str:
+    """Nom de lieu CORRECTEMENT capitalisé. Une graphie à casse mixte vient d'une source
+    soignée (« el Gòtic » → « El Gòtic », « McAllen » intact) : seule l'initiale est
+    relevée. Une graphie tout en minuscules ou tout en capitales (saisie : « orihuela »,
+    « ORIHUELA ») est recomposée mot à mot, particules en minuscules hors tête
+    (« le grau-du-roi » → « Le Grau-du-Roi »)."""
+    if not s:
+        return s
+    if s != s.lower() and s != s.upper():
+        return s[:1].upper() + s[1:]
+    out, first = [], True
+    for word in s.split(" "):
+        parts = word.split("-")
+        parts = [_cap_word(pt, first and i == 0) for i, pt in enumerate(parts)]
+        out.append("-".join(parts))
+        if word:
+            first = False
+    return " ".join(out)
+
+
+def place_from_reverse(address: dict | None) -> dict | None:
+    """Commune officielle + libellé de lieu depuis le bloc `address` d'un géocodage inverse
+    Nominatim. PURE. `None` si aucune commune n'est lisible (repli sur la saisie).
+
+    Renvoie `{"commune", "commune_norm", "label"}` — libellé = « localité, commune » quand
+    elles diffèrent (« La Zenia, Orihuela »), la commune seule sinon."""
+    if not isinstance(address, dict):
+        return None
+    commune = next((address[k].strip() for k in _COMMUNE_KEYS
+                    if isinstance(address.get(k), str) and address[k].strip()), None)
+    if not commune or not norm_place(commune):
+        return None
+    cn = norm_place(commune)
+    locality = None
+    for k in _LOCALITY_KEYS:
+        v = address.get(k)
+        if isinstance(v, str) and v.strip():
+            cleaned = _clean_locality(v)
+            if cleaned and norm_place(cleaned) != cn and norm_place(cleaned) not in cn:
+                locality = cleaned
+                break
+            if norm_place(cleaned) == cn:
+                break      # le niveau le plus fin EST la commune : rien à ajouter
+    label = f"{_cap(locality)}, {_cap(commune)}" if locality else _cap(commune)
+    return {"commune": _cap(commune), "commune_norm": cn, "label": label}
+
+
+def place_fallback(city: str | None) -> dict:
+    """Repli quand le géocodage inverse échoue : la SAISIE normalisée sert de clé, le
+    libellé reste la saisie telle quelle (aucune capitalisation inventée)."""
+    city = (city or "").strip()
+    return {"commune": city, "commune_norm": norm_place(city), "label": city}
+
+
+def display_place(prop: dict) -> str | None:
+    """Nom de lieu à AFFICHER pour un guide VOYAGEUR : le libellé système (correctement
+    capitalisé) s'il existe, sinon la ville saisie (fiches antérieures : affichage
+    inchangé). Le guide de LOGEMENT n'appelle jamais cette fonction."""
+    label = (prop.get("place_label") or "").strip()
+    if label:
+        return ", ".join(_cap(p.strip()) for p in label.split(","))
+    return prop.get("city")

@@ -340,6 +340,23 @@ class Settings:
     reputed_density_tiers: dict = field(default_factory=lambda: _parse_targets(
         os.getenv("CASAGUIDE_REPUTED_DENSITY_TIERS", "0:10,60:15,250:22,600:30")))
 
+    # V2-97 — RAYON DE PARTAGE de la mémoire de secteur (décision André, 01/12, calibrée
+    # sur les densités mesurées en production). Un fait GÉOGRAPHIQUE collecté à un point
+    # sert un guide dont le point est à moins de R, R fonction de la densité N du guide
+    # (lieux de sortie nommés dans 5 km, `_sorties_density`) :
+    #   · N inconnue ou nulle → rayon de base ;
+    #   · N < seuil rural → rayon rural ;
+    #   · sinon base × √(pivot / N), borné entre le plancher et la base.
+    # Barcelone (11 495) ≈ 1,2 km ; La Zenia (726) ≈ 4,9 km ; Ardon (200) 5 km ; un
+    # village (20) 10 km. Règle pure : `enrich/sector.share_radius_m`.
+    sector_share_base_m: int = int(os.getenv("CASAGUIDE_SECTOR_SHARE_BASE_M", "5000"))
+    sector_share_pivot_density: int = int(
+        os.getenv("CASAGUIDE_SECTOR_SHARE_PIVOT_DENSITY", "700"))
+    sector_share_floor_m: int = int(os.getenv("CASAGUIDE_SECTOR_SHARE_FLOOR_M", "1000"))
+    sector_share_rural_density: int = int(
+        os.getenv("CASAGUIDE_SECTOR_SHARE_RURAL_DENSITY", "60"))
+    sector_share_rural_m: int = int(os.getenv("CASAGUIDE_SECTOR_SHARE_RURAL_M", "10000"))
+
     def reputed_target(self, density: int) -> int:
         """Nombre d'adresses réputées à demander pour une densité donnée (V2-81) : la
         cible du plus haut palier atteint. PURE."""

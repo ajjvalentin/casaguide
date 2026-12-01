@@ -30,7 +30,8 @@ import httpx
 
 from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
                overpass, overture)
-from . import journal, sector
+from . import journal, sector, steptime
+from .sector_store import SectorMemory
 from .settings import settings
 
 log = logging.getLogger("casaguide.pipeline")
@@ -62,6 +63,129 @@ def _record_failed_call_cost(conn, property_id: str, job_id: str, operation: str
     attempts = getattr(exc, "attempts", None) or []
     db.record_costs(conn, property_id, job_id, "anthropic", operation, attempts)
     return round(sum(c["cost_cts"] for c in attempts), 4)
+
+
+def sector_fact_rules() -> dict[str, tuple[int, int | None]]:
+    """Règles de fraîcheur PAR TYPE de fait de secteur, telles que les passes les
+    appliquent (`{type: (âge max en jours, version de contenu ou None)}`) — lues par
+    l'outil de contrôle `ops/sector_memory.py`, qui doit dire ce que la génération FERAIT.
+    `None` = pas de version (faits réglementaires, activités : l'âge seul décide)."""
+    ce, st = claude_enrich, settings
+    rules: dict[str, tuple[int, int | None]] = {
+        ft: (_REGULATORY_MAX_AGE_DAYS, None) for ft in sector.REGULATORY_FACT_TYPES}
+    rules.update({
+        ce.FOOD_DELIVERY_FACT_TYPE: (st.food_delivery_max_age_days,
+                                     ce.FOOD_DELIVERY_SCHEMA_V),
+        ce.RENTAL_WEB_FACT_TYPE: (st.rental_web_max_age_days, ce.RENTAL_WEB_SCHEMA_V),
+        REPUTED_FACT_TYPE: (st.reputed_max_age_days, REPUTED_SCHEMA_V),
+        ce.ACTIVITIES_FACT_TYPE: (st.activities_max_age_days, None),
+        ce.LOCAL_COMMERCE_FACT_TYPE: (st.local_commerce_max_age_days,
+                                      ce.LOCAL_COMMERCE_SCHEMA_V),
+        ce.ESTANCO_FACT_TYPE: (st.estanco_max_age_days, ce.ESTANCO_SCHEMA_V),
+        ce.TOBACCO_SHOP_FACT_TYPE: (st.tobacco_shop_max_age_days,
+                                    ce.TOBACCO_SHOP_SCHEMA_V),
+        ce.SHISHA_FACT_TYPE: (st.shisha_max_age_days, ce.SHISHA_SCHEMA_V),
+        ce.MARKET_FACT_TYPE: (st.market_max_age_days, ce.MARKET_SCHEMA_V),
+        ce.BABYSITTER_FACT_TYPE: (st.babysitter_max_age_days, ce.BABYSITTER_SCHEMA_V),
+    })
+    for code in st.service_rule_categories:
+        rules[ce.SERVICE_RULES_FACT_PREFIX + code] = (st.service_complete_max_age_days,
+                                          ce.SERVICE_RULES_SCHEMA_V)
+    return rules
+
+
+def _distances(origin, pois, client=None):
+    """Trajets OSRM, mesurés à part (V2-97 : « trajets » est une étape du job — imbriquée,
+    son temps est retiré de la passe qui l'appelle)."""
+    with steptime.phase("distances"):
+        return distance.compute_distances(origin, pois, client=client)
+
+
+def _timed(fn):
+    """Pose l'horloge des étapes (V2-97) pour une exécution, si aucune n'est posée."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        if steptime.current() is not None:
+            return fn(*args, **kwargs)
+        with steptime.clock():
+            return fn(*args, **kwargs)
+    return wrapper
+
+
+def _record_timing(conn, job_id: str) -> None:
+    """Durées réelles de l'exécution dans `steps` (best-effort : une mesure ne fait
+    jamais échouer un job)."""
+    clk = steptime.current()
+    if clk is None:
+        return
+    try:
+        db.job_record_timing(conn, job_id, clk.report())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Durées du job %s non enregistrées : %s", job_id, exc)
+
+
+def _place_of(conn, prop: dict, http_client: httpx.Client | None = None, *,
+              lookup: bool = True) -> tuple[dict, str]:
+    """Commune officielle + libellé de lieu du POINT de la fiche (V2-97, section 3) :
+    UN géocodage inverse par génération. Échec → repli sur la SAISIE normalisée (noté par
+    l'appelant). `(place, source)` avec source ∈ {'reverse', 'fallback'}."""
+    if lookup and prop.get("lat") is not None:
+        try:
+            addr = geocode.reverse(prop["lat"], prop["lon"], prop.get("country_code"),
+                                   client=http_client)
+        except Exception as exc:  # noqa: BLE001 — le repli suffit, jamais bloquant
+            log.warning("Géocodage inverse (%s) en échec : %s", prop.get("id"), exc)
+            addr = None
+        place = sector.place_from_reverse(addr)
+        if place is not None:
+            return place, "reverse"
+    return sector.place_fallback(prop.get("city")), "fallback"
+
+
+def _mem(conn, prop: dict, origin: tuple | None = None) -> SectorMemory:
+    """Mémoire de secteur de la génération (posée par `run`). Appel direct d'une passe
+    hors `run` (tests, scripts) : construite à la volée — point de la fiche (ou `origin`),
+    commune déjà connue de la fiche, sinon la saisie ; densité inconnue (rayon de base)."""
+    mem = prop.get("_mem")
+    if mem is not None:
+        return mem
+    lat, lon = prop.get("lat"), prop.get("lon")
+    if (lat is None or lon is None) and origin:
+        lat, lon = origin
+    if (lat is None or lon is None) and prop.get("id"):
+        row = conn.execute("SELECT ST_Y(geom) AS lat, ST_X(geom) AS lon FROM properties "
+                           "WHERE id = %s", (prop["id"],)).fetchone()
+        if row:
+            lat, lon = row["lat"], row["lon"]
+    if prop.get("official_commune_norm"):
+        place = {"commune": prop.get("official_commune"),
+                 "commune_norm": prop["official_commune_norm"],
+                 "label": prop.get("place_label") or prop.get("city")}
+    else:
+        place = sector.place_fallback(prop.get("city"))
+    mem = SectorMemory(country_code=prop.get("country_code") or "", lat=lat, lon=lon,
+                       density=None, place=place, place_source="stored")
+    prop["_mem"] = mem
+    return mem
+
+
+def _label(prop: dict) -> str:
+    """Nom de lieu envoyé à l'IA (V2-97, section 7) : le libellé du POINT
+    (« La Zenia, Orihuela »), jamais la saisie brute — sauf repli."""
+    mem = prop.get("_mem")
+    if mem is not None and mem.place.get("label"):
+        return mem.place["label"]
+    return prop.get("place_label") or prop.get("city") or ""
+
+
+def _commune_label(prop: dict) -> str:
+    """Nom envoyé à l'IA pour les faits RÉGLEMENTAIRES (urgences, tri, bruit) : la
+    COMMUNE officielle — ces faits sont partagés par toute la commune, une localité dans
+    la question y ferait entrer du local (La Zenia) servi ensuite à Orihuela-ville."""
+    mem = prop.get("_mem")
+    if mem is not None and mem.place.get("commune"):
+        return mem.place["commune"]
+    return prop.get("official_commune") or prop.get("city") or ""
 
 
 def _check_memory_coherence(conn, job_id: str, summary: dict) -> None:
@@ -153,8 +277,8 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
     # tout. On n'interroge donc le web que sur les lieux INCONNUS du secteur — la passe
     # coûte proportionnellement à ce qu'elle APPREND, et RIEN quand elle n'apprend rien.
     fact_type = claude_enrich.SERVICE_RULES_FACT_PREFIX + code
-    memo, age = db.get_area_fact_with_age(conn, prop["country_code"], prop["city"],
-                                          fact_type)
+    mem = _mem(conn, prop)
+    memo, age = mem.get(conn, fact_type)
     dec = sector.memory_decision(
         memo, age, max_age_days=settings.service_complete_max_age_days,
         schema_v=claude_enrich.SERVICE_RULES_SCHEMA_V, refresh=refresh_sector)
@@ -164,7 +288,7 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
     if not todo:
         # Tout est déjà connu du secteur : aucun appel, et on le DIT.
         db.job_step(conn, job_id, step,
-                    {"ok": True, **dec.step_note(), "asked": 0,
+                    {"ok": True, **dec.step_note(), **mem.note(fact_type), "asked": 0,
                      "from_memory": len(pois)})
         conn.commit()
         kept, dropped, qualified = claude_enrich.apply_service_rules(pois, known)
@@ -174,7 +298,7 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
     try:
         with conn.transaction():
             qual, meta = claude_enrich.qualify_services(
-                code, label, todo, prop["city"], prop["country_code"], ai, today=today)
+                code, label, todo, _label(prop), prop["country_code"], ai, today=today)
             db.record_costs(conn, property_id, job_id, "anthropic",
                             "service_rules", meta["attempts"])
             summary["cost_cts"] += meta["cost_cts"]
@@ -187,14 +311,12 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
             learned = {claude_enrich._norm_service_name(p.get("name")): {} for p in todo}
             learned.update(qual)
             merged = sector.merge_map((dec.content or {}).get("by_name"), learned)
-            db.upsert_area_facts(
-                conn, prop["country_code"], prop["city"],
-                {fact_type: {"by_name": merged,
-                             "v": claude_enrich.SERVICE_RULES_SCHEMA_V}},
-                source=settings.anthropic_model)
+            mem.put(conn, fact_type,
+                    {"by_name": merged, "v": claude_enrich.SERVICE_RULES_SCHEMA_V},
+                    settings.anthropic_model)
             qual = merged
             db.job_step(conn, job_id, step,
-                        {"ok": True, **dec.step_note(meta["cost_cts"]),
+                        {"ok": True, **dec.step_note(meta["cost_cts"]), **mem.note(fact_type),
                          "asked": len(todo), "from_memory": len(pois) - len(todo)})
     except Exception as exc:  # noqa: BLE001 — best-effort : jamais de retrait faute de web
         log.warning("Règles de service (%s / %s) non résolues : %s",
@@ -232,9 +354,8 @@ def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
     # à l'autre — la mémoire était pourtant posée PAR LOGEMENT (`api_costs`), si bien que
     # chaque guide repayait 21 ct. La DÉCOUVERTE est mutualisée ; le géocodage, le plafond
     # et les distances restent propres au logement (ils dépendent de SON point).
-    cc, city = prop["country_code"], prop["city"]
-    memo, age = db.get_area_fact_with_age(conn, cc, city,
-                                          claude_enrich.RENTAL_WEB_FACT_TYPE)
+    mem = _mem(conn, prop, origin)
+    memo, age = mem.get(conn, claude_enrich.RENTAL_WEB_FACT_TYPE)
     dec = sector.memory_decision(memo, age,
                                  max_age_days=settings.rental_web_max_age_days,
                                  schema_v=claude_enrich.RENTAL_WEB_SCHEMA_V,
@@ -247,13 +368,11 @@ def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
     else:
       try:
         renters, meta = claude_enrich.fetch_rentals(
-            prop["city"], prop["country_code"], ai, today=today)
+            _label(prop), prop["country_code"], ai, today=today)
         renters = sector.merge_items((dec.content or {}).get("renters"), renters)
-        db.upsert_area_facts(
-            conn, cc, city,
-            {claude_enrich.RENTAL_WEB_FACT_TYPE:
-                {"renters": renters, "v": claude_enrich.RENTAL_WEB_SCHEMA_V}},
-            source=settings.anthropic_model)
+        mem.put(conn, claude_enrich.RENTAL_WEB_FACT_TYPE,
+                {"renters": renters, "v": claude_enrich.RENTAL_WEB_SCHEMA_V},
+                settings.anthropic_model)
         spent = meta["cost_cts"]
       except Exception as exc:  # noqa: BLE001 — best-effort (web/parse)
         log.warning("Loueurs (web) non résolus (%s) : %s", prop["city"], exc)
@@ -296,12 +415,13 @@ def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
     kept = geocoded[:settings.rental_web_max_results]
     if kept:
         try:
-            distance.compute_distances(origin, kept, client=http_client)
+            _distances(origin, kept, client=http_client)
         except Exception as exc:  # noqa: BLE001 — les distances ne bloquent pas
             log.warning("Distances loueurs web non calculées : %s", exc)
     summary["rental_web_kept"] = len(kept)
     db.job_step(conn, job_id, "rental_web",
                 {"ok": True, **dec.step_note(spent if not dec.use else None),
+                 **mem.note(claude_enrich.RENTAL_WEB_FACT_TYPE),
                  "discovered": len(renters), "kept": len(kept),
                  "skipped_geocode": skipped_geo})
     conn.commit()
@@ -325,6 +445,9 @@ _EDITORIAL_MAX_DIST_M = claude_enrich.MARKET_MAX_DIST_M   # 25 km
 # corriger le prompt resterait sans effet là où la mémoire est pleine (leçon V2-73b/V2-77f).
 REPUTED_SCHEMA_V = 2   # V2-81 : cible calibrée sur la densité + vocabulaire de destination
 REPUTED_FACT_TYPE = "reputed_sorties"
+# Fraîcheur des faits RÉGLEMENTAIRES (urgences, tri, bruit) : la règle historique
+# (`area_facts_fresh`, 180 j, sans version) — V2-97 ne touche ni aux délais ni aux versions.
+_REGULATORY_MAX_AGE_DAYS = 180
 
 
 def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
@@ -357,8 +480,12 @@ def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
     # AUCUNE version. On la double donc d'un MARQUEUR area_fact `reputed_sorties` qui,
     # lui, porte la version du prompt : âge et version au même endroit, aucune migration.
     # Sans ce marqueur, un bump de prompt resterait sans effet là où la mémoire est pleine.
-    marker, age = db.get_area_fact_with_age(conn, prop["country_code"], prop["city"],
-                                            REPUTED_FACT_TYPE)
+    # V2-97 : le secteur est un LIEU — le marqueur le plus proche dans le rayon de partage,
+    # et ses picks lui sont rattachés (`editorial_picks.sector_fact_id`).
+    mem = _mem(conn, prop, origin)
+    marker, age = mem.get(conn, REPUTED_FACT_TYPE)
+    sector_id = mem.used.get(REPUTED_FACT_TYPE)
+    summary["_editorial_sector"] = sector_id
     dec = sector.memory_decision(marker, age,
                                  max_age_days=settings.reputed_max_age_days,
                                  schema_v=REPUTED_SCHEMA_V, refresh=refresh_sector)
@@ -368,9 +495,9 @@ def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
     # mémorisé n'est donc pas une mémoire : on re-collecte, et le step le DIT (`empty`).
     # Depuis V2-79 le marqueur n'est plus posé sans pick persisté (même transaction) —
     # ce cas ne vise que l'héritage.
-    city_norm = dedup._norm(prop["city"])
+    city_norm = mem.place["commune_norm"]
     if dec.use and db.sector_editorial_count(
-            conn, prop["country_code"], city_norm, settings.reputed_max_age_days) == 0:
+            conn, sector_id, settings.reputed_max_age_days) == 0:
         dec = sector.MemoryDecision(False, dec.age_days, "empty", dec.content)
     # V2-78c — LE MARQUEUR FAIT FOI, SEUL. Une seconde condition exigeait aussi des picks
     # en `editorial_picks` : un secteur au marqueur frais mais SANS pick mémorisé (0 lieu
@@ -380,7 +507,8 @@ def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
     # liste vide est valide ») : la redemander à chaque guide la repayerait pour la même
     # réponse. `--refresh-sector` reste la voie d'une re-collecte voulue.
     if dec.use:
-        db.job_step(conn, job_id, "reputed_sorties", {"ok": True, **dec.step_note()})
+        db.job_step(conn, job_id, "reputed_sorties",
+                    {"ok": True, **dec.step_note(), **mem.note(REPUTED_FACT_TYPE)})
         conn.commit()
         _progress(f"  ✓ sélection éditoriale : mémoire du secteur (âge {age} j)")
         return out
@@ -389,13 +517,17 @@ def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
     overture_by_code = overture_by_code or {}
     # V2-79b : vivier OSM complet des sorties du secteur (une requête par collecte). V2-81 :
     # récupéré AVANT l'appel — il mesure aussi la DENSITÉ qui calibre la cible.
-    pool = (overpass.fetch_named_sorties(origin[0], origin[1], client=http_client)
-            if origin else [])
+    # V2-97 : le vivier est déjà moissonné en tête de run (il mesure la densité qui fixe le
+    # rayon de partage) — repris tel quel, jamais redemandé.
+    pool = summary.get("_sorties_pool")
+    if pool is None:
+        pool = (overpass.fetch_named_sorties(origin[0], origin[1], client=http_client)
+                if origin else [])
     density, density_src = _sorties_density(pool, overture_by_code, origin)
     target = settings.reputed_target(density)
     try:
         places, meta = claude_enrich.fetch_reputed_places(
-            prop["city"], prop["country_code"], ai, today=today,
+            _label(prop), prop["country_code"], ai, today=today,
             lang=prop.get("default_lang") or "fr", target=target)
     except Exception as exc:  # noqa: BLE001 — best-effort (web/parse)
         log.warning("Sélection éditoriale (%s) non résolue : %s", prop["city"], exc)
@@ -428,27 +560,38 @@ def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
     ovt_sorties = [v for c in claude_enrich.EDITORIAL_SORTIES
                    for v in (overture_by_code.get(c) or [])]
     with conn.transaction():
+        # V2-97 : les picks se rattachent au MARQUEUR du secteur. Aucun marqueur dans le
+        # rayon → on le RÉSERVE ici (même transaction) ; s'il ne reçoit aucun pick, il est
+        # retiré avant la fin de la transaction (V2-79 : jamais de marqueur sans pick).
+        reserved = sector_id is None
+        if reserved:
+            sector_id = mem.put(conn, REPUTED_FACT_TYPE, {"v": 0, "reserved": True},
+                                settings.anthropic_model)
         for code, raw in out.items():
             positioned += len(raw) - _memorize_fresh_picks(
                 conn, prop, code, grouped.get(code) or [],
-                ovt_sorties, raw, origin, http_client, city_norm, pool)
+                ovt_sorties, raw, origin, http_client, city_norm, pool,
+                sector_fact_id=sector_id)
         # PERSISTÉ = ce que la BASE dit avoir écrit dans CETTE transaction (`last_seen`
         # = now() = début de transaction), pas ce que le code croit avoir fait.
-        persisted = db.sector_editorial_touched_now(conn, prop["country_code"], city_norm)
+        persisted = db.sector_editorial_touched_now(conn, sector_id)
         if persisted > 0:
-            db.upsert_area_facts(conn, prop["country_code"], prop["city"],
-                                 {REPUTED_FACT_TYPE: {"v": REPUTED_SCHEMA_V,
-                                                      "discovered": len(places),
-                                                      "persisted": persisted,
-                                                      # V2-81 : coût RÉEL de la collecte
-                                                      # du secteur, et ce qui l'a dimensionnée
-                                                      "cost_cts": round(meta["cost_cts"], 2),
-                                                      "density": density,
-                                                      "target": target}},
-                                 source=settings.anthropic_model)
+            mem.put(conn, REPUTED_FACT_TYPE,
+                    {"v": REPUTED_SCHEMA_V, "discovered": len(places),
+                     "persisted": persisted,
+                     # V2-81 : coût RÉEL de la collecte du secteur, et ce qui l'a
+                     # dimensionnée
+                     "cost_cts": round(meta["cost_cts"], 2), "density": density,
+                     "target": target},
+                    settings.anthropic_model)
+        elif reserved:
+            mem.forget(conn, REPUTED_FACT_TYPE, sector_id)
+            sector_id = None
+    summary["_editorial_sector"] = sector_id
     summary["editorial_skipped"] = len(places) - positioned
     summary["editorial_persisted"] = persisted
-    step = {"ok": True, **dec.step_note(meta["cost_cts"]), "discovered": len(places),
+    step = {"ok": True, **dec.step_note(meta["cost_cts"]),
+            **mem.note(REPUTED_FACT_TYPE), "discovered": len(places),
             "positioned": positioned, "persisted": persisted, "osm_pool": len(pool),
             "density": density, "density_source": density_src, "target": target,
             "marker": persisted > 0,
@@ -902,8 +1045,8 @@ def _backfill_activity_positions(conn, prop: dict, harvested: list[dict], origin
     Ne s'exécute QUE si le fait n'est pas déjà au schéma courant (`v` absent = jamais
     tenté). Un fait déjà versionné n'est jamais re-tenté → pas de re-géocodage indéfini
     des activités diffuses (les 16 circuits, une route vicinale)."""
-    fact = db.get_area_fact(conn, prop["country_code"], prop["city"],
-                            claude_enrich.ACTIVITIES_FACT_TYPE)
+    mem = _mem(conn, prop, origin)
+    fact = mem.content(conn, claude_enrich.ACTIVITIES_FACT_TYPE)
     if not fact or fact.get("v") == claude_enrich.ACTIVITIES_SCHEMA_V:
         return  # absent, ou positions déjà tentées (schéma courant) → rien à faire
     acts = fact.get("activities") or []
@@ -918,9 +1061,8 @@ def _backfill_activity_positions(conn, prop: dict, harvested: list[dict], origin
         with conn.transaction():
             n_placed = _place_activities(acts, harvested, prop, origin, http_client)
             fact["v"] = claude_enrich.ACTIVITIES_SCHEMA_V
-            db.upsert_area_facts(conn, prop["country_code"], prop["city"],
-                                 {claude_enrich.ACTIVITIES_FACT_TYPE: fact},
-                                 source=settings.anthropic_model)
+            mem.put(conn, claude_enrich.ACTIVITIES_FACT_TYPE, fact,
+                    settings.anthropic_model)
             db.job_step(conn, job_id, "activities",
                         {"ok": True, "backfilled": True,
                          "activities": len(acts), "placed": n_placed})
@@ -1099,27 +1241,28 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
     Un lieu sans jumeau ET sans adresse est simplement écarté. Best-effort (SAVEPOINT) :
     un échec n'annule ni la moisson ni le reste du job."""
     cc, city = prop["country_code"], prop["city"]
+    mem = _mem(conn, prop, origin)
     new_cat = create_category or category      # V2-77c : créer ailleurs qu'on apparie
     try:
         with conn.transaction():
             # MÉMOIRE DE SECTEUR (V2-78) : fraîcheur + version + fusion, une seule règle
             # pour toutes les passes (`enrich/sector.py`).
-            memo, age = db.get_area_fact_with_age(conn, cc, city, fact_type)
+            memo, age = mem.get(conn, fact_type)
             dec = sector.memory_decision(memo, age, max_age_days=max_age_days,
                                          schema_v=schema_v, refresh=refresh_sector)
             spent = 0.0
             if not dec.use:
-                fresh, meta = fetch(city, cc, ai)
+                fresh, meta = fetch(_label(prop), cc, ai)
                 # INVARIANT V2-78/V2-56c : la mémoire s'ENRICHIT, ne se VIDE pas — ce que
                 # la collecte du jour n'a pas rendu survit (le web est capricieux).
                 fresh[fact_type][items_key] = sector.merge_items(
                     (dec.content or {}).get(items_key), fresh[fact_type].get(items_key))
-                db.upsert_area_facts(conn, cc, city, fresh, source=settings.anthropic_model)
+                mem.put_many(conn, fresh, settings.anthropic_model)
                 db.record_costs(conn, prop["id"], job_id, "anthropic", step_name,
                                 meta["attempts"])
                 spent = meta["cost_cts"]
                 summary["cost_cts"] += spent
-            fact = db.get_area_fact(conn, cc, city, fact_type) or {}
+            fact = mem.content(conn, fact_type) or {}
             found = fact.get(items_key) or []
             # BRUT rendu par le web, mémorisé dans le fait (il survit à la mutualisation) :
             # « 0 retenu sur 7 rendus » et « 0 rendu » appellent des correctifs OPPOSÉS.
@@ -1185,7 +1328,7 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
                        "website": item.get("website"),
                        "locality": locality or city, "subtype": subtype, "source_ref": ref,
                        "completion_meta": {meta_key: {**proof, "approx": approx}}}
-                distance.compute_distances(origin, [poi], client=http_client)
+                _distances(origin, [poi], client=http_client)
                 created += db.insert_local_commerce_poi(conn, prop["id"], poi)
             # V2-77c point 3 — DIAGNOSTIC. « 0 estanco » ne disait pas si le modèle
             # n'avait rien trouvé ou si NOUS avions tout écarté. Le journal distingue
@@ -1193,6 +1336,7 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
             # ou rien »), puis le devenir de chaque retenu.
             db.job_step(conn, job_id, step_name,
                         {"ok": True, **dec.step_note(spent if not dec.use else None),
+                         **mem.note(fact_type),
                          "raw": raw_count, "kept": len(found),
                          "dropped_unproven": max(raw_count - len(found), 0),
                          "marked": marked, "created": created,
@@ -1281,27 +1425,26 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
     le commerce n'entre pas. Idempotent (source_ref). Best-effort (SAVEPOINT). `locality` =
     commune → honnêteté de la distance (V2-38). Le juge (guest) publie derrière."""
     cc, city = prop["country_code"], prop["city"]
+    mem = _mem(conn, prop, origin)
     try:
         with conn.transaction():
-            memo, age = db.get_area_fact_with_age(
-                conn, cc, city, claude_enrich.LOCAL_COMMERCE_FACT_TYPE)
+            memo, age = mem.get(conn, claude_enrich.LOCAL_COMMERCE_FACT_TYPE)
             dec = sector.memory_decision(
                 memo, age, max_age_days=settings.local_commerce_max_age_days,
                 schema_v=claude_enrich.LOCAL_COMMERCE_SCHEMA_V, refresh=refresh_sector)
             spent = 0.0
             if not dec.use:
                 fact, meta = claude_enrich.fetch_local_commerces(
-                    city, cc, ai, lang=prop.get("default_lang") or "fr")
+                    _label(prop), cc, ai, lang=prop.get("default_lang") or "fr")
                 ft = claude_enrich.LOCAL_COMMERCE_FACT_TYPE
                 fact[ft]["commerces"] = sector.merge_items(
                     (dec.content or {}).get("commerces"), fact[ft].get("commerces"))
-                db.upsert_area_facts(conn, cc, city, fact, source=settings.anthropic_model)
+                mem.put_many(conn, fact, settings.anthropic_model)
                 db.record_costs(conn, prop["id"], job_id, "anthropic",
                                 "local_commerces", meta["attempts"])
                 spent = meta["cost_cts"]
                 summary["cost_cts"] += spent
-            fact = db.get_area_fact(conn, cc, city,
-                                    claude_enrich.LOCAL_COMMERCE_FACT_TYPE) or {}
+            fact = mem.content(conn, claude_enrich.LOCAL_COMMERCE_FACT_TYPE) or {}
             discovered = fact.get("commerces") or []
             commune_center = _commune_center(prop, http_client)   # V2-74b : garde de cohérence
             created = skipped_pos = 0
@@ -1325,11 +1468,12 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                        "completion_meta": {"_local": {"source_url": c.get("source_url"),
                                                       "verified_on": c.get("verified_on"),
                                                       "approx": approx}}}
-                distance.compute_distances(origin, [poi], client=http_client)
+                _distances(origin, [poi], client=http_client)
                 created += db.insert_local_commerce_poi(conn, prop["id"], poi)
             summary["local_commerces_created"] += created
             db.job_step(conn, job_id, "local_commerces",
                         {"ok": True, **dec.step_note(spent if not dec.use else None),
+                         **mem.note(claude_enrich.LOCAL_COMMERCE_FACT_TYPE),
                          "void": sorted(void_codes), "discovered": len(discovered),
                          "created": created, "skipped_position": skipped_pos})
         _progress(f"  ✓ commerces de village : {created} créé(s) "
@@ -1347,7 +1491,8 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
 def _memorize_fresh_picks(conn, prop: dict, code: str, pois: list[dict],
                           ovt: list[dict] | None, raw_picks: list[dict],
                           origin: tuple, http_client: httpx.Client | None,
-                          city_norm: str, pool: list[dict] | None = None) -> int:
+                          city_norm: str, pool: list[dict] | None = None, *,
+                          sector_fact_id: str) -> int:
     """Positionne les picks FRAIS du run et les MÉMORISE pour le secteur (V2-56c) :
     chaque run enrichit la mémoire commune. Un pick non positionnable TOMBE (jamais un
     centroïde). Renvoie le nombre écarté (sans position)."""
@@ -1364,7 +1509,8 @@ def _memorize_fresh_picks(conn, prop: dict, code: str, pois: list[dict],
         # sinon celui fourni par la recherche web (le modèle connaît 銀座 久兵衛).
         name_local = base_local or (pk.get("name_local") or None)
         db.upsert_editorial_pick(
-            conn, country_code=prop["country_code"], city=prop["city"],
+            conn, sector_fact_id=sector_fact_id, country_code=prop["country_code"],
+            city=_mem(conn, prop).place["commune"] or prop.get("city") or "",
             city_norm=city_norm, name=pk["name"], name_norm=dedup._norm(pk["name"]),
             category=code, reason=pk.get("reason"), source_url=pk.get("source_url"),
             verified_on=pk.get("verified_on"), lat=lat, lon=lon, locality=locality,
@@ -1394,7 +1540,7 @@ def _merge_sector_picks(pois: list[dict], memory: list[dict], origin: tuple,
             origin, "sector_memory"))
     if new_pois:
         try:
-            distance.compute_distances(origin, new_pois, client=http_client)
+            _distances(origin, new_pois, client=http_client)
         except Exception as exc:  # noqa: BLE001 — les distances ne bloquent pas
             log.warning("Distances picks éditoriaux non calculées : %s", exc)
         new_pois, _dropped = overpass.apply_drive_cap(new_pois, preferred_m, hard_cap)
@@ -1525,8 +1671,10 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
             def ask(prompt: str):
                 return claude_enrich._ask_json(
                     ai, prompt, max_tokens=settings.judge_max_tokens)
+            # V2-97 : le juge reçoit le LIBELLÉ du lieu, jamais la saisie brute.
             verdicts, attempts = judge.judge_pois(
-                prop, pois, ask, batch_size=settings.judge_batch_size)
+                {**prop, "city": _label(prop)}, pois, ask,
+                batch_size=settings.judge_batch_size)
             verdicts, _defaulted = judge.finalize_verdicts(pois, verdicts)
             db.record_costs(conn, property_id, job_id, "anthropic", "judge", attempts)
             judge_cost = round(sum(a.get("cost_cts", 0.0) for a in attempts), 4)
@@ -1580,6 +1728,7 @@ def _nominatim_job_cache(fn):
 
 
 @_nominatim_job_cache
+@_timed
 def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
         only_categories: set[str] | None = None,
         job_id: str | None = None,
@@ -1625,6 +1774,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
 
         try:
             # ── 1. Géocodage ────────────────────────────────────────────────
+            steptime.begin("geocode")
             if prop["lat"] is None:
                 geo = geocode.geocode(
                     country_code=prop["country_code"], client=http_client,
@@ -1654,7 +1804,27 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 db.job_step(conn, job_id, "geocode", {"ok": True, "skipped": True})
                 _progress("  ✓ géocodage : déjà positionné")
             conn.commit()  # progression visible en temps réel
+            steptime.end("geocode")
             origin = (prop["lat"], prop["lon"])
+
+            # ── 1bis. Lieu du point (V2-97) : commune officielle + libellé, par UN
+            # géocodage inverse. Colonnes SYSTÈME de la fiche — `city` et l'adresse
+            # saisis ne sont jamais réécrits. Échec → repli sur la saisie, noté.
+            with steptime.phase("place"):
+                place, place_src = _place_of(conn, prop, http_client)
+                if place_src == "reverse":
+                    db.save_property_place(conn, property_id, place)
+                db.job_step(conn, job_id, "place",
+                            {"ok": place_src == "reverse", "source": place_src,
+                             "commune": place["commune"],
+                             "commune_norm": place["commune_norm"],
+                             "label": place["label"],
+                             **({} if place_src == "reverse" else
+                                {"fallback": "géocodage inverse en échec : clé = "
+                                             "saisie normalisée"})})
+                conn.commit()
+            _progress(f"  ✓ lieu : {place['label']} (commune {place['commune']}, "
+                      f"{'géocodage inverse' if place_src == 'reverse' else 'repli saisie'})")
 
             # Client Claude créé TÔT : la découverte web des loueurs (V2-44 volet 2)
             # en a besoin DANS la boucle de catégories (fusion avant la passe V2-40),
@@ -1677,17 +1847,19 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                       # V2-88 : pas de rubrique tabac hors pays à réseau licencié.
                       and (c["code"] != "tobacco"
                            or claude_enrich.tobacco_rubric_applies(prop.get("country_code")))]
-            grouped, failed_categories, harvest = overpass.fetch_grouped(
-                [c for c in wanted if c["code"] != "airport"],
-                origin[0], origin[1], client=http_client,
-                # Nom local pour le chauffeur (V2-66) : langue du pays → capture du
-                # nom/adresse en écriture d'origine (JP → name:ja…), non latin uniquement.
-                country_lang=overpass.country_language(prop.get("country_code")),
-                country_code=prop.get("country_code"))     # V2-87 : catégories par pays
+            with steptime.phase("overpass"):
+                grouped, failed_categories, harvest = overpass.fetch_grouped(
+                    [c for c in wanted if c["code"] != "airport"],
+                    origin[0], origin[1], client=http_client,
+                    # Nom local pour le chauffeur (V2-66) : langue du pays → capture du
+                    # nom/adresse en écriture d'origine (JP → name:ja…), non latin.
+                    country_lang=overpass.country_language(prop.get("country_code")),
+                    country_code=prop.get("country_code"))     # V2-87 : par pays
             # V2-96 : l'aéroport suit sa propre règle (vols réguliers, OurAirports local).
             if any(c["code"] == "airport" for c in wanted):
-                _harvest_airports(conn, job_id, prop, origin, http_client,
-                                  grouped, failed_categories, harvest)
+                with steptime.phase("airports"):
+                    _harvest_airports(conn, job_id, prop, origin, http_client,
+                                      grouped, failed_categories, harvest)
 
             # ── V2-52 volet 1 : acquisition Overture (une seule extraction bbox) ──
             # Décision de sources (benchmark 2026-09-09) : OSM le factuel, Overture le
@@ -1698,6 +1870,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 _default_overture_fetch if settings.overture_enabled else None)
             overture_by_code: dict[str, list[dict]] = {}
             wanted_scope = {c["code"] for c in wanted} & fusion.SCOPE
+            steptime.begin("overture")
             if fetch_ovt is not None and wanted_scope:
                 try:
                     max_r = min(settings.overture_bbox_max_radius_m,
@@ -1747,6 +1920,40 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                               f"({overpass._short(str(exc))}) — OSM seul")
                     overture_by_code = {}
                 conn.commit()
+            steptime.end("overture")
+
+            # ── V2-97 : DENSITÉ du secteur, mesurée UNE fois et TÔT — avant les passes
+            # web de la boucle (loueurs, règles de service, sélection éditoriale) qui en
+            # ont besoin pour leur rayon de partage. Même mesure que V2-81 (vivier OSM non
+            # plafonné ou Overture, lieux de sortie nommés dans 5 km) ; le vivier est
+            # repris par la passe éditoriale (jamais redemandé). Échec → densité inconnue
+            # → rayon de base.
+            if use_claude:
+                with steptime.phase("sector"):
+                    try:
+                        pool = overpass.fetch_named_sorties(origin[0], origin[1],
+                                                            client=http_client)
+                    except Exception as exc:  # noqa: BLE001 — jamais bloquant
+                        log.warning("Vivier des sorties indisponible : %s", exc)
+                        pool = []
+                    summary["_sorties_pool"] = pool
+                    density, density_src = _sorties_density(pool, overture_by_code, origin)
+                    if density <= 0:
+                        density_src = "none"
+                    prop["_mem"] = SectorMemory(
+                        country_code=prop["country_code"], lat=origin[0], lon=origin[1],
+                        density=density or None, place=place,
+                        density_source=density_src, place_source=place_src)
+                    db.job_step(conn, job_id, "sector",
+                                {"ok": True, **prop["_mem"].describe(),
+                                 "osm_pool": len(pool)})
+                    conn.commit()
+                _progress(f"  ✓ secteur : densité {density} ({density_src}) → rayon de "
+                          f"partage {prop['_mem'].radius_m} m")
+            else:
+                prop["_mem"] = SectorMemory(
+                    country_code=prop["country_code"], lat=origin[0], lon=origin[1],
+                    density=None, place=place, place_source=place_src)
 
             all_editorial: list[dict] = []
             # V2-73 : union des POI moissonnés (nom+position), source du 1er échelon de
@@ -1755,12 +1962,13 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             # plage déjà récoltée plutôt que d'être re-géocodée).
             all_harvested: list[dict] = []
             capped_empty: set[str] = set()   # V2-44 v3 : vidées par le plafond de pertinence
+            steptime.begin("harvest")
             for cat in wanted:
                 code = cat["code"]
                 pois = grouped.get(code) or []
                 if pois:
                     try:
-                        distance.compute_distances(origin, pois, client=http_client)
+                        _distances(origin, pois, client=http_client)
                     except Exception as exc:
                         # Un échec de distances ne doit pas faire perdre la catégorie :
                         # on la trace (ré-enrichissable) ; on garde une éventuelle
@@ -1776,9 +1984,10 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # loueur trouvé des deux côtés ne fait qu'une fiche, le web — qui
                 # apporte tél+site — gagne souvent).
                 if code == "rental" and use_claude and ai is not None:
-                    pois = pois + _discover_web_rentals(
-                        conn, prop, origin, ai, job_id, http_client, summary,
-                                        refresh_sector)
+                    with steptime.phase("rental_web"):
+                        pois = pois + _discover_web_rentals(
+                            conn, prop, origin, ai, job_id, http_client, summary,
+                            refresh_sector)
                 # ── V2-52 volet 1 : fusion Overture (contacts + comblement) ──
                 # Gain 3 : enrichir les contacts des POI OSM appariés (tél/site NULL).
                 # Gain 1 : `atm` AUGMENTÉ des banques Overture (toujours). Gain 2 : les
@@ -1801,7 +2010,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                             today=today)
                         if fill:
                             try:
-                                distance.compute_distances(origin, fill,
+                                _distances(origin, fill,
                                                            client=http_client)
                             except Exception:  # noqa: BLE001 — garde crow_m en repli
                                 pass
@@ -1858,9 +2067,10 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # mais on cherche son contact/offre sur le web AVANT de le retirer (le cas
                 # Gregorio : « loue fourgonnettes/camions »). Best-effort.
                 if use_claude and code in settings.service_rule_categories:
-                    pois = _apply_service_rules_step(
-                        conn, code, pois, prop, ai, job_id, summary,
-                        _dt.date.today().isoformat(), refresh_sector)
+                    with steptime.phase(f"service_rules_{code}"):
+                        pois = _apply_service_rules_step(
+                            conn, code, pois, prop, ai, job_id, summary,
+                            _dt.date.today().isoformat(), refresh_sector)
                     if not pois:
                         continue
                 # ── V2-56 : sélection éditoriale « sorties » (GUIDE VOYAGEUR) ──
@@ -1872,19 +2082,19 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # ne changent pas (curation humaine). Le juge (guest) passe derrière.
                 guest_capped = False
                 if is_guest_sorties:
-                    city_norm = dedup._norm(prop["city"])
                     # A. Découvrir, positionner et MÉMORISER pour le secteur — une seule
                     # fois par run, les trois catégories ensemble, picks + marqueur dans
                     # la même transaction (V2-79). Appariement de nom contre la moisson
                     # OSM/Overture BRUTE de chaque catégorie.
-                    _discover_editorial_sorties(
-                        conn, prop, ai, job_id, summary,
-                        refresh_sector=refresh_sector, grouped=grouped,
-                        overture_by_code=overture_by_code, origin=origin,
-                        http_client=http_client)
+                    with steptime.phase("reputed_sorties"):
+                        _discover_editorial_sorties(
+                            conn, prop, ai, job_id, summary,
+                            refresh_sector=refresh_sector, grouped=grouped,
+                            overture_by_code=overture_by_code, origin=origin,
+                            http_client=http_client)
                     # B. Consommer l'UNION mémorisée du secteur (frais + anciens < 90 j).
                     memory = db.sector_editorial_picks(
-                        conn, prop["country_code"], city_norm, code,
+                        conn, summary.get("_editorial_sector"), code,
                         settings.reputed_max_age_days)
                     if memory:
                         pois, n_ed = _merge_sector_picks(
@@ -1924,6 +2134,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                             {"ok": False, "in_progress": code,
                              "pois": summary["pois"], "failed": failed_categories})
                 conn.commit()
+            steptime.end("harvest")
             summary["failed_categories"] = failed_categories
             # V2-44 : catégories SANS résultat (rien trouvé, mais pas une erreur) —
             # celles vides à la moisson (volet 1) ET celles VIDÉES par le plafond de
@@ -1971,25 +2182,37 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             # ── 4. Enrichissement Claude ────────────────────────────────────
             # Le client `ai` est déjà créé plus haut (la découverte web des loueurs
             # en avait besoin dans la boucle) ; ici on l'utilise seulement.
+            # Étape « claude » : son temps PROPRE (récapitulatif, recalculs) — chaque passe
+            # web s'y mesure à part (phases imbriquées, temps exclusif).
+            steptime.begin("claude")
             if use_claude:
-                # 4a. Données locales mutualisées (pays + commune)
-                if not db.area_facts_fresh(conn, prop["country_code"], prop["city"]):
+                mem = prop["_mem"]
+                # 4a. Faits RÉGLEMENTAIRES (urgences, tri, bruit) — V2-97 : clé = pays +
+                # COMMUNE OFFICIELLE du point, quelle que soit la saisie. Règle de
+                # fraîcheur inchangée : les trois présents et de moins de 180 jours.
+                steptime.begin("area_facts")
+                reg_ages = [mem.get(conn, ft)[1] for ft in sector.REGULATORY_FACT_TYPES]
+                reg_note = mem.note(sector.REGULATORY_FACT_TYPES[0])
+                if any(a is None or a > _REGULATORY_MAX_AGE_DAYS for a in reg_ages):
+                    why = "absent" if all(a is None for a in reg_ages) else "stale"
                     facts, meta = claude_enrich.fetch_area_facts(
-                        prop["city"], prop["country_code"], ai)
-                    db.upsert_area_facts(conn, prop["country_code"], prop["city"],
-                                         facts, source=settings.anthropic_model)
+                        _commune_label(prop), prop["country_code"], ai)
+                    mem.put_many(conn, facts, settings.anthropic_model)
                     db.record_cost(conn, property_id, job_id, "anthropic",
                                    "area_facts", meta["units"], meta["cost_cts"])
                     summary["cost_cts"] += meta["cost_cts"]
                     db.job_step(conn, job_id, "area_facts",
-                                {"ok": True, "cost_cts": round(meta["cost_cts"], 2)})
+                                {"ok": True, "source": "fresh", "why": why,
+                                 "cost_cts": round(meta["cost_cts"], 2), **reg_note})
                     _progress(f"  ✓ données locales (urgences/tri/bruit) — "
                               f"{meta['cost_cts']:.2f} ct")
                 else:
                     db.job_step(conn, job_id, "area_facts",
-                                {"ok": True, "skipped": "frais (mutualisé)"})
+                                {"ok": True, "source": "memory",
+                                 "age_days": max(reg_ages), **reg_note})
                 summary["area_facts"] = True
                 conn.commit()
+                steptime.end("area_facts")
 
                 # 4a-bis. Livraison de repas par zone (V2-07 volet 1) : appel
                 # SÉPARÉ (recherche web, cadence de rafraîchissement propre),
@@ -1997,9 +2220,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # un échec réseau n'écrit rien et NE fait PAS échouer le job (le
                 # reste de l'enrichissement est déjà acquis) — « rejeté sans
                 # écriture », doctrine du prompt intacte (« N'invente jamais »).
-                fd_memo, fd_age = db.get_area_fact_with_age(
-                    conn, prop["country_code"], prop["city"],
-                    claude_enrich.FOOD_DELIVERY_FACT_TYPE)
+                steptime.begin("food_delivery")
+                fd_memo, fd_age = mem.get(conn, claude_enrich.FOOD_DELIVERY_FACT_TYPE)
                 fd_dec = sector.memory_decision(
                     fd_memo, fd_age, max_age_days=settings.food_delivery_max_age_days,
                     schema_v=claude_enrich.FOOD_DELIVERY_SCHEMA_V, refresh=refresh_sector)
@@ -2011,22 +2233,21 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                         # tout l'enrichissement).
                         with conn.transaction():
                             fd, meta = claude_enrich.fetch_food_delivery(
-                                prop["city"], prop["country_code"], ai)
+                                _label(prop), prop["country_code"], ai)
                             # La mémoire s'ENRICHIT, ne se vide pas (invariant V2-78).
                             _ft = claude_enrich.FOOD_DELIVERY_FACT_TYPE
                             fd[_ft]["platforms"] = sector.merge_items(
                                 (fd_dec.content or {}).get("platforms"),
                                 fd[_ft].get("platforms"))
                             n_plat = len(fd[_ft]["platforms"])
-                            db.upsert_area_facts(conn, prop["country_code"],
-                                                 prop["city"], fd,
-                                                 source=settings.anthropic_model)
+                            mem.put_many(conn, fd, settings.anthropic_model)
                             db.record_costs(conn, property_id, job_id, "anthropic",
                                             "food_delivery", meta["attempts"])
                             summary["cost_cts"] += meta["cost_cts"]
                             db.job_step(conn, job_id, "food_delivery",
                                         {"ok": True, "platforms": n_plat,
-                                         **fd_dec.step_note(meta["cost_cts"])})
+                                         **fd_dec.step_note(meta["cost_cts"]),
+                                         **mem.note(claude_enrich.FOOD_DELIVERY_FACT_TYPE)})
                         _progress(f"  ✓ livraison de repas : {n_plat} plateforme(s) "
                                   f"— {meta['cost_cts']:.2f} ct")
                     except Exception as fd_exc:  # noqa: BLE001 — best-effort
@@ -2042,17 +2263,24 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                         conn.commit()
                         _progress(f"  ⚠ livraison de repas non résolue : "
                                   f"{overpass._short(str(fd_exc))}")
+                else:
+                    db.job_step(conn, job_id, "food_delivery",
+                                {"ok": True, **fd_dec.step_note(),
+                                 **mem.note(claude_enrich.FOOD_DELIVERY_FACT_TYPE)})
+                    conn.commit()
+                steptime.end("food_delivery")
 
                 # 4b. Descriptions courtes des POI éditoriaux — BEST-EFFORT (V2-37 1bis) :
                 # une réponse non parsable ne tue plus le JOB (elle le tuait — Ardon
                 # 16/08 : JSONDecodeError char 0 → job en échec). SAVEPOINT comme 4c/4d :
                 # l'échec est journalisé (compteur + raison), le coût des essais est
                 # comptabilisé, et le pipeline continue (complétions, marchés, save).
+                steptime.begin("describe_pois")
                 if all_editorial:
                     try:
                         with conn.transaction():
                             descs, meta = claude_enrich.describe_pois(
-                                all_editorial, prop["city"], prop["country_code"], ai)
+                                all_editorial, _label(prop), prop["country_code"], ai)
                             for p in all_editorial:
                                 if p["source_ref"] in descs:
                                     p["description_md"] = descs[p["source_ref"]]
@@ -2090,6 +2318,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # remplit que les champs NULL (COALESCE) et ne change ni le `status`
                 # ni le `source`. Best-effort par catégorie (SAVEPOINT) : un échec
                 # n'annule ni le reste ni le job.
+                steptime.end("describe_pois")
+                steptime.begin("service_complete")
                 today = _dt.date.today().isoformat()
                 completed = 0
                 svc_by_cat: dict[str, int] = {}   # compteur PAR catégorie (journal)
@@ -2105,7 +2335,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                         with conn.transaction():
                             label = db.category_label_fr(conn, cat)
                             done, meta = claude_enrich.complete_service_pois(
-                                cat, label, todo, prop["city"],
+                                cat, label, todo, _label(prop),
                                 prop["country_code"], ai, today=today)
                             filled: set[str] = set()
                             for p in todo:
@@ -2158,10 +2388,10 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # mutualisée ; la MATÉRIALISATION reste propre au logement (le POI est
                 # posé à SA position — service téléphonique) et tourne donc TOUJOURS,
                 # mémoire ou pas : sans quoi le 2e guide du secteur n'aurait aucun POI.
+                steptime.end("service_complete")
+                steptime.begin("babysitter")
                 if prop["lat"] is not None:
-                    bs_memo, bs_age = db.get_area_fact_with_age(
-                        conn, prop["country_code"], prop["city"],
-                        claude_enrich.BABYSITTER_FACT_TYPE)
+                    bs_memo, bs_age = mem.get(conn, claude_enrich.BABYSITTER_FACT_TYPE)
                     bs_dec = sector.memory_decision(
                         bs_memo, bs_age,
                         max_age_days=settings.babysitter_max_age_days,
@@ -2174,15 +2404,13 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                 meta = {"cost_cts": 0.0, "attempts": []}
                             else:
                                 sitters, meta = claude_enrich.fetch_babysitters(
-                                    prop["city"], prop["country_code"], ai, today=today)
+                                    _label(prop), prop["country_code"], ai, today=today)
                                 sitters = sector.merge_items(
                                     (bs_dec.content or {}).get("sitters"), sitters)
-                                db.upsert_area_facts(
-                                    conn, prop["country_code"], prop["city"],
-                                    {claude_enrich.BABYSITTER_FACT_TYPE:
+                                mem.put(conn, claude_enrich.BABYSITTER_FACT_TYPE,
                                         {"sitters": sitters,
-                                         "v": claude_enrich.BABYSITTER_SCHEMA_V}},
-                                    source=settings.anthropic_model)
+                                         "v": claude_enrich.BABYSITTER_SCHEMA_V},
+                                        settings.anthropic_model)
                             created = 0
                             for s in sitters:
                                 created += db.insert_service_poi(
@@ -2201,7 +2429,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                         {"ok": True, "created": created,
                                          "known": len(sitters),
                                          **bs_dec.step_note(
-                                             meta["cost_cts"] if not bs_dec.use else None)})
+                                             meta["cost_cts"] if not bs_dec.use else None),
+                                         **mem.note(claude_enrich.BABYSITTER_FACT_TYPE)})
                         _progress(f"  ✓ baby-sitting : {created} créé(s) "
                                   + (f"— mémoire du secteur (âge {bs_age} j)"
                                      if bs_dec.use else f"— {meta['cost_cts']:.2f} ct"))
@@ -2223,25 +2452,23 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # 'market' suggested par logement — idempotents (source_ref), dédoublonnés
                 # contre l'existant (owner edited/rejected jamais touchés), position FIABLE
                 # exigée (jamais un marqueur ville). Best-effort (SAVEPOINT).
+                steptime.end("babysitter")
+                steptime.begin("markets")
                 try:
                     with conn.transaction():
-                        mk_memo, mk_age = db.get_area_fact_with_age(
-                            conn, prop["country_code"], prop["city"],
-                            claude_enrich.MARKET_FACT_TYPE)
+                        mk_memo, mk_age = mem.get(conn, claude_enrich.MARKET_FACT_TYPE)
                         mk_dec = sector.memory_decision(
                             mk_memo, mk_age, max_age_days=settings.market_max_age_days,
                             schema_v=claude_enrich.MARKET_SCHEMA_V,
                             refresh=refresh_sector)
                         if not mk_dec.use:
                             mk_fact, meta = claude_enrich.fetch_markets(
-                                prop["city"], prop["country_code"], ai, today=today)
+                                _label(prop), prop["country_code"], ai, today=today)
                             _mt = claude_enrich.MARKET_FACT_TYPE
                             mk_fact[_mt]["markets"] = sector.merge_items(
                                 (mk_dec.content or {}).get("markets"),
                                 mk_fact[_mt].get("markets"))
-                            db.upsert_area_facts(conn, prop["country_code"],
-                                                 prop["city"], mk_fact,
-                                                 source=settings.anthropic_model)
+                            mem.put_many(conn, mk_fact, settings.anthropic_model)
                             db.record_costs(conn, property_id, job_id, "anthropic",
                                             "markets", meta["attempts"])
                             summary["cost_cts"] += meta["cost_cts"]
@@ -2249,8 +2476,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                         else:
                             mk_cost = 0.0  # mémoire du secteur : aucune dépense
                         # Matérialisation depuis le fait (frais ou fraîchement écrit).
-                        fact = db.get_area_fact(conn, prop["country_code"], prop["city"],
-                                                claude_enrich.MARKET_FACT_TYPE) or {}
+                        fact = mem.content(conn, claude_enrich.MARKET_FACT_TYPE) or {}
                         discovered = fact.get("markets") or []
                         # V2-90 : les marchés DÉJÀ là (OSM `amenity=marketplace` compris)
                         # reçoivent leur jour (lu dans les horaires) et leur commune AVANT
@@ -2294,7 +2520,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                        "source_url": mk.get("source_url"),
                                        "verified_on": mk.get("verified_on"),
                                        "doubtful": mk.get("doubtful", False)}}}
-                            distance.compute_distances(origin, [poi], client=http_client)
+                            _distances(origin, [poi], client=http_client)
                             m_created += db.insert_market_poi(conn, property_id, poi)
                             existing.append({"name": mk["name"], "weekday": mk["weekday"],
                                              "lat": lat, "lon": lon})
@@ -2305,6 +2531,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                         db.job_step(conn, job_id, "markets",
                                     {"ok": True,
                                      **mk_dec.step_note(mk_cost if not mk_dec.use else None),
+                                     **mem.note(claude_enrich.MARKET_FACT_TYPE),
                                      "discovered": len(discovered),
                                      "created": m_created, "skipped_duplicate": m_dup,
                                      "skipped_position": m_nopos})
@@ -2329,13 +2556,21 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # 4f. Activités du secteur (V2-71) : passe web « que fait-on ici ? »,
                 # mutualisée par commune (area_fact), best-effort SAVEPOINT (patron
                 # food_delivery). Preuve ou rien ; liste vide = résultat valide.
-                if not db.area_fact_fresh(conn, prop["country_code"], prop["city"],
-                                          claude_enrich.ACTIVITIES_FACT_TYPE,
-                                          settings.activities_max_age_days):
+                steptime.end("markets")
+                steptime.begin("activities")
+                # Règle de fraîcheur INCHANGÉE (âge seul, la version est rattrapée par
+                # `_backfill_activity_positions`) ; V2-97 : retrouvée par la proximité, et
+                # une collecte fraîche FUSIONNE avec le fait retrouvé (la mémoire
+                # s'enrichit, ne se vide pas).
+                ac_memo, ac_age = mem.get(conn, claude_enrich.ACTIVITIES_FACT_TYPE)
+                ac_fresh = (ac_memo is not None
+                            and ac_age <= settings.activities_max_age_days)
+                if not ac_fresh:
+                    ac_why = "absent" if ac_memo is None else "stale"
                     try:
                         with conn.transaction():
                             act, meta = claude_enrich.fetch_activities(
-                                prop["city"], prop["country_code"], ai,
+                                _label(prop), prop["country_code"], ai,
                                 lang=prop.get("default_lang") or "fr")
                             acts = act[claude_enrich.ACTIVITIES_FACT_TYPE]["activities"]
                             n_act = len(acts)
@@ -2343,16 +2578,21 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                             # jamais un centroïde) AVANT de mémoriser le fait de zone.
                             n_placed = _place_activities(acts, all_harvested, prop,
                                                          origin, http_client)
-                            db.upsert_area_facts(conn, prop["country_code"],
-                                                 prop["city"], act,
-                                                 source=settings.anthropic_model)
+                            act[claude_enrich.ACTIVITIES_FACT_TYPE]["activities"] = \
+                                sector.merge_items((ac_memo or {}).get("activities"),
+                                                   acts, key=sector.activity_key)
+                            mem.put_many(conn, act, settings.anthropic_model)
                             db.record_costs(conn, property_id, job_id, "anthropic",
                                             "activities", meta["attempts"])
                             summary["cost_cts"] += meta["cost_cts"]
                             db.job_step(conn, job_id, "activities",
                                         {"ok": True, "activities": n_act,
-                                         "placed": n_placed,
-                                         "cost_cts": round(meta["cost_cts"], 2)})
+                                         "placed": n_placed, "source": "fresh",
+                                         "why": ac_why,
+                                         **({"previous_age_days": ac_age}
+                                            if ac_age is not None else {}),
+                                         "cost_cts": round(meta["cost_cts"], 2),
+                                         **mem.note(claude_enrich.ACTIVITIES_FACT_TYPE)})
                         _progress(f"  ✓ activités du secteur : {n_act} "
                                   f"({n_placed} sur la carte) — "
                                   f"{meta['cost_cts']:.2f} ct")
@@ -2369,10 +2609,15 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                         _progress(f"  ⚠ activités non résolues : "
                                   f"{overpass._short(str(ac_exc))}")
                 else:
+                    db.job_step(conn, job_id, "activities",
+                                {"ok": True, "source": "memory", "age_days": ac_age,
+                                 **mem.note(claude_enrich.ACTIVITIES_FACT_TYPE)})
+                    conn.commit()
                     # V2-73b : le fait existe déjà (étape web sautée) — rattraper les
                     # positions s'il date d'avant V2-73 (aucun appel web/LLM).
                     _backfill_activity_positions(conn, prop, all_harvested, origin,
                                                  http_client, job_id, summary)
+                steptime.end("activities")
 
                 # 4g. Commerces de village (V2-74) : quand une catégorie ESSENTIELLE demandée
                 # est VIDE dans le rayon de proximité (OSM muet sur le village), découverte web
@@ -2391,9 +2636,10 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                     summary["vital_web_tried"] = vital_void
                     void_codes = sorted(set(void_codes) | set(vital_void))
                 if void_codes:
-                    _discover_and_materialize_local_commerces(
-                        conn, prop, ai, job_id, summary, http_client, void_codes, origin,
-                        refresh_sector=refresh_sector)
+                    with steptime.phase("local_commerces"):
+                        _discover_and_materialize_local_commerces(
+                            conn, prop, ai, job_id, summary, http_client, void_codes,
+                            origin, refresh_sector=refresh_sector)
 
                 # (4h) V2-77b — ESTANCOS & CHICHA : la FAUSSE plénitude. Contrairement à
                 # 4g, ces passes ne regardent PAS si la catégorie est vide : à Adeje elle
@@ -2401,16 +2647,21 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # catégorie concernée est DEMANDÉE (jamais inventer un besoin non prévu).
                 wanted_codes = {c["code"] for c in wanted}
                 if "tobacco" in wanted_codes:
-                    _discover_estancos(conn, prop, ai, job_id, summary, http_client,
-                                       origin, all_harvested, refresh_sector)
+                    with steptime.phase("estancos"):
+                        _discover_estancos(conn, prop, ai, job_id, summary, http_client,
+                                           origin, all_harvested, refresh_sector)
                 # V2-96 : passe `shisha_bars` coupée tant que la rubrique est supprimée
                 # (`CASAGUIDE_SHISHA_ENABLED=0`) — aucun appel, aucun coût, aucune mémoire.
                 if "bar" in wanted_codes and settings.shisha_enabled:
-                    _discover_shisha_bars(conn, prop, ai, job_id, summary, http_client,
-                                          origin, all_harvested, refresh_sector)
+                    with steptime.phase("shisha_bars"):
+                        _discover_shisha_bars(conn, prop, ai, job_id, summary,
+                                              http_client, origin, all_harvested,
+                                              refresh_sector)
                 if "tobacco_shop" in wanted_codes:              # V2-89
-                    _discover_tobacco_shops(conn, prop, ai, job_id, summary, http_client,
-                                            origin, all_harvested, refresh_sector)
+                    with steptime.phase("tobacco_shops"):
+                        _discover_tobacco_shops(conn, prop, ai, job_id, summary,
+                                                http_client, origin, all_harvested,
+                                                refresh_sector)
 
                 # V2-77f — LE RÉCAPITULATIF DOIT DIRE LA BASE. `empty_categories` est
                 # calculé à la fin de la moisson, AVANT les passes web : une rubrique
@@ -2425,14 +2676,24 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                             {"ok": True, "cost_cts": round(summary["cost_cts"], 2)})
             else:
                 db.job_step(conn, job_id, "claude", {"ok": True, "skipped": True})
+            steptime.end("claude")
 
             # ── 5. Guide voyageur (V2-54) : arbitrage auto par le juge + publication ─
             # UNIQUEMENT pour une fiche guest (les fiches propriétaires gardent leurs
             # POI 'suggested' pour l'arbitrage humain — invariant 1 intact).
             if prop.get("guest_guide"):
-                _judge_and_publish_guest(conn, prop, ai, job_id, summary, use_claude)
+                with steptime.phase("judge"):
+                    _judge_and_publish_guest(conn, prop, ai, job_id, summary, use_claude)
 
-            _check_memory_coherence(conn, job_id, summary)
+            # V2-97 (section 6) : la fiche garde les faits que SA génération a retenus —
+            # l'affichage les lit tels quels, sans nouvelle recherche.
+            mem = prop.get("_mem")
+            if mem is not None and mem.used:
+                db.save_property_fact_ids(conn, property_id, mem.used)
+                summary["area_fact_ids"] = dict(mem.used)
+            with steptime.phase("memory_coherence"):
+                _check_memory_coherence(conn, job_id, summary)
+            _record_timing(conn, job_id)
             db.job_finish(conn, job_id, "done")
             conn.commit()
             _progress(
@@ -2445,6 +2706,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 f"coût IA {summary['cost_cts']:.2f} ct")
         except Exception as exc:  # échec -> job 'failed', rien de corrompu
             conn.rollback()
+            _record_timing(conn, job_id)
             db.job_finish(conn, job_id, "failed", error=f"{type(exc).__name__}: {exc}")
             conn.commit()
             _progress(f"✖ job {job_id} en échec : {type(exc).__name__}: {exc}")
@@ -2460,6 +2722,11 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                     log.warning("Fermeture du client Anthropic ignorée")
 
     summary["job_id"] = job_id
+    summary.pop("_sorties_pool", None)      # vivier brut : interne au run
+    timing = steptime.current().report() if steptime.current() else None
+    if timing:
+        summary["timing"] = {k: timing[k] for k in
+                             ("total_s", "attributed_s", "unattributed_s")}
     return summary
 
 
@@ -2505,6 +2772,7 @@ def run_with_retries(property_id: str, *, use_claude: bool = True,
 
 
 @_nominatim_job_cache
+@_timed
 def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: int,
                   *, use_claude: bool, http_client: httpx.Client | None,
                   anthropic_client: anthropic.Anthropic | None) -> dict[str, str]:
@@ -2518,6 +2786,7 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
         # Journal V2-92 : chaque passe de reprise est sa propre exécution → son lot.
         journal.bind(conn, "system", batch_id=str(uuid.uuid4()), job_id=job_id)
         prop = db.load_property(conn, property_id)
+        steptime.begin(f"retry_{attempt}")
         try:
             if prop["lat"] is None:  # jamais en pratique (geocode fait au 1er run)
                 db.job_step(conn, job_id, f"retry_{attempt}",
@@ -2548,7 +2817,7 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
                 if not pois:
                     continue
                 try:
-                    distance.compute_distances(origin, pois, client=http_client)
+                    _distances(origin, pois, client=http_client)
                 except Exception as exc:
                     failed[code] = f"{type(exc).__name__}: {exc}"[:120]
                     continue
@@ -2581,7 +2850,7 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
                     api_key=os.environ["ANTHROPIC_API_KEY"])
                 try:
                     descs, meta = claude_enrich.describe_pois(
-                        editorial, prop["city"], prop["country_code"], ai)
+                        editorial, _label(prop), prop["country_code"], ai)
                 finally:
                     if owns_ai:
                         try:
@@ -2601,6 +2870,8 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
                         {"ok": not failed, "pois": got,
                          "duplicates_merged": merged_dups,
                          "resolved": resolved, "failed": failed})
+            steptime.end(f"retry_{attempt}")
+            _record_timing(conn, job_id)       # V2-97 : la reprise s'ajoute au total
             conn.commit()
             return failed
         except Exception as exc:  # un retry ne doit jamais casser le job 'done'

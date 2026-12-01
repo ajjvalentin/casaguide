@@ -27,21 +27,33 @@ def main() -> None:
 
     with db.connect() as conn:
         prop = conn.execute(
-            "SELECT id, city, country_code FROM properties WHERE id::text LIKE %s",
+            "SELECT id, city, country_code, official_commune, official_commune_norm, "
+            "place_label FROM properties WHERE id::text LIKE %s",
             (prefix + "%",)).fetchone()
         if not prop:
             sys.exit(f"❌ Aucun logement dont l'id commence par {prefix!r}")
         pid = str(prop["id"])
         print(f"🏠 Logement {pid[:8]}… ({prop['city']}, {prop['country_code']})")
 
-        # 1. Données locales (mutualisées pays+commune)
-        if db.area_facts_fresh(conn, prop["country_code"], prop["city"]):
+        # 1. Faits RÉGLEMENTAIRES (V2-97) : clé = pays + commune officielle de la fiche
+        # (repli : la saisie normalisée), une référence par commune.
+        from enrich import sector  # noqa: PLC0415
+        place = ({"commune": prop["official_commune"],
+                  "commune_norm": prop["official_commune_norm"]}
+                 if prop.get("official_commune_norm")
+                 else sector.place_fallback(prop["city"]))
+        found = [db.find_fact_commune(conn, prop["country_code"], place["commune_norm"], ft)
+                 for ft in sector.REGULATORY_FACT_TYPES]
+        if all(f is not None and f["age_days"] <= 180 for f in found):
             print("✅ area_facts déjà présents et récents")
         else:
             facts, meta = claude_enrich.fetch_area_facts(
-                prop["city"], prop["country_code"], ai)
-            db.upsert_area_facts(conn, prop["country_code"], prop["city"],
-                                 facts, source=settings.anthropic_model)
+                place["commune"], prop["country_code"], ai)
+            for ft, content in facts.items():
+                db.save_fact_commune(conn, country_code=prop["country_code"],
+                                     commune=place["commune"],
+                                     commune_norm=place["commune_norm"], fact_type=ft,
+                                     content=content, source=settings.anthropic_model)
             db.record_cost(conn, pid, None, "anthropic", "area_facts",
                            meta["units"], meta["cost_cts"])
             total_cts += meta["cost_cts"]
@@ -56,7 +68,8 @@ def main() -> None:
             (pid, list(settings.describe_categories))).fetchall()
         if rows:
             descs, meta = claude_enrich.describe_pois(
-                [dict(r) for r in rows], prop["city"], prop["country_code"], ai)
+                [dict(r) for r in rows], prop.get("place_label") or prop["city"],
+                prop["country_code"], ai)
             n = 0
             for ref, text in descs.items():
                 conn.execute(

@@ -97,6 +97,14 @@ CREATE TABLE properties (
     -- dont cette fiche recopie le contenu ; NULL = guide généré. Sans clé étrangère
     -- (une copie orpheline ne doit jamais redevenir candidate du cache).
     cloned_from      UUID,
+    -- Lieu du point (V2-97, migration 051) — colonnes SYSTÈME, issues du géocodage
+    -- inverse à la génération ; `city`/adresse saisis ne sont jamais réécrits.
+    official_commune      TEXT,                    -- commune officielle (« Orihuela »)
+    official_commune_norm TEXT,                    -- sa forme normalisée (clé)
+    place_label           TEXT,                    -- « La Zenia, Orihuela »
+    -- Faits de secteur retenus par la génération ({fact_type: area_facts.id}) : le
+    -- guide affiche EXACTEMENT ceux-là (NULL = fiche antérieure, lecture par nom).
+    area_fact_ids         JSONB,
     -- Publication
     guide_token      TEXT NOT NULL UNIQUE
                      DEFAULT encode(gen_random_bytes(16), 'hex'), -- lien secret 128 bits
@@ -210,10 +218,12 @@ CREATE TABLE editorial_picks (
     locality      TEXT,
     name_local    TEXT,                         -- nom en écriture d'origine (V2-66b)
     first_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_seen     TIMESTAMPTZ NOT NULL DEFAULT now()
+    last_seen     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sector_fact_id UUID                         -- marqueur `reputed_sorties` du secteur (V2-97)
 );
 CREATE UNIQUE INDEX ux_editorial_picks
-    ON editorial_picks(country_code, city_norm, category, name_norm);
+    ON editorial_picks(sector_fact_id, category, name_norm)
+ WHERE sector_fact_id IS NOT NULL;
 CREATE INDEX idx_editorial_picks_sector
     ON editorial_picks(country_code, city_norm, last_seen);
 
@@ -601,16 +611,29 @@ CREATE TABLE poi_translations (
 
 -- Données pays/commune générées par l'IA (numéros d'urgence, règles de tri,
 -- réglementation bruit) — mutualisables entre logements d'une même zone
+-- V2-97 (migration 051) : retrouvés par le LIEU — réglementaires par commune officielle
+-- (`commune_norm`, une référence par clé), géographiques par proximité (`geom`, rayon
+-- fonction de la densité). Plus d'unicité par nom de commune saisi.
 CREATE TABLE area_facts (
     id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     country_code CHAR(2) NOT NULL,
-    admin_area   TEXT,                             -- commune / province ; NULL = national
+    admin_area   TEXT,                             -- commune (lisible) ; NULL = national
     fact_type    TEXT NOT NULL,                    -- 'emergency_numbers' | 'waste_rules' | 'noise_rules'
     content      JSONB NOT NULL,
     source       TEXT,
     fetched_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (country_code, admin_area, fact_type)
+    geom         GEOMETRY(Point, 4326),            -- point de collecte (fait géographique)
+    density      INT,                              -- densité mesurée à la collecte
+    commune_norm TEXT,                             -- clé d'un fait réglementaire
+    superseded_at TIMESTAMPTZ,                     -- doublon hérité, conservé non lu
+    legacy_key   BOOLEAN NOT NULL DEFAULT FALSE    -- ligne d'avant V2-97 (lecture par nom)
 );
+CREATE UNIQUE INDEX ux_area_facts_commune
+    ON area_facts(country_code, commune_norm, fact_type)
+ WHERE commune_norm IS NOT NULL AND superseded_at IS NULL;
+CREATE INDEX idx_area_facts_geog
+    ON area_facts USING gist ((geom::geography))
+ WHERE geom IS NOT NULL AND superseded_at IS NULL;
 
 -- ============================================================================
 -- 5. PIPELINE D'ENRICHISSEMENT — suivi et coûts (§5)

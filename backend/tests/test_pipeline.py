@@ -21,6 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # racine backend/
 
 from enrich import db, pipeline  # noqa: E402
+from tests import sector_mem  # noqa: E402
 from enrich.settings import settings  # noqa: E402
 
 PROP_LAT, PROP_LON = 37.9280, -0.7482  # Orihuela Costa
@@ -700,16 +701,17 @@ def test_backfill_activity_positions_upgrades_pre_v2_73_fact(monkeypatch):
         conn.execute("DELETE FROM area_facts WHERE country_code=%s AND admin_area=%s",
                      (CC, CITY))
         # Fait v3 (V2-73c) : phrase `where` entière, aucune position, aucun place_name/address.
-        edb.upsert_area_facts(conn, CC, CITY, {ce.ACTIVITIES_FACT_TYPE: {"v": 3, "activities": [
+        # V2-97 : semé AU POINT du guide (la mémoire se retrouve par la proximité).
+        sector_mem.seed(conn, CC, ce.ACTIVITIES_FACT_TYPE, {"v": 3, "activities": [
             {"activity": "Surf", "source_url": "https://x", "where":
              "Plage du Gurp, Grayan-et-l'Hôpital (env. 10 km de Bégadan), côte atlantique"},
             {"activity": "16 circuits VTT", "source_url": "https://y",
              "where": "tout le secteur du Médoc"},
-        ]}}, source="seed")
+        ]}, *origin, admin_area=CITY)
         conn.commit()
 
         pipeline._backfill_activity_positions(conn, prop, [], origin, None, job_id, {})
-        fact = edb.get_area_fact(conn, CC, CITY, ce.ACTIVITIES_FACT_TYPE)
+        fact = sector_mem.near(conn, CC, ce.ACTIVITIES_FACT_TYPE, *origin)
         assert fact["v"] == ce.ACTIVITIES_SCHEMA_V == 6      # v3 → v6 (schéma courant)
         acts = fact["activities"]
         assert acts[0].get("lat") == 45.36 and acts[0].get("lon") == -1.15  # plage placée (repli OSM)
@@ -720,6 +722,7 @@ def test_backfill_activity_positions_upgrades_pre_v2_73_fact(monkeypatch):
 
         # Re-passage : le fait est au schéma courant (v6) → AUCUNE nouvelle tentative.
         n_before = len(queries)
+        prop.pop("_mem", None)        # nouvelle génération : nouvelle recherche
         pipeline._backfill_activity_positions(conn, prop, [], origin, None, job_id, {})
         assert len(queries) == n_before and osm_calls["n"] == 1
 
@@ -751,16 +754,16 @@ def test_backfill_repositions_approximate_to_harvested_poi(monkeypatch):
         conn.execute("DELETE FROM area_facts WHERE country_code=%s AND admin_area=%s", (CC, CITY))
         # Fait v5 : Surf placé APPROXIMATIVEMENT (géocodage d'adresse, ~1,5 km off, exact absent) ;
         # Kayak déjà EXACT (POI apparié) → à conserver.
-        edb.upsert_area_facts(conn, CC, CITY, {ce.ACTIVITIES_FACT_TYPE: {"v": 5, "activities": [
+        sector_mem.seed(conn, CC, ce.ACTIVITIES_FACT_TYPE, {"v": 5, "activities": [
             {"activity": "Surf", "place_name": "Plage du Gurp", "source_url": "https://x",
              "lat": 45.42, "lon": -1.11},
             {"activity": "Kayak", "place_name": "Lac", "source_url": "https://y",
              "lat": 45.20, "lon": -1.05, "exact": True},
-        ]}}, source="seed")
+        ]}, *origin, admin_area=CITY)
         conn.commit()
 
         pipeline._backfill_activity_positions(conn, prop, harvested, origin, None, job_id, {})
-        acts = edb.get_area_fact(conn, CC, CITY, ce.ACTIVITIES_FACT_TYPE)["activities"]
+        acts = sector_mem.near(conn, CC, ce.ACTIVITIES_FACT_TYPE, *origin)["activities"]
         # Surf ré-accroché au POI moissonné (position vérifiée), exact + lien vers la fiche.
         assert acts[0]["lat"] == 45.36 and acts[0]["lon"] == -1.15
         assert acts[0]["exact"] is True and acts[0]["poi_cat"] == "beach"
@@ -876,8 +879,8 @@ def test_local_commerce_fills_rural_void(monkeypatch):
             lc = job["steps"]["local_commerces"]
             assert lc["ok"] and lc["created"] == 1 and "pharmacy" in lc["void"]
             # La commune a bien un area_fact mutualisé 'local_commerces'.
-            assert edb.get_area_fact(conn, "ES", "Orihuela Costa",
-                                     ce.LOCAL_COMMERCE_FACT_TYPE) is not None
+            assert sector_mem.near(conn, "ES", ce.LOCAL_COMMERCE_FACT_TYPE,
+                                   PROP_LAT, PROP_LON) is not None
     finally:
         with psycopg.connect(settings.db_dsn) as conn:
             conn.execute("DELETE FROM owners WHERE id=%s", (oid,))
@@ -892,27 +895,31 @@ def test_sector_editorial_memory_accumulates_and_dedups():
     SECT = "testsector56c"
     with psycopg.connect(settings.db_dsn, row_factory=psycopg.rows.dict_row) as conn:
         conn.execute("DELETE FROM editorial_picks WHERE city_norm=%s", (SECT,))
+        # V2-97 : le secteur est le MARQUEUR (un fait au point), plus un nom de commune.
+        sid = sector_mem.seed(conn, "ES", "reputed_sorties", {"v": 2}, 37.92, -0.73,
+                              admin_area=SECT)
         edb.upsert_editorial_pick(
-            conn, country_code="ES", city="La Zenia", city_norm=SECT,
+            conn, sector_fact_id=sid, country_code="ES", city="La Zenia", city_norm=SECT,
             name="Casa Manolo", name_norm="casamanolo", category="restaurant",
             reason="Arroces", source_url="u1", verified_on="2026-09-13",
             lat=37.92, lon=-0.73, phone="+34 1", website=None, locality="La Zenia")
         edb.upsert_editorial_pick(   # re-vu : rafraîchit (pas de doublon)
-            conn, country_code="ES", city="La Zenia", city_norm=SECT,
+            conn, sector_fact_id=sid, country_code="ES", city="La Zenia", city_norm=SECT,
             name="Casa Manolo", name_norm="casamanolo", category="restaurant",
             reason="Arroces (maj)", source_url="u1b", verified_on="2026-09-14",
             lat=37.921, lon=-0.731, phone="+34 1", website="https://cm.example",
             locality="La Zenia")
         edb.upsert_editorial_pick(   # autre élu du secteur
-            conn, country_code="ES", city="La Zenia", city_norm=SECT,
+            conn, sector_fact_id=sid, country_code="ES", city="La Zenia", city_norm=SECT,
             name="Brown's Cocktail Bar", name_norm="brownscocktailbar", category="bar",
             reason="Cocktails", source_url="u2", verified_on="2026-09-14",
             lat=37.93, lon=-0.74, phone=None, website="https://browns-cocktailbar.com",
             locality="La Zenia")
         conn.commit()
-        resto = edb.sector_editorial_picks(conn, "ES", SECT, "restaurant", 90)
-        bars = edb.sector_editorial_picks(conn, "ES", SECT, "bar", 90)
+        resto = edb.sector_editorial_picks(conn, sid, "restaurant", 90)
+        bars = edb.sector_editorial_picks(conn, sid, "bar", 90)
         conn.execute("DELETE FROM editorial_picks WHERE city_norm=%s", (SECT,))
+        conn.execute("DELETE FROM area_facts WHERE id=%s", (sid,))
         conn.commit()
     assert [r["name"] for r in resto] == ["Casa Manolo"]       # dédup (un seul)
     assert resto[0]["website"] == "https://cm.example"          # contacts rafraîchis
@@ -929,15 +936,18 @@ def test_editorial_pick_local_name_round_trip_and_poi(monkeypatch):
     SECT = "testsector66b"
     with psycopg.connect(settings.db_dsn, row_factory=psycopg.rows.dict_row) as conn:
         conn.execute("DELETE FROM editorial_picks WHERE city_norm=%s", (SECT,))
+        sid = sector_mem.seed(conn, "JP", "reputed_sorties", {"v": 2}, 35.671, 139.763,
+                              admin_area=SECT)
         edb.upsert_editorial_pick(
-            conn, country_code="JP", city="Tokyo", city_norm=SECT,
+            conn, sector_fact_id=sid, country_code="JP", city="Tokyo", city_norm=SECT,
             name="Kyubey", name_norm="kyubey", category="restaurant",
             reason="Sushi d'exception au Ginza", source_url="u", verified_on="2026-09-15",
             lat=35.671, lon=139.763, phone=None, website=None, locality="Ginza",
             name_local="銀座 久兵衛")
         conn.commit()
-        mem = edb.sector_editorial_picks(conn, "JP", SECT, "restaurant", 90)
+        mem = edb.sector_editorial_picks(conn, sid, "restaurant", 90)
         conn.execute("DELETE FROM editorial_picks WHERE city_norm=%s", (SECT,))
+        conn.execute("DELETE FROM area_facts WHERE id=%s", (sid,))
         conn.commit()
     assert mem and mem[0]["name_local"] == "銀座 久兵衛"        # round-trip DB
     # Matérialisation en POI : le nom latin reste le nom affiché, l'original va en meta.
@@ -3245,8 +3255,8 @@ def test_stale_schema_refetches_even_when_the_fact_is_fresh(monkeypatch, propert
     with edb.connect() as c:
         c.execute("DELETE FROM area_facts WHERE country_code='ES'")
         # Fait FRAIS mais du schéma d'AVANT (aucune clé `v`) → doit être re-collecté.
-        edb.upsert_area_facts(c, "ES", "Adeje",
-                              {ce.SHISHA_FACT_TYPE: {"bars": [], "raw": 0}}, source="test")
+        sector_mem.seed(c, "ES", ce.SHISHA_FACT_TYPE, {"bars": [], "raw": 0},
+                        28.09, -16.74, admin_area="Adeje")
         c.commit()
         pipeline._discover_shisha_bars(c, prop, object(), None, {"cost_cts": 0.0}, None,
                                        (28.09, -16.74), [])
@@ -3544,7 +3554,9 @@ def test_service_rules_asks_only_about_what_the_sector_does_not_know(monkeypatch
                   for p in pois}, {"cost_cts": 3.0, "attempts": []})
 
     monkeypatch.setattr(ce, "qualify_services", fake_qualify)
-    prop = {"id": property_id, "city": "Adeje", "country_code": "ES"}
+    # V2-97 : la mémoire se retrouve par le POINT (toujours connu en génération).
+    prop = {"id": property_id, "city": "Adeje", "country_code": "ES",
+            "lat": 28.0925, "lon": -16.74}
     summary = {"cost_cts": 0.0, "service_dropped": 0, "service_qualified": 0}
     with edb.connect() as c:
         c.execute("DELETE FROM area_facts WHERE country_code='ES'")
@@ -3575,7 +3587,7 @@ def test_service_rules_asks_only_about_what_the_sector_does_not_know(monkeypatch
     assert st["source"] == "memory" and st["asked"] == 0 and st["from_memory"] == 2
     # La mémoire a bien ENRICHI (les trois noms), jamais remplacé.
     with edb.connect() as c:
-        fact = edb.get_area_fact(c, "ES", "Adeje", "service_rules_rental")
+        fact = sector_mem.latest(c, "ES", "service_rules_rental")
     assert set(fact["by_name"]) == {ce._norm_service_name(n) for n in
                                     ("Loca Rent", "Sol Cars", "Adeje Motos")}
 
@@ -3626,7 +3638,8 @@ def test_service_rules_remembers_what_the_web_did_not_find(monkeypatch, property
                 {"cost_cts": 6.5, "attempts": []})
 
     monkeypatch.setattr(ce, "qualify_services", fake_qualify)
-    prop = {"id": property_id, "city": "Altea", "country_code": "ES"}
+    prop = {"id": property_id, "city": "Altea", "country_code": "ES",
+            "lat": 38.5986, "lon": -0.0514}   # V2-97 : mémoire au point
     summary = {"cost_cts": 0.0, "service_dropped": 0, "service_qualified": 0}
     with edb.connect() as c:
         c.execute("DELETE FROM area_facts WHERE country_code='ES'")
@@ -3688,7 +3701,9 @@ def test_recipe_second_guide_memory_means_no_bill(http_client, reputed):
         memo = [k for k, v in steps.items()
                 if isinstance(v, dict) and v.get("source") == "memory"]
         assert not ({sector._billed_operation(k) for k in memo} & set(costs)), costs
-        assert steps["memory_coherence"] == {"ok": True, "contradictions": []}
+        mc = {k: v for k, v in steps["memory_coherence"].items()
+              if k != "duration_s"}                 # V2-97 : chaque étape a sa durée
+        assert mc == {"ok": True, "contradictions": []}
         assert runs[1]["memory_contradictions"] == []
     finally:
         with psycopg.connect(settings.db_dsn) as conn:
@@ -3834,8 +3849,7 @@ def test_no_marker_without_persisted_pick_and_counters_are_honest():
             st2, costs2 = db.job_steps_and_costs(conn, r2["job_id"])
             n = conn.execute("SELECT count(*) AS n FROM editorial_picks "
                              "WHERE country_code='ES'").fetchone()["n"]
-            marker = edb.get_area_fact(conn, "ES", "Orihuela Costa",
-                                       pipeline.REPUTED_FACT_TYPE)
+            marker = sector_mem.latest(conn, "ES", pipeline.REPUTED_FACT_TYPE)
         rs = st1["reputed_sorties"]
         assert (rs["discovered"], rs["positioned"], rs["persisted"]) == (2, 0, 0), rs
         assert rs["marker"] is False and "NON posée" in rs["warning"]
@@ -3856,10 +3870,9 @@ def test_orphan_marker_from_before_v279_is_not_memory(http_client):
     oid, (pid,) = _guest_props(1)
     try:
         with psycopg.connect(settings.db_dsn) as conn:
-            edb.upsert_area_facts(conn, "ES", "Orihuela Costa",
-                                  {pipeline.REPUTED_FACT_TYPE: {"v": pipeline.REPUTED_SCHEMA_V,
-                                                                "discovered": 15}},
-                                  source="test")
+            sector_mem.seed(conn, "ES", pipeline.REPUTED_FACT_TYPE,
+                            {"v": pipeline.REPUTED_SCHEMA_V, "discovered": 15},
+                            PROP_LAT, PROP_LON, admin_area="Orihuela Costa")
             conn.commit()
         r = pipeline.run(pid, use_claude=True, trigger="guest", http_client=http_client,
                          only_categories={"restaurant", "bar"},
@@ -4133,8 +4146,7 @@ def test_reputed_collection_target_is_calibrated_and_traced(monkeypatch, n_place
                              anthropic_client=FakeAnthropic())
         with db.connect() as conn:
             st, _ = db.job_steps_and_costs(conn, r["job_id"])
-            marker = edb.get_area_fact(conn, "ES", "Orihuela Costa",
-                                       pipeline.REPUTED_FACT_TYPE)
+            marker = sector_mem.latest(conn, "ES", pipeline.REPUTED_FACT_TYPE)
         rs = st["reputed_sorties"]
         assert seen["target"] == expected_target
         assert rs["target"] == expected_target and rs["density"] == n_places
@@ -4497,12 +4509,12 @@ def test_shisha_pass_follows_the_setting(monkeypatch, property_id, http_client,
     monkeypatch.setattr(settings, "shisha_enabled", enabled)
     seen = _stub_web_pass(monkeypatch)
     memory = []
-    orig_get = pipeline.db.get_area_fact
+    orig_near = pipeline.db.find_fact_near
 
-    def spy_get(conn, cc, city, fact_type, *a, **k):
+    def spy_near(conn, cc, fact_type, *a, **k):
         memory.append(fact_type)
-        return orig_get(conn, cc, city, fact_type, *a, **k)
-    monkeypatch.setattr(pipeline.db, "get_area_fact", spy_get)
+        return orig_near(conn, cc, fact_type, *a, **k)
+    monkeypatch.setattr(pipeline.db, "find_fact_near", spy_near)
     pipeline.run(property_id, use_claude=True, only_categories={"bar"},
                  http_client=http_client, anthropic_client=FakeAnthropic())
     assert seen["shisha"] == calls

@@ -13,6 +13,7 @@ modules `enrich.*`. Le paiement, la collecte d'e-mail et le tunnel sont hors pé
 from __future__ import annotations
 
 import logging
+import time
 from typing import Callable
 
 from enrich import db, geocode, pipeline, translate
@@ -223,7 +224,9 @@ def generate_guest_guide(*, city: str, country_code: str,
     missing_langs: list[str] = []
     translation_error: str | None = None
     if do_translate:
+        _t0 = time.monotonic()
         missing_langs, translation_error = _translate_with_retry(property_id)
+        _record_translate_duration(summary.get("job_id"), time.monotonic() - _t0)
 
     # V2-80 : ce qui manque côté santé/sécurité, mesuré sur les lieux PUBLIÉS.
     summary["vital_missing"] = _vital_missing(property_id)
@@ -232,6 +235,21 @@ def generate_guest_guide(*, city: str, country_code: str,
         published = repo.get_published_property_by_id(conn, property_id)
     return {"property": published, "cached": False, "summary": summary,
             "quality": quality}
+
+
+def _record_translate_duration(job_id: str | None, seconds: float) -> None:
+    """V2-97 (section 9) : la traduction tourne APRÈS le job de génération — sa durée
+    réelle rejoint pourtant `steps` du job (étape `translate`) et son total. Best-effort."""
+    if not job_id:
+        return
+    try:
+        with db.connect() as conn:
+            db.job_record_timing(conn, job_id, {
+                "steps": {"translate": seconds}, "total_s": seconds,
+                "attributed_s": seconds, "unattributed_s": 0})
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001 — une mesure ne casse jamais une livraison
+        log.warning("Durée de traduction non enregistrée (%s) : %s", job_id, exc)
 
 
 def _target_langs(property_id: str) -> list[str]:

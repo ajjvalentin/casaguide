@@ -122,10 +122,14 @@ def _generated_guide(c, *, age_days: int = 0) -> dict:
            RETURNING id""", (pid,)).fetchone()
     c.execute("INSERT INTO section_translations (section_id, lang, body_md) "
               "VALUES (%s, 'en', 'Section text')", (sec["id"],))
-    c.execute("""INSERT INTO area_facts (country_code, admin_area, fact_type, content,
-                                         source)
-                 VALUES ('PT', 'Lagos', 'waste_rules', '{"items": ["Ecoponto"]}', 'test')
-                 ON CONFLICT DO NOTHING""")
+    # V2-97 : la génération d'origine a retenu ce fait (identifiant sur la fiche).
+    fid = c.execute("""INSERT INTO area_facts (country_code, admin_area, fact_type, content,
+                                               source, commune_norm)
+                       VALUES ('PT', 'Lagos', 'waste_rules', '{"items": ["Ecoponto"]}',
+                               'test', 'lagos') RETURNING id""").fetchone()["id"]
+    c.execute("UPDATE properties SET area_fact_ids = %s, official_commune = 'Lagos', "
+              "official_commune_norm = 'lagos', place_label = 'Lagos' WHERE id = %s",
+              (json.dumps({"waste_rules": str(fid)}), prop["id"]))
     c.commit()
     return prop
 
@@ -276,12 +280,38 @@ def test_neighborhood_second_buyer_sees_sector_not_address(conn):
 
 
 def test_commune_facts_follow_a_differently_spelled_city(conn):
+    """V2-97 : la copie reprend les IDENTIFIANTS des faits de son origine — plus aucune
+    recopie sous la ville saisie par l'acheteur (contournement V2-96e retiré)."""
     c = conn
     _generated_guide(c)
+    n_before = c.execute("SELECT count(*) AS n FROM area_facts "
+                         "WHERE country_code='PT'").fetchone()["n"]
     b = _buy(city="Lagos (Algarve)")["property"]
-    assert b["city"] == "Lagos (Algarve)"
-    facts = repo.guide_area_facts(c, "PT", "Lagos (Algarve)")
+    assert b["city"] == "Lagos (Algarve)"                 # saisie intouchée
+    row = c.execute("SELECT * FROM properties WHERE id=%s", (b["id"],)).fetchone()
+    facts = repo.guide_area_facts(c, row)
     assert facts.get("waste_rules") == {"items": ["Ecoponto"]}
+    assert row["place_label"] == "Lagos" and row["official_commune_norm"] == "lagos"
+    n_after = c.execute("SELECT count(*) AS n FROM area_facts "
+                        "WHERE country_code='PT'").fetchone()["n"]
+    assert n_after == n_before                            # aucun fait dupliqué
+
+
+def test_legacy_origin_facts_are_pinned_on_the_copy(conn):
+    """Origine d'AVANT V2-97 (sans identifiants, faits lus par son nom) : la copie relève
+    une fois les faits que l'origine affiche, et les garde même sous une autre graphie."""
+    c = conn
+    prop = _generated_guide(c)
+    c.execute("UPDATE properties SET area_fact_ids = NULL, official_commune = NULL, "
+              "official_commune_norm = NULL, place_label = NULL WHERE id = %s",
+              (prop["id"],))
+    c.execute("UPDATE area_facts SET legacy_key = TRUE, commune_norm = NULL "
+              "WHERE country_code = 'PT'")
+    c.commit()
+    b = _buy(city="LAGOS")["property"]
+    row = c.execute("SELECT * FROM properties WHERE id=%s", (b["id"],)).fetchone()
+    assert set(row["area_fact_ids"]) == {"waste_rules"}
+    assert repo.guide_area_facts(c, row)["waste_rules"] == {"items": ["Ecoponto"]}
 
 
 def test_clone_is_fast(conn):

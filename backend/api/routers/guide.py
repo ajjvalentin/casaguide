@@ -157,7 +157,7 @@ def _assemble_guide(conn, prop: dict, lang: str | None, *, media_base: str):
     if prop.get("guest_guide") and not claude_enrich.tobacco_rubric_applies(
             prop.get("country_code")):
         pois = [p for p in pois if p.get("category_code") != "tobacco"]
-    area_facts = repo.guide_area_facts(conn, prop["country_code"], prop["city"])
+    area_facts = repo.guide_area_facts(conn, prop)   # V2-97 : faits de SA génération
 
     # Registre des langues (V2-21a) : carte code→nom natif des langues PUBLIÉES,
     # source unique du sélecteur et du filtrage. Chargée une fois ici.
@@ -494,7 +494,7 @@ def public_og_image(guide_token: str, conn: Conn, lang: str | None = None):
     # HTML V2-59). Sous-titre = région seule (la commune est déjà le titre → pas de
     # redite). Un guide propriétaire garde son nom + « ville, région ».
     if prop.get("guest_guide"):
-        title = prop.get("city") or prop["name"]
+        title = guide_page._guest_place(prop) or prop["name"]   # V2-97 : libellé du lieu
         subtitle = prop.get("region") or ""
     else:
         title = prop["name"]
@@ -928,6 +928,9 @@ def _property_public(prop: dict) -> dict:
         # filtrés ici : un guide « quartier » s'affichait en mode adresse.
         "anchor_kind": prop.get("anchor_kind"),
         "geocode_accuracy": prop.get("geocode_accuracy"),
+        # V2-97 : libellé du lieu du point (titre du guide voyageur). Colonne système ;
+        # `city` reste la saisie, servie telle quelle.
+        "place_label": prop.get("place_label"),
         "contact": {
             "name": prop["contact_name"],
             "phone": prop["contact_phone"],

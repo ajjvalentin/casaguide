@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from enrich import airports as _airports                 # V2-96d : ordre des aéroports
+from enrich.sector import display_place as _guest_place   # V2-97 : libellé du lieu
 from enrich import overpass as _overpass                 # V2-89 : règles tabac par pays
 
 from . import i18n as _i18n_mod
@@ -2731,7 +2732,9 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
     # (« La Zenia », plus jamais « Guide — … » orphelin) ; la ligne dessous dit la
     # région/le pays (+ drapeau). Un guide propriétaire garde nom + « ville, région ».
     if guest_guide:
-        name = _esc(prop.get("city") or prop.get("name") or _t(lang, "home"))
+        # V2-97 : le LIBELLÉ du point (« La Zenia, Orihuela »), correctement capitalisé —
+        # fin de la dette « orihuela ». Fiche antérieure : la ville saisie (inchangé).
+        name = _esc(_guest_place(prop) or prop.get("name") or _t(lang, "home"))
         place = _situation_line(prop, lang)
     else:
         name = _esc(prop.get("name") or _t(lang, "home"))
@@ -2974,7 +2977,7 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
     # résoudrait pas).
     # V2-59 : pour un guide voyageur, le nom PUBLIC (titre HTML, og:title, partages
     # WhatsApp) est la COMMUNE — jamais le « Guide — … » interne.
-    plain_name = (prop.get("city") if guest_guide else prop.get("name")) \
+    plain_name = (_guest_place(prop) if guest_guide else prop.get("name")) \
         or _t(lang, "home")
     # V2-62 : les métadonnées de partage disent le VRAI produit. Un guide voyageur
     # (guest) n'a ni arrivée ni wifi → suffixe « Guide de séjour » (jamais « du
@@ -2982,7 +2985,7 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
     # Un guide propriétaire garde le wording actuel (juste pour lui).
     if guest_guide:
         share_suffix = _t7(lang, "share_title_suffix_guest")
-        _place = ", ".join(x for x in [prop.get("city"),
+        _place = ", ".join(x for x in [_guest_place(prop),
                  _country_name(prop.get("country_code") or "", lang)] if x)
         share_desc = _t7(lang, "share_desc_guest").replace("{place}", _place)
     else:

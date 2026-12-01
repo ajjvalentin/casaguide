@@ -37,18 +37,22 @@ def sector_rows(conn) -> list[dict]:
     """Une ligne par secteur (pays, commune) ayant facturé ou mémorisé la passe."""
     return conn.execute(
         """WITH billed AS (
-               SELECT p.country_code, p.city,
+               -- V2-97 : une fiche se range sous sa commune OFFICIELLE (celle que
+               -- porte le marqueur), à défaut sous sa saisie (fiches antérieures).
+               SELECT p.country_code, coalesce(p.official_commune, p.city) AS city,
                       round(sum(c.cost_cts)::numeric, 2) AS billed_cts,
                       count(DISTINCT c.property_id)      AS billed_guides
                  FROM api_costs c JOIN properties p ON p.id = c.property_id
                 WHERE c.operation = 'reputed_sorties'
-                GROUP BY p.country_code, p.city),
+                GROUP BY 1, 2),
            guides AS (
-               SELECT country_code, city, count(*) AS guides
-                 FROM properties WHERE guest_guide GROUP BY country_code, city),
+               SELECT country_code, coalesce(official_commune, city) AS city,
+                      count(*) AS guides
+                 FROM properties WHERE guest_guide GROUP BY 1, 2),
            marker AS (
                SELECT country_code, admin_area AS city, content, fetched_at
-                 FROM area_facts WHERE fact_type = 'reputed_sorties')
+                 FROM area_facts WHERE fact_type = 'reputed_sorties'
+                  AND superseded_at IS NULL)
            SELECT coalesce(b.country_code, m.country_code) AS country_code,
                   coalesce(b.city, m.city)                 AS city,
                   m.content->>'density'   AS density,

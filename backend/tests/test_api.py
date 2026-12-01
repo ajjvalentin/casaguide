@@ -859,15 +859,17 @@ def test_zone_fact_renders_even_without_saved_section(client):
     prop = make_property(client, owner["headers"])
     pid, token = prop["id"], prop["guide_token"]
 
-    # Fait de zone présent pour la commune (comme le pipeline l'aurait stocké).
+    # Fait de zone retenu par la génération du guide (comme le pipeline V2-97 l'aurait
+    # stocké : le fait + son identifiant sur la fiche).
     with psycopg.connect(settings.db_dsn) as conn:
-        conn.execute(
+        fid = conn.execute(
             "INSERT INTO area_facts (country_code, admin_area, fact_type, content) "
-            "VALUES ('ES', 'Orihuela Costa', 'food_delivery', %s) ON CONFLICT "
-            "(country_code, admin_area, fact_type) DO UPDATE SET content = EXCLUDED.content",
+            "VALUES ('ES', 'Orihuela Costa', 'food_delivery', %s) RETURNING id",
             (json.dumps({"platforms": [{"name": "Glovo", "url": "https://glovoapp.com/es"},
                                        {"name": "Just Eat", "url": "https://just-eat.es"}],
-                         "note": ""}),))
+                         "note": ""}),)).fetchone()[0]
+        conn.execute("UPDATE properties SET area_fact_ids = %s WHERE id = %s",
+                     (json.dumps({"food_delivery": str(fid)}), pid))
         conn.commit()
     client.patch(f"/api/properties/{pid}", headers=owner["headers"],
                  json={"status": "published"})

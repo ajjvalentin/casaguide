@@ -26,7 +26,8 @@ _PROP_COLS = """
     default_lang, published_langs, contact_name, contact_phone,
     contact_whatsapp, contact_email, contact_backup, tourism_license,
     default_checkin_time, default_checkout_time, care_rules, cover_media_id,
-    auto_send_guide, guest_guide, anchor_kind, cloned_from, created_at, updated_at
+    auto_send_guide, guest_guide, anchor_kind, cloned_from, created_at, updated_at,
+    official_commune, official_commune_norm, place_label, area_fact_ids
 """
 
 
@@ -694,19 +695,27 @@ def clone_guest_guide(conn, source: dict, *, name: str, city: str,
         "SELECT count(*) AS n FROM pois WHERE property_id = %s AND NOT has_location",
         (new_id,)).fetchone()["n"]
 
-    # Faits de COMMUNE (`area_facts` par pays + nom de commune) : la source les lit sous
-    # SA commune. Si l'acheteur a saisi un autre nom, ils seraient perdus → recopiés
-    # sous le sien, seulement s'ils n'y existent pas (jamais d'écrasement).
-    n_facts = 0
-    if ((source.get("city") or "").strip().casefold() != (city or "").strip().casefold()
-            and (source.get("country_code") or "").upper() == country_code.upper()):
-        n_facts = conn.execute(
-            """INSERT INTO area_facts (country_code, admin_area, fact_type, content,
-                                       source, fetched_at)
-               SELECT country_code, %s, fact_type, content, source, fetched_at
-                 FROM area_facts WHERE country_code = %s AND admin_area = %s
-               ON CONFLICT (country_code, admin_area, fact_type) DO NOTHING""",
-            (city, country_code.upper(), source.get("city"))).rowcount
+    # V2-97 : la copie affiche les MÊMES faits que son guide d'origine — elle reprend ses
+    # identifiants (`area_fact_ids`) et son lieu (commune officielle, libellé : la copie
+    # est à moins du rayon du cache, `guest_cache_radius_m`). Fin du contournement V2-96e
+    # qui recopiait les faits sous la ville saisie par l'acheteur : la mémoire ne se lit
+    # plus par nom. Origine antérieure à V2-97 (sans identifiants) : ceux qu'elle
+    # affiche par son nom sont relevés ici, une fois. Aucun fait n'est dupliqué ;
+    # aucune coordonnée ni adresse de l'origine n'est recopiée (les faits ne portent
+    # que le point de COLLECTE du secteur, jamais servi au voyageur).
+    ids = source.get("area_fact_ids") or {
+        ft: str(r["id"]) for ft, r in _legacy_fact_rows(
+            conn, (source.get("country_code") or "").upper(), source.get("city")).items()}
+    n_facts = len(ids)
+    conn.execute(
+        """UPDATE properties p
+              SET area_fact_ids = %s::jsonb,
+                  official_commune = s.official_commune,
+                  official_commune_norm = s.official_commune_norm,
+                  place_label = s.place_label
+             FROM properties s
+            WHERE p.id = %s AND s.id = %s""",
+        (json.dumps(ids) if ids else None, new_id, src_id))
 
     conn.execute("UPDATE properties SET status = 'published', updated_at = now() "
                  "WHERE id = %s", (new_id,))
@@ -1689,7 +1698,10 @@ def get_published_property_by_token(conn, token: str) -> dict | None:
                   contact_backup, tourism_license, cover_media_id,
                   -- V2-96e : l'ancrage (V2-96b) n'arrivait jamais au rendu — un guide
                   -- « quartier » s'affichait en mode adresse. Lu ici, une fois.
-                  anchor_kind, geocode_accuracy
+                  anchor_kind, geocode_accuracy,
+                  -- V2-97 : libellé du lieu (titre du guide voyageur) et faits retenus
+                  -- par SA génération (l'affichage les lit tels quels).
+                  place_label, area_fact_ids
            FROM properties
            WHERE guide_token = %s AND status = 'published'""",
         (token,),
@@ -1709,7 +1721,7 @@ def get_published_property_by_id(conn, property_id: str) -> dict | None:
                   default_lang, published_langs, access_mode, guide_token, guest_guide,
                   contact_name, contact_phone, contact_whatsapp, contact_email,
                   contact_backup, tourism_license, cover_media_id,
-                  anchor_kind, geocode_accuracy
+                  anchor_kind, geocode_accuracy, place_label, area_fact_ids
            FROM properties
            WHERE id = %s AND status = 'published'""",
         (property_id,),
@@ -1728,7 +1740,8 @@ def get_property_by_showcase_token(conn, token: str) -> dict | None:
                   ST_Y(geom) AS lat, ST_X(geom) AS lon,
                   default_lang, published_langs, access_mode,
                   contact_name, contact_phone, contact_whatsapp, contact_email,
-                  contact_backup, tourism_license, cover_media_id
+                  contact_backup, tourism_license, cover_media_id,
+                  place_label, area_fact_ids
            FROM properties
            WHERE showcase_token = %s AND status = 'published'""",
         (token,),
@@ -2060,19 +2073,53 @@ def get_published_secrets_by_token(conn, token: str) -> dict | None:
     ).fetchone()
 
 
-def guide_area_facts(conn, country_code: str, city: str | None) -> dict:
-    """Faits locaux (urgences, tri, bruit). Priorité à la commune, repli national."""
+def guide_area_facts(conn, prop: dict) -> dict:
+    """Faits de secteur d'un guide (urgences, tri, bruit, livraison, activités…).
+
+    V2-97 (section 6) : un guide affiche EXACTEMENT les faits que SA génération a
+    retenus — `properties.area_fact_ids` ({type: id}) — jamais le résultat d'une nouvelle
+    recherche au moment de l'affichage (un fait plus proche créé depuis par une autre
+    fiche ne change pas ce guide). Le même fait peut avoir été ENRICHI depuis (fusion
+    d'une collecte fraîche voisine) : c'est la même mémoire, son contenu à jour est servi.
+
+    Fiche antérieure (sans `area_fact_ids`) : affichage inchangé, lecture par nom saisi
+    (`guide_area_facts_by_name`)."""
+    ids = prop.get("area_fact_ids") or {}
+    if ids:
+        return {ft: r["content"] for ft, r in _fact_rows_by_ids(conn, ids).items()}
+    return guide_area_facts_by_name(conn, prop["country_code"], prop.get("city"))
+
+
+def _fact_rows_by_ids(conn, ids: dict) -> dict:
     rows = conn.execute(
-        """SELECT admin_area, fact_type, content FROM area_facts
-           WHERE country_code = %s
+        "SELECT id, fact_type, content FROM area_facts WHERE id = ANY(%s::uuid[])",
+        ([str(v) for v in ids.values()],)).fetchall()
+    by_id = {str(r["id"]): r for r in rows}
+    return {ft: by_id[str(fid)] for ft, fid in ids.items() if str(fid) in by_id}
+
+
+def _legacy_fact_rows(conn, country_code: str, city: str | None) -> dict:
+    """Lecture HISTORIQUE par nom de commune saisi (fiches d'avant V2-97). Seules les
+    lignes héritées (`legacy_key`) : un fait V2-97 porte la commune officielle en
+    `admin_area`, il ne doit pas surgir dans un guide qui ne l'a pas retenu. Priorité à
+    la commune, repli national."""
+    rows = conn.execute(
+        """SELECT id, admin_area, fact_type, content FROM area_facts
+           WHERE country_code = %s AND legacy_key
              AND (admin_area = %s OR admin_area IS NULL)""",
         (country_code, city),
     ).fetchall()
-    facts: dict[str, Any] = {}
+    out: dict[str, Any] = {}
     # D'abord le national, puis la commune écrase (priorité au plus précis)
     for r in sorted(rows, key=lambda r: r["admin_area"] is not None):
-        facts[r["fact_type"]] = r["content"]
-    return facts
+        out[r["fact_type"]] = r
+    return out
+
+
+def guide_area_facts_by_name(conn, country_code: str, city: str | None) -> dict:
+    """Faits locaux d'une fiche ANTÉRIEURE à V2-97, par pays + nom saisi."""
+    return {ft: r["content"]
+            for ft, r in _legacy_fact_rows(conn, country_code, city).items()}
 
 
 # ── Traductions servies au voyageur (M-09, §9) ───────────────────────────────

@@ -610,6 +610,7 @@ psql -d casaguide -f db/migrations/047_review_merge.sql # file de validation : �
 psql -d casaguide -f db/migrations/048_anchor_kind.sql # ancrage du guide voyageur (address|placed|neighborhood) sur commande et fiche (V2-96b)
 psql -d casaguide -f db/migrations/049_guest_guide_clone.sql # une fiche par acheteur : properties.cloned_from (copie d'un guide voyageur, sans FK) (V2-96e)
 psql -d casaguide -f db/migrations/050_poi_has_location.sql # fiche sans emplacement : pois.has_location + rattrapage baby-sitting / repli au point du logement (V2-96f)
+psql -d casaguide -f db/migrations/051_sector_memory_by_place.sql # mémoire de secteur par LIEU : area_facts.geom/density/commune_norm/superseded_at/legacy_key, properties.official_commune/place_label/area_fact_ids, editorial_picks.sector_fact_id (V2-97)
 
 # Backend
 cd backend
@@ -1392,6 +1393,23 @@ exposé, peer auth).
   moins d'un mètre du point d'origine est traitée comme sans emplacement. Couvert par
   `test_unlocated_pois.py`, `test_guest_clone.py` (aucune coordonnée d'origine à 5
   décimales dans page, `/data`, `?lang=en` ni journal) et `test_migrations_replay.py`.
+- **Mémoire de secteur : un LIEU, jamais un nom tapé (V2-97, migration 051)** : `prop.city`
+  est une SAISIE (« orihuela », « ORIHUELA », « La Zenia » — le 30/11, le 2e guide de La
+  Zenia à 113 m a tout repayé). Deux natures (`enrich/sector.is_regulatory`) : faits
+  RÉGLEMENTAIRES (urgences, tri, bruit) = pays + commune OFFICIELLE normalisée (géocodage
+  inverse UNE fois par génération, étape `place` ; échec → saisie normalisée, noté) ; tous
+  les autres = pays + PROXIMITÉ — le fait porte son point de collecte et la densité d'alors,
+  un guide reprend le plus proche dans `sector.share_radius_m(densité)` (réglages
+  `CASAGUIDE_SECTOR_SHARE_*` : 5 km × √(700/N) borné [1 ; 5] km, < 60 → 10 km, inconnue →
+  5 km). La densité est mesurée TÔT (étape `sector`, avant les passes web). Les passes ne
+  connaissent plus de clé : `SectorMemory.get/put` (`enrich/sector_store.py`) ; une collecte
+  fraîche FUSIONNE et met à jour LA ligne retrouvée. L'affichage lit `properties.
+  area_fact_ids` (les faits de SA génération), jamais une nouvelle recherche ; fiche
+  antérieure : lecture par nom, lignes `legacy_key` seules. Les prompts reçoivent le
+  libellé (« La Zenia, Orihuela »), le titre du guide voyageur aussi (capitalisé) ; `city`
+  et l'adresse ne sont JAMAIS réécrites. Durées : chaque étape porte `duration_s`
+  (`enrich/steptime`, horloge monotone, temps exclusif), `steps.timing` = total + part non
+  attribuée. Contrôle en lecture seule : `ops/sector_memory.py`.
 - **Rubrique chicha suspendue (V2-96)** : `CASAGUIDE_SHISHA_ENABLED` (défaut 0) est la
   SEULE source de vérité ; à 0, passe web coupée, catégorie `shisha` filtrée à la LECTURE
   partout (`api/repo.hidden_categories`, `refresh`, `reviews`), données intouchées, aucune

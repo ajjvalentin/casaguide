@@ -3,7 +3,8 @@
 Toutes les écritures sont idempotentes :
   - pois       : ON CONFLICT (property_id, source, source_ref) -> mise à jour
                  (nécessite la migration 001, index unique partiel)
-  - area_facts : ON CONFLICT (country_code, admin_area, fact_type) -> mise à jour
+  - area_facts : réglementaire → ON CONFLICT sur la référence de commune ; géographique →
+                 mise à jour du fait le plus proche retrouvé, sinon création (V2-97)
 Un POI déjà 'approved'/'edited'/'rejected' par le propriétaire n'est jamais
 écrasé par un nouvel enrichissement (respect du workflow §5.1 étape 5) — sauf, sur une
 fiche RETENUE, les trois champs simples `phone`/`website`/`opening_hours`, qui suivent
@@ -34,6 +35,7 @@ def load_property(conn, property_id: str) -> dict:
     row = conn.execute(
         """SELECT id, name, address_line1, address_line2, postal_code, city,
                   region, country_code, default_lang, guest_guide,
+                  official_commune, official_commune_norm, place_label,
                   ST_Y(geom) AS lat, ST_X(geom) AS lon, geocode_source
            FROM properties WHERE id = %s""",
         (property_id,),
@@ -195,79 +197,145 @@ def upsert_pois(conn, property_id: str, category: str, pois: list[dict]) -> int:
     return n
 
 
-def upsert_area_facts(conn, country_code: str, admin_area: str | None,
-                      facts: dict[str, Any], source: str) -> None:
-    for fact_type, content in facts.items():
-        conn.execute(
-            """INSERT INTO area_facts (country_code, admin_area, fact_type,
-                                       content, source, fetched_at)
-               VALUES (%s, %s, %s, %s, %s, now())
-               ON CONFLICT (country_code, admin_area, fact_type)
-               DO UPDATE SET content = EXCLUDED.content,
-                             source = EXCLUDED.source, fetched_at = now()""",
-            (country_code, admin_area, fact_type, json.dumps(content), source),
-        )
+# ── Mémoire de secteur (V2-97) : retrouvée par le LIEU ───────────────────────
+#
+# Deux clés, selon la NATURE du fait (`enrich/sector.is_regulatory`) :
+#   · réglementaire → (pays, commune officielle normalisée), UNE référence par clé
+#     (index unique partiel `ux_area_facts_commune`) ;
+#   · géographique  → (pays, type) + PROXIMITÉ du point de collecte (`geom`), le plus
+#     proche dans le rayon de partage du guide.
+# Les doublons hérités (`superseded_at`) ne sont jamais lus.
+
+_FACT_COLS = """id, content, admin_area, density, commune_norm,
+                EXTRACT(EPOCH FROM (now() - fetched_at))::bigint / 86400 AS age_days"""
 
 
-
-def get_area_fact_with_age(conn, country_code: str, admin_area: str | None,
-                           fact_type: str) -> tuple[dict | None, int | None]:
-    """Contenu d'un fait de secteur ET son ÂGE EN JOURS (V2-78) — `(None, None)` s'il
-    n'existe pas. L'âge est ce qui permet à `sector.memory_decision` de trancher, et à
-    `steps` de dire « mémoire (âge 3 j) » plutôt qu'un opaque « sauté »."""
+def find_fact_near(conn, country_code: str, fact_type: str, lat: float, lon: float,
+                   radius_m: float) -> dict | None:
+    """Fait GÉOGRAPHIQUE le plus proche du point dans `radius_m` (même pays, même type),
+    à égalité le plus récent. `{id, content, age_days, dist_m, …}` ou None. Un fait sans
+    point (hérité sans correspondance) n'est jamais retrouvé ; un point INCONNU ne
+    retrouve rien."""
+    if lat is None or lon is None:
+        return None
     row = conn.execute(
-        """SELECT content,
-                  EXTRACT(EPOCH FROM (now() - fetched_at))::bigint / 86400 AS age_days
-             FROM area_facts
-            WHERE country_code = %s AND admin_area IS NOT DISTINCT FROM %s
-              AND fact_type = %s""",
-        (country_code, admin_area, fact_type)).fetchone()
+        f"""SELECT {_FACT_COLS},
+                   ST_Distance(geom::geography,
+                               ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography)
+                       AS dist_m
+              FROM area_facts
+             WHERE country_code = %(cc)s AND fact_type = %(ft)s
+               AND geom IS NOT NULL AND superseded_at IS NULL
+               AND ST_DWithin(geom::geography,
+                              ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography,
+                              %(r)s)
+             ORDER BY dist_m, fetched_at DESC, id
+             LIMIT 1""",
+        {"cc": country_code.upper(), "ft": fact_type, "lat": lat, "lon": lon,
+         "r": radius_m}).fetchone()
     if row is None:
-        return None, None
-    return row["content"], int(row["age_days"])
+        return None
+    out = dict(row)
+    out["age_days"] = int(out["age_days"])
+    out["dist_m"] = int(round(float(out["dist_m"])))
+    return out
 
-def area_facts_fresh(conn, country_code: str, admin_area: str | None,
-                     max_age_days: int = 180) -> bool:
-    """True si les 3 area_facts existent déjà et sont récents (mutualisation)."""
+
+def find_fact_commune(conn, country_code: str, commune_norm: str,
+                      fact_type: str) -> dict | None:
+    """Fait RÉGLEMENTAIRE de référence d'une commune (pays + commune normalisée)."""
     row = conn.execute(
-        """SELECT count(*) AS n FROM area_facts
-           WHERE country_code = %s AND admin_area IS NOT DISTINCT FROM %s
-             AND fact_type IN ('emergency_numbers', 'waste_rules', 'noise_rules')
-             AND fetched_at > now() - make_interval(days => %s)""",
-        (country_code, admin_area, max_age_days),
-    ).fetchone()
-    return row["n"] >= 3
+        f"""SELECT {_FACT_COLS} FROM area_facts
+             WHERE country_code = %s AND commune_norm = %s AND fact_type = %s
+               AND superseded_at IS NULL""",
+        (country_code.upper(), commune_norm, fact_type)).fetchone()
+    if row is None:
+        return None
+    out = dict(row)
+    out["age_days"] = int(out["age_days"])
+    return out
 
 
-def get_area_fact(conn, country_code: str, admin_area: str | None,
-                  fact_type: str) -> dict | None:
-    """Contenu d'un `area_fact` précis pour (pays, commune) — lecture pour la
-    matérialisation (V2-07 volet 3 : les marchés sont matérialisés par logement
-    depuis le fait mutualisé de leur commune). None si absent."""
+def save_fact_near(conn, *, fact_id: str | None, country_code: str, admin_area: str | None,
+                   fact_type: str, content: dict, source: str, lat: float, lon: float,
+                   density: int | None) -> str:
+    """Écrit un fait GÉOGRAPHIQUE. `fact_id` (le plus proche retrouvé dans le rayon, même
+    périmé) → CE fait est mis à jour (la fusion des contenus est faite par l'appelant,
+    `merge_items`) ; sinon un nouveau fait naît au point de collecte. Un fait hérité (point
+    déduit d'une fiche, densité inconnue) prend le point et la densité de la collecte
+    réelle ; un fait V2-97 garde son point d'origine (pas de dérive du secteur)."""
+    if fact_id:
+        row = conn.execute(
+            """UPDATE area_facts
+                  SET content = %(c)s, source = %(src)s, fetched_at = now(),
+                      geom = CASE WHEN density IS NULL
+                                  THEN ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)
+                                  ELSE geom END,
+                      density = COALESCE(density, %(d)s)
+                WHERE id = %(id)s RETURNING id""",
+            {"c": json.dumps(content), "src": source, "lat": lat, "lon": lon,
+             "d": density, "id": fact_id}).fetchone()
+        if row is not None:
+            return str(row["id"])
     row = conn.execute(
-        """SELECT content FROM area_facts
-           WHERE country_code = %s AND admin_area IS NOT DISTINCT FROM %s
-             AND fact_type = %s""",
-        (country_code, admin_area, fact_type),
-    ).fetchone()
+        """INSERT INTO area_facts (country_code, admin_area, fact_type, content, source,
+                                   fetched_at, geom, density)
+           VALUES (%s, %s, %s, %s, %s, now(), ST_SetSRID(ST_MakePoint(%s, %s), 4326), %s)
+           RETURNING id""",
+        (country_code.upper(), admin_area, fact_type, json.dumps(content), source,
+         lon, lat, density)).fetchone()
+    return str(row["id"])
+
+
+def save_fact_commune(conn, *, country_code: str, commune: str | None, commune_norm: str,
+                      fact_type: str, content: dict, source: str) -> str:
+    """Écrit (ou met à jour) la référence RÉGLEMENTAIRE d'une commune."""
+    row = conn.execute(
+        """INSERT INTO area_facts (country_code, admin_area, fact_type, content, source,
+                                   fetched_at, commune_norm)
+           VALUES (%s, %s, %s, %s, %s, now(), %s)
+           ON CONFLICT (country_code, commune_norm, fact_type)
+              WHERE commune_norm IS NOT NULL AND superseded_at IS NULL
+           DO UPDATE SET content = EXCLUDED.content, source = EXCLUDED.source,
+                         fetched_at = now()
+           RETURNING id""",
+        (country_code.upper(), commune, fact_type, json.dumps(content), source,
+         commune_norm)).fetchone()
+    return str(row["id"])
+
+
+def delete_fact(conn, fact_id: str) -> None:
+    """Retire un fait RÉSERVÉ dans la transaction courante et resté vide (marqueur
+    éditorial sans aucun pick persisté, V2-79). Jamais appelé sur un fait existant."""
+    conn.execute("DELETE FROM area_facts WHERE id = %s", (fact_id,))
+
+
+def get_fact_content(conn, fact_id: str) -> dict | None:
+    row = conn.execute("SELECT content FROM area_facts WHERE id = %s",
+                       (fact_id,)).fetchone()
     return row["content"] if row else None
 
 
-def area_fact_fresh(conn, country_code: str, admin_area: str | None,
-                    fact_type: str, max_age_days: int) -> bool:
-    """True si CE fact_type existe déjà et est récent pour (pays, commune) — cadence
-    de rafraîchissement PROPRE, indépendante des 3 area_facts historiques (V2-07 :
-    la livraison de repas a sa propre fenêtre de validité). Mutualisation : deux
-    logements d'une même commune partagent le résultat, aucun nouvel appel dans la
-    fenêtre. Une ligne existante (même à liste vide) suffit à couper l'appel."""
-    row = conn.execute(
-        """SELECT 1 FROM area_facts
-           WHERE country_code = %s AND admin_area IS NOT DISTINCT FROM %s
-             AND fact_type = %s
-             AND fetched_at > now() - make_interval(days => %s)""",
-        (country_code, admin_area, fact_type, max_age_days),
-    ).fetchone()
-    return row is not None
+def save_property_place(conn, property_id: str, place: dict) -> None:
+    """Colonnes SYSTÈME du lieu de la fiche (V2-97). `city` et l'adresse saisis ne sont
+    JAMAIS touchés."""
+    conn.execute(
+        """UPDATE properties SET official_commune = %s, official_commune_norm = %s,
+                                 place_label = %s
+            WHERE id = %s""",
+        (place["commune"], place["commune_norm"], place["label"], property_id))
+
+
+def save_property_fact_ids(conn, property_id: str, ids: dict[str, str]) -> None:
+    """Faits retenus par CETTE génération ({fact_type: id}), FUSIONNÉS avec ceux déjà
+    connus de la fiche (un passage partiel ou une passe en échec ne perd pas le fait
+    précédent de ce type)."""
+    if not ids:
+        return
+    conn.execute(
+        """UPDATE properties
+              SET area_fact_ids = COALESCE(area_fact_ids, '{}'::jsonb) || %s::jsonb
+            WHERE id = %s""", (json.dumps(ids), property_id))
 
 
 # ── Complétion des fiches de service (V2-07 volet 2) ─────────────────────────
@@ -404,23 +472,25 @@ def publish_property(conn, property_id: str) -> None:
 
 # ── Mémoire de secteur des picks éditoriaux « sorties » (V2-56c) ──────────────
 
-def upsert_editorial_pick(conn, *, country_code: str, city: str, city_norm: str,
-                          name: str, name_norm: str, category: str,
+def upsert_editorial_pick(conn, *, sector_fact_id: str, country_code: str, city: str,
+                          city_norm: str, name: str, name_norm: str, category: str,
                           reason: str | None, source_url: str | None,
                           verified_on: str | None, lat: float, lon: float,
                           phone: str | None, website: str | None,
                           locality: str | None, name_local: str | None = None) -> None:
-    """Mémorise un pick éditorial POSITIONNÉ pour son secteur (pays+commune). Idempotent
-    par (secteur, catégorie, nom normalisé) : un re-run rafraîchit position/contacts/
-    raison (les plus récents gagnent) et `last_seen`. La connaissance du secteur
-    s'accumule (V2-56c) — Casa Manolo ne disparaît plus."""
+    """Mémorise un pick éditorial POSITIONNÉ pour son SECTEUR — le marqueur
+    `reputed_sorties` (V2-97 : un secteur est un lieu, plus un nom de commune saisi).
+    Idempotent par (secteur, catégorie, nom normalisé) : un re-run rafraîchit position/
+    contacts/raison (les plus récents gagnent) et `last_seen`. La connaissance du secteur
+    s'accumule (V2-56c). `city`/`city_norm` = commune officielle (lisibilité seulement)."""
     conn.execute(
         """INSERT INTO editorial_picks
-             (country_code, city, city_norm, name, name_norm, category, reason,
-              source_url, verified_on, geom, phone, website, locality, name_local)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
+             (sector_fact_id, country_code, city, city_norm, name, name_norm, category,
+              reason, source_url, verified_on, geom, phone, website, locality, name_local)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                    ST_SetSRID(ST_MakePoint(%s, %s), 4326), %s, %s, %s, %s)
-           ON CONFLICT (country_code, city_norm, category, name_norm)
+           ON CONFLICT (sector_fact_id, category, name_norm)
+              WHERE sector_fact_id IS NOT NULL
            DO UPDATE SET
                reason      = COALESCE(EXCLUDED.reason, editorial_picks.reason),
                source_url  = COALESCE(EXCLUDED.source_url, editorial_picks.source_url),
@@ -431,47 +501,50 @@ def upsert_editorial_pick(conn, *, country_code: str, city: str, city_norm: str,
                locality    = COALESCE(EXCLUDED.locality, editorial_picks.locality),
                name_local  = COALESCE(EXCLUDED.name_local, editorial_picks.name_local),
                last_seen   = now()""",
-        (country_code.upper(), city, city_norm, name, name_norm, category, reason,
-         source_url, verified_on, lon, lat, phone, website, locality, name_local),
+        (sector_fact_id, country_code.upper(), city, city_norm, name, name_norm, category,
+         reason, source_url, verified_on, lon, lat, phone, website, locality, name_local),
     )
 
 
-def sector_editorial_picks(conn, country_code: str, city_norm: str, category: str,
+def sector_editorial_picks(conn, sector_fact_id: str | None, category: str,
                            max_age_days: int) -> list[dict]:
-    """Picks éditoriaux mémorisés du secteur pour une catégorie, récents (< max_age) —
-    l'UNION que la fusion consomme (V2-56c). Déjà positionnés (geom fiable)."""
+    """Picks éditoriaux mémorisés du SECTEUR (marqueur) pour une catégorie, récents
+    (< max_age) — l'UNION que la fusion consomme (V2-56c). Déjà positionnés."""
+    if not sector_fact_id:
+        return []
     return conn.execute(
         """SELECT name, category, reason, source_url, verified_on,
                   ST_Y(geom) AS lat, ST_X(geom) AS lon, phone, website, locality,
                   name_local
            FROM editorial_picks
-           WHERE country_code = %s AND city_norm = %s AND category = %s
+           WHERE sector_fact_id = %s AND category = %s
              AND last_seen > now() - make_interval(days => %s)
            ORDER BY last_seen DESC""",
-        (country_code.upper(), city_norm, category, max_age_days),
+        (sector_fact_id, category, max_age_days),
     ).fetchall()
 
 
-def sector_editorial_count(conn, country_code: str, city_norm: str,
-                           max_age_days: int) -> int:
+def sector_editorial_count(conn, sector_fact_id: str | None, max_age_days: int) -> int:
     """Nombre de picks éditoriaux mémorisés (récents) du secteur, toutes catégories —
     sert à démasquer un marqueur de secteur ORPHELIN (V2-79 : marqueur sans pick)."""
+    if not sector_fact_id:
+        return 0
     row = conn.execute(
         """SELECT count(*) AS n FROM editorial_picks
-           WHERE country_code = %s AND city_norm = %s
+           WHERE sector_fact_id = %s
              AND last_seen > now() - make_interval(days => %s)""",
-        (country_code.upper(), city_norm, max_age_days)).fetchone()
+        (sector_fact_id, max_age_days)).fetchone()
     return int(row["n"] if isinstance(row, dict) else row[0])
 
 
-def sector_editorial_touched_now(conn, country_code: str, city_norm: str) -> int:
+def sector_editorial_touched_now(conn, sector_fact_id: str) -> int:
     """Picks du secteur écrits par la TRANSACTION COURANTE (`last_seen = now()`, et
     `now()` est figé au début de la transaction). C'est le compteur « persisted » de
     V2-79 : ce que la base a réellement reçu, pas ce que le code croit avoir écrit."""
     row = conn.execute(
         """SELECT count(*) AS n FROM editorial_picks
-           WHERE country_code = %s AND city_norm = %s AND last_seen = now()""",
-        (country_code.upper(), city_norm)).fetchone()
+           WHERE sector_fact_id = %s AND last_seen = now()""",
+        (sector_fact_id,)).fetchone()
     return int(row["n"] if isinstance(row, dict) else row[0])
 
 
@@ -758,6 +831,28 @@ def job_step(conn, job_id: str, step: str, state: dict) -> None:
         "UPDATE enrichment_jobs SET steps = steps || %s WHERE id = %s",
         (json.dumps({step: state}), job_id),
     )
+
+
+def job_record_timing(conn, job_id: str, report: dict) -> None:
+    """Durées réelles (V2-97, `enrich.steptime`) : `duration_s` posé dans CHAQUE étape de
+    `steps` (créée si l'étape n'avait rien écrit d'autre), et le résumé `timing`
+    `{total_s, attributed_s, unattributed_s}`. Les durées sont ADDITIONNÉES à celles déjà
+    enregistrées (reprises, traduction après le job) : un second rapport complète le
+    premier, il ne l'efface pas."""
+    row = conn.execute("SELECT steps FROM enrichment_jobs WHERE id = %s",
+                       (job_id,)).fetchone()
+    steps = dict((row["steps"] if row else None) or {})
+    for name, sec in (report.get("steps") or {}).items():
+        st = steps.get(name)
+        st = dict(st) if isinstance(st, dict) else {}
+        st["duration_s"] = round(float(st.get("duration_s") or 0) + sec, 2)
+        steps[name] = st
+    prev = steps.get("timing") if isinstance(steps.get("timing"), dict) else {}
+    timing = {k: round(float(prev.get(k) or 0) + float(report.get(k) or 0), 2)
+              for k in ("total_s", "attributed_s", "unattributed_s")}
+    steps["timing"] = timing
+    conn.execute("UPDATE enrichment_jobs SET steps = %s WHERE id = %s",
+                 (json.dumps(steps), job_id))
 
 
 def job_steps_and_costs(conn, job_id: str) -> tuple[dict, dict]:
