@@ -306,6 +306,18 @@ class Settings:
     judge_batch_size: int = int(os.getenv("CASAGUIDE_JUDGE_BATCH_SIZE", "15"))
     judge_max_tokens: int = int(os.getenv("CASAGUIDE_JUDGE_MAX_TOKENS", "4000"))
 
+    # V2-97b — appels IA INDÉPENDANTS (lots du juge, lots de traduction) envoyés en
+    # parallèle, au plus `ai_parallel` à la fois (1 = séquentiel, chemin d'avant V2-97b).
+    # Les fils ne font que l'appel ; les écritures restent dans le fil principal.
+    ai_parallel: int = int(os.getenv("CASAGUIDE_AI_PARALLEL", "4"))
+    # 429/529 : en PLUS des 2 essais du SDK Anthropic, attente (Retry-After, sinon
+    # backoff exponentiel plafonné) et nouveaux essais bornés (`enrich/parallel.py`).
+    ai_rate_limit_retries: int = int(os.getenv("CASAGUIDE_AI_RATE_LIMIT_RETRIES", "3"))
+    ai_rate_limit_backoff_s: float = float(
+        os.getenv("CASAGUIDE_AI_RATE_LIMIT_BACKOFF", "5"))
+    ai_rate_limit_max_wait_s: float = float(
+        os.getenv("CASAGUIDE_AI_RATE_LIMIT_MAX_WAIT", "60"))
+
     # Offre « Guide Voyageur » (V2-54) — anti-abus & cache. Une même adresse (point
     # géocodé à moins de `guest_cache_radius_m`) demandée à nouveau dans la fenêtre
     # `guest_cache_max_age_days` resert le guide existant (marge pure). Limites de

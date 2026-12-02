@@ -30,7 +30,7 @@ import httpx
 
 from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
                overpass, overture)
-from . import journal, sector, steptime
+from . import journal, parallel, sector, steptime
 from .sector_store import SectorMemory
 from .settings import settings
 
@@ -1666,16 +1666,23 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
             n += 1
         return n
 
+    jstats: dict = {}
+    defaulted: list[str] = []
     if pois and use_claude and ai is not None:
         try:
+            # V2-97b : `ask` ne fait QUE l'appel Claude (fils parallèles) — verdicts,
+            # coûts et journal s'écrivent ci-dessous, dans CE fil, sur `conn`.
             def ask(prompt: str):
                 return claude_enrich._ask_json(
                     ai, prompt, max_tokens=settings.judge_max_tokens)
             # V2-97 : le juge reçoit le LIBELLÉ du lieu, jamais la saisie brute.
             verdicts, attempts = judge.judge_pois(
                 {**prop, "city": _label(prop)}, pois, ask,
-                batch_size=settings.judge_batch_size)
-            verdicts, _defaulted = judge.finalize_verdicts(pois, verdicts)
+                batch_size=settings.judge_batch_size, limit=parallel.cap(),
+                stats=jstats)
+            # V2-97b : un lot en échec ne fait plus tomber le juge — ses fiches ont
+            # reçu le verdict par défaut (keep, confiance 0) après le rattrapage.
+            verdicts, defaulted = judge.finalize_verdicts(pois, verdicts)
             db.record_costs(conn, property_id, job_id, "anthropic", "judge", attempts)
             judge_cost = round(sum(a.get("cost_cts", 0.0) for a in attempts), 4)
             summary["cost_cts"] += judge_cost
@@ -1707,14 +1714,24 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
 
     summary["judge_approved"] = approved
     summary["judge_rejected"] = rejected
+    # V2-97b : ce qui s'est passé, dans `steps` ET dans le résumé.
+    jrun = {"batches": jstats.get("batches", 0),
+            "retry_batches": jstats.get("retry_batches", 0),
+            "failed_batches": jstats.get("failed_batches", 0),
+            "approved_by_default": len(defaulted),
+            "calls": jstats.get("calls", 0), "attempts": jstats.get("attempts", 0),
+            "parallel": jstats.get("parallel", parallel.cap())}
+    summary["judge"] = jrun
     db.job_step(conn, job_id, "judge",
                 {"ok": ok, "judged": len(pois), "approved": approved,
                  "rejected": rejected, "threshold": threshold,
-                 "cost_cts": round(judge_cost, 2)})
+                 "cost_cts": round(judge_cost, 2), **jrun})
     db.publish_property(conn, property_id)
     conn.commit()
     _progress(f"  ✓ juge : {approved} approuvé(s), {rejected} rejeté(s) "
-              f"(seuil {threshold}) — {judge_cost:.2f} ct ; guide publié")
+              f"(seuil {threshold}) — {judge_cost:.2f} ct ; {jrun['calls']} appel(s), "
+              f"{jrun['parallel']} en parallèle, {jrun['failed_batches']} lot(s) en "
+              f"échec, {jrun['approved_by_default']} par défaut ; guide publié")
 
 
 def _nominatim_job_cache(fn):

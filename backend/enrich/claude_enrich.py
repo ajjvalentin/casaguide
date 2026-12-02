@@ -17,6 +17,7 @@ import unicodedata
 
 import anthropic
 
+from . import parallel
 from .overpass import TOBACCO_LICENSED_COUNTRIES, haversine_m
 from .settings import settings
 
@@ -367,9 +368,10 @@ def _one_plain_call(client: anthropic.Anthropic, prompt: str,
                     max_tokens: int) -> tuple[str, dict, str | None]:
     """UN appel Claude sans outil → (texte, coût {units, cost_cts, web_searches:0},
     stop_reason). Pendant sans-web de `_one_web_call`."""
-    msg = client.messages.create(
+    # V2-97b : 429/529 → attente + nouvel essai borné (en plus des essais du SDK).
+    msg = parallel.with_rate_limit_retry(lambda: client.messages.create(
         model=settings.anthropic_model, max_tokens=max_tokens,
-        messages=[{"role": "user", "content": prompt}])
+        messages=[{"role": "user", "content": prompt}]))
     usage = msg.usage
     inp = getattr(usage, "input_tokens", 0) or 0
     out = getattr(usage, "output_tokens", 0) or 0

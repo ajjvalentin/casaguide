@@ -15,6 +15,8 @@ import logging
 from dataclasses import dataclass
 from typing import Callable
 
+from . import parallel
+
 log = logging.getLogger("casaguide.judge")
 
 _JUDGE_MAX_TOKENS = 4000            # sortie JSON d'un lot de verdicts
@@ -227,21 +229,44 @@ def _chunks(seq: list, size: int):
 def _judge_batches(prop: dict, pois: list[dict], zt: str, batch_size: int,
                    ask: Callable[[str], tuple[dict, dict]],
                    verdicts: dict[str, Verdict], attempts: list[dict],
-                   label: str = "lot") -> None:
-    """Juge `pois` par lots et met à jour `verdicts`/`attempts` en place."""
+                   label: str = "lot", limit: int = 1) -> tuple[int, int]:
+    """Juge `pois` par lots et met à jour `verdicts`/`attempts` en place. Renvoie
+    `(lots, lots en échec)`.
+
+    V2-97b — PARALLÈLE : les prompts sont construits ici, les appels `ask` partent au
+    plus `limit` à la fois (`enrich.parallel.run_all`), et les réponses sont consommées
+    DANS L'ORDRE DES LOTS, quel que soit leur ordre d'arrivée : verdicts et essais
+    identiques à l'exécution séquentielle. `ask` ne fait que l'appel (aucune écriture).
+
+    Un lot EN ÉCHEC (exception de `ask` : JSON illisible après son retry, erreur API)
+    n'emporte plus les autres (décision André, V2-97b) : ses POI restent sans verdict —
+    le passage de rattrapage puis le verdict par défaut s'en chargent — et les essais
+    PAYÉS qu'il porte (`ClaudeJSONError.attempts`) sont comptés comme les autres."""
     batches = list(_chunks(pois, batch_size))
-    for n, batch in enumerate(batches, 1):
-        log.info("· %s %d/%d (%d lieux)…", label, n, len(batches), len(batch))
-        data, meta = ask(build_prompt(prop, batch, zone_type=zt))
-        verdicts.update(parse_verdicts(data))
-        attempts.extend(meta.get("attempts")
-                        or [{"units": meta.get("units", 0),
-                             "cost_cts": meta.get("cost_cts", 0.0)}])
+    prompts = [build_prompt(prop, batch, zone_type=zt) for batch in batches]
+    log.info("· %s : %d lot(s) de ≤ %d lieux, %d en parallèle", label, len(batches),
+             batch_size, max(1, limit))
+    outcomes = parallel.run_all([(lambda p=p: ask(p)) for p in prompts], limit)
+    failed = 0
+    for n, (batch, out) in enumerate(zip(batches, outcomes), 1):
+        if out.ok:
+            data, meta = out.value
+            verdicts.update(parse_verdicts(data))
+            attempts.extend(meta.get("attempts")
+                            or [{"units": meta.get("units", 0),
+                                 "cost_cts": meta.get("cost_cts", 0.0)}])
+        else:
+            failed += 1
+            attempts.extend(getattr(out.error, "attempts", None) or [])
+            log.warning("· %s %d/%d (%d lieux) en échec : %s", label, n, len(batches),
+                        len(batch), out.error)
+    return len(batches), failed
 
 
 def judge_pois(prop: dict, pois: list[dict],
                ask: Callable[[str], tuple[dict, dict]], *,
-               batch_size: int = 15) -> tuple[dict[str, Verdict], list[dict]]:
+               batch_size: int = 15, limit: int = 1,
+               stats: dict | None = None) -> tuple[dict[str, Verdict], list[dict]]:
     """Juge les POI par lots. `ask(prompt) -> (data, meta)` est injecté (réel : appel
     Claude ; test : bouchon). Renvoie ({id: Verdict}, attempts) où `attempts` est la
     liste des coûts par essai à comptabiliser dans `api_costs`. Le signal rural/urbain
@@ -249,16 +274,31 @@ def judge_pois(prop: dict, pois: list[dict],
 
     V2-45 1ter §4 : un POI resté SANS verdict exploitable (échec de parsing du lot) est
     RE-SOUMIS une fois — en petits lots — AVANT le verdict par défaut (3 ratés sur 243
-    jugements cumulés). Le retry est BORNÉ à une passe (pas de boucle)."""
+    jugements cumulés). Le retry est BORNÉ à une passe (pas de boucle).
+
+    V2-97b : `limit` = appels simultanés au plus (1 = séquentiel). Un lot en échec ne
+    fait plus échouer le jugement : ses POI passent par ce même rattrapage. `stats`
+    (dict facultatif) reçoit `{batches, retry_batches, failed_batches, calls,
+    attempts, parallel}` — `calls` = requêtes envoyées (un lot = un appel logique),
+    `attempts` = essais FACTURÉS (régénérations JSON comprises, une ligne `api_costs`
+    chacun)."""
     zt = zone_hint(pois)
     verdicts: dict[str, Verdict] = {}
     attempts: list[dict] = []
-    _judge_batches(prop, pois, zt, batch_size, ask, verdicts, attempts)
+    n_batches, n_failed = _judge_batches(prop, pois, zt, batch_size, ask, verdicts,
+                                         attempts, limit=limit)
+    n_retry = 0
     missing = [p for p in pois if p["id"] not in verdicts]
     if missing:
         log.info("· retry : %d POI sans verdict re-soumis", len(missing))
-        _judge_batches(prop, missing, zt, batch_size, ask, verdicts, attempts,
-                       label="retry")
+        n_retry, f2 = _judge_batches(prop, missing, zt, batch_size, ask, verdicts,
+                                     attempts, label="retry", limit=limit)
+        n_failed += f2
+    if stats is not None:
+        stats.update({"batches": n_batches, "retry_batches": n_retry,
+                      "failed_batches": n_failed, "calls": n_batches + n_retry,
+                      "attempts": len(attempts),
+                      "parallel": max(1, limit)})
     return verdicts, attempts
 
 

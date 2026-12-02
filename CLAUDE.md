@@ -1410,6 +1410,18 @@ exposé, peer auth).
   et l'adresse ne sont JAMAIS réécrites. Durées : chaque étape porte `duration_s`
   (`enrich/steptime`, horloge monotone, temps exclusif), `steps.timing` = total + part non
   attribuée. Contrôle en lecture seule : `ops/sector_memory.py`.
+- **Juge et traduction en parallèle (V2-97b)** : `enrich/parallel.run_all` lance les appels
+  IA indépendants (lots du juge, lots langue × `translate_batch_size` de la traduction) au
+  plus `CASAGUIDE_AI_PARALLEL` (4) à la fois et rend les résultats DANS L'ORDRE DES TÂCHES
+  (résultat identique au séquentiel). **Les fils ne font QUE l'appel** : verdicts,
+  traductions, `api_costs` et journal s'écrivent ensuite dans le fil principal, sur SA
+  connexion — ne jamais passer `conn` à une tâche. Plafond 1 = boucle séquentielle dans le
+  fil appelant. **Un lot du juge en échec n'emporte plus les autres** (décision André
+  02/12) : ses fiches passent par le rattrapage puis le verdict par défaut (keep), et TOUS
+  les essais payés sont comptés ; `steps.judge` et `summary["judge"]` disent lots, lots en
+  échec, approuvées par défaut, appels, plafond. 429/529 : `parallel.with_rate_limit_retry`
+  (autour de `messages.create`, en plus des 2 essais du SDK). Couvert par
+  `tests/test_ai_parallel.py`.
 - **Rubrique chicha suspendue (V2-96)** : `CASAGUIDE_SHISHA_ENABLED` (défaut 0) est la
   SEULE source de vérité ; à 0, passe web coupée, catégorie `shisha` filtrée à la LECTURE
   partout (`api/repo.hidden_categories`, `refresh`, `reviews`), données intouchées, aucune

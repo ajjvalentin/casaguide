@@ -225,8 +225,16 @@ def generate_guest_guide(*, city: str, country_code: str,
     translation_error: str | None = None
     if do_translate:
         _t0 = time.monotonic()
-        missing_langs, translation_error = _translate_with_retry(property_id)
-        _record_translate_duration(summary.get("job_id"), time.monotonic() - _t0)
+        tr_out: dict = {}
+        missing_langs, translation_error = _translate_with_retry(property_id, tr_out)
+        _record_translate_duration(summary.get("job_id"), time.monotonic() - _t0,
+                                   tr_out)
+        # V2-97b : la traduction figure au RÉSUMÉ (durée, appels, plafond).
+        summary["translate"] = {"duration_s": round(time.monotonic() - _t0, 2),
+                                **{k: tr_out[k] for k in ("calls", "chunks", "parallel")
+                                   if k in tr_out}}
+        if tr_out.get("job_id"):
+            summary["translate"]["job_id"] = str(tr_out["job_id"])
 
     # V2-80 : ce qui manque côté santé/sécurité, mesuré sur les lieux PUBLIÉS.
     summary["vital_missing"] = _vital_missing(property_id)
@@ -237,13 +245,22 @@ def generate_guest_guide(*, city: str, country_code: str,
             "quality": quality}
 
 
-def _record_translate_duration(job_id: str | None, seconds: float) -> None:
+def _record_translate_duration(job_id: str | None, seconds: float,
+                               tr_summary: dict | None = None) -> None:
     """V2-97 (section 9) : la traduction tourne APRÈS le job de génération — sa durée
-    réelle rejoint pourtant `steps` du job (étape `translate`) et son total. Best-effort."""
+    réelle rejoint pourtant `steps` du job (étape `translate`) et son total. V2-97b : avec
+    le nombre d'appels et le plafond de parallélisme (aussi écrits dans le job de
+    traduction lui-même). Best-effort."""
     if not job_id:
         return
     try:
         with db.connect() as conn:
+            extra = {k: (tr_summary or {})[k] for k in ("calls", "chunks", "parallel")
+                     if k in (tr_summary or {})}
+            if (tr_summary or {}).get("job_id"):
+                extra["job_id"] = str(tr_summary["job_id"])
+            if extra:
+                db.job_step(conn, job_id, "translate", extra)
             db.job_record_timing(conn, job_id, {
                 "steps": {"translate": seconds}, "total_s": seconds,
                 "attributed_s": seconds, "unattributed_s": 0})
@@ -260,15 +277,19 @@ def _target_langs(property_id: str) -> list[str]:
     return [l for l in registry if l and l != source]
 
 
-def _translate_with_retry(property_id: str) -> tuple[list[str], str | None]:
+def _translate_with_retry(property_id: str,
+                          out: dict | None = None) -> tuple[list[str], str | None]:
     """Traduit le guide, avec UNE reprise avant publication (V2-57). Best-effort :
     ne lève jamais. Renvoie `(langues manquantes, dernière erreur)` — `missing` vide
-    et erreur None si tout est publié."""
+    et erreur None si tout est publié. `out` (facultatif) reçoit le résumé du dernier
+    passage réussi de `translate.run` (appels, plafond, job — V2-97b)."""
     target = _target_langs(property_id)
     last_error: str | None = None
     for attempt in (1, 2):
         try:
-            translate.run(property_id)
+            res = translate.run(property_id)
+            if out is not None and isinstance(res, dict):
+                out.update(res)
             break
         except Exception as exc:  # noqa: BLE001 — jamais bloquant
             last_error = f"{type(exc).__name__}: {exc}"

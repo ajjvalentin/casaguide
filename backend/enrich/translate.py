@@ -32,10 +32,11 @@ import copy
 import json
 import logging
 import re
+import time
 
 import anthropic
 
-from . import db
+from . import db, parallel
 from .settings import settings
 
 log = logging.getLogger("casaguide.translate")
@@ -182,6 +183,7 @@ class ClaudeTranslator:
         result: dict[str, str] = {}
         units = 0
         cost = 0.0
+        calls = 0
         keys = list(texts)
         for chunk_keys in _chunked(keys, settings.translate_batch_size):
             chunk = {k: texts[k] for k in chunk_keys}
@@ -189,9 +191,10 @@ class ClaudeTranslator:
             result.update(got)
             units += m["units"]
             cost += m["cost_cts"]
+            calls += m.get("calls", 0)
         result = {k: v for k, v in result.items()
                   if k in texts and isinstance(v, str) and v.strip()}
-        return result, {"units": units, "cost_cts": round(cost, 4)}
+        return result, {"units": units, "cost_cts": round(cost, 4), "calls": calls}
 
     def _translate_chunk(self, chunk: dict[str, str], target_lang: str,
                          source_lang: str) -> tuple[dict[str, str], dict]:
@@ -202,15 +205,17 @@ class ClaudeTranslator:
             got, meta = self._one_call(chunk, target_lang, source_lang)
         except Exception as exc:  # noqa: BLE001 — un lot ne fait jamais tomber la langue
             log.warning("Traduction %s : lot en échec (%s) — ignoré", target_lang, exc)
-            return {}, {"units": 0, "cost_cts": 0.0}
+            return {}, {"units": 0, "cost_cts": 0.0, "calls": 1}
+        meta = {**meta, "calls": 1}
         missing = {k: v for k, v in chunk.items() if k not in got}
         if missing and len(missing) < len(chunk):        # progrès → re-tenter le reste
             try:
                 got2, m2 = self._one_call(missing, target_lang, source_lang)
                 got.update(got2)
                 meta = {"units": meta["units"] + m2["units"],
-                        "cost_cts": meta["cost_cts"] + m2["cost_cts"]}
+                        "cost_cts": meta["cost_cts"] + m2["cost_cts"], "calls": 2}
             except Exception as exc:  # noqa: BLE001
+                meta = {**meta, "calls": 2}
                 log.warning("Traduction %s : re-tentative du lot en échec (%s)",
                             target_lang, exc)
         return got, meta
@@ -223,10 +228,11 @@ class ClaudeTranslator:
             src=_LANG_NAMES.get(source_lang, source_lang),
             dst=_LANG_NAMES.get(target_lang, target_lang),
             payload=json.dumps(texts, ensure_ascii=False, indent=1))
-        msg = self.client.messages.create(
+        # V2-97b : 429/529 → attente + nouvel essai borné (en plus des essais du SDK).
+        msg = parallel.with_rate_limit_retry(lambda: self.client.messages.create(
             model=settings.translate_model,
             max_tokens=settings.translate_max_tokens,
-            messages=[{"role": "user", "content": prompt}])
+            messages=[{"role": "user", "content": prompt}]), label="Traduction")
         raw = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
         raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = _parse_translations(raw)
@@ -263,6 +269,7 @@ def run(property_id: str, *, target_langs: list[str] | None = None,
         langs = [l for l in (target_langs or fallback)
                  if l and l != source_lang]
 
+        t0 = time.monotonic()
         if job_id is None:
             job_id = db.job_start(conn, property_id, "translate")
         else:
@@ -279,14 +286,39 @@ def run(property_id: str, *, target_langs: list[str] | None = None,
             sections = db.translatable_sections(conn, property_id)
             pois = db.translatable_pois(conn, property_id)
 
+            # V2-97b — TROIS TEMPS. (1) Préparation, dans CE fil : pour chaque langue, le
+            # manquant/périmé (lectures seules). (2) Appels : chaque langue est découpée
+            # en lots de `translate_batch_size` segments (le découpage même de
+            # `ClaudeTranslator`, désormais fait ici) et TOUS les lots de TOUTES les
+            # langues partent au plus `ai_parallel` à la fois ; les fils ne font QUE
+            # l'appel. (3) Écritures, dans CE fil, langue par langue, dans l'ordre.
+            plans = {lang: _plan_lang(conn, lang, sections, pois) for lang in langs}
+            tasks, owners = [], []
+            for lang in langs:
+                for chunk in _chunked(list(plans[lang]["batch"]),
+                                      settings.translate_batch_size):
+                    texts = {k: plans[lang]["batch"][k] for k in chunk}
+                    tasks.append(lambda t=texts, l=lang: translator.translate(
+                        t, target_lang=l, source_lang=source_lang))
+                    owners.append(lang)
+            cap = parallel.cap()
+            outcomes = parallel.run_all(tasks, cap)
+            by_lang: dict[str, list] = {lang: [] for lang in langs}
+            for lang, out in zip(owners, outcomes):
+                by_lang[lang].append(out)
+            summary["chunks"] = len(tasks)
+            summary["calls"] = sum((o.value[1].get("calls", 1) if o.ok else 1)
+                                   for o in outcomes)
+            summary["parallel"] = cap
+
             # GRANULARITÉ DE L'ÉCHEC (V2-70) : chaque langue est indépendante — une langue
             # en échec ne fait plus tout tomber (fin de l'all-or-nothing). Les langues
             # RÉUSSIES sont livrées ; une langue fautive est simplement omise de la publication.
             published: list[str] = []
             for lang in langs:
                 try:
-                    n = _translate_lang(conn, property_id, job_id, lang, source_lang,
-                                        sections, pois, translator, summary)
+                    n = _write_lang(conn, property_id, job_id, lang, plans[lang],
+                                    by_lang[lang], summary)
                     conn.commit()
                     summary["langs"][lang] = n
                     published.append(lang)
@@ -295,6 +327,17 @@ def run(property_id: str, *, target_langs: list[str] | None = None,
                     summary["langs"][lang] = f"failed: {type(exc).__name__}"
                     log.warning("Traduction %s (logement %s) en échec : %s",
                                 lang, property_id, exc)
+
+            # V2-97b (mesure) : la traduction a SON job — sa durée, ses appels et le
+            # plafond utilisé y sont écrits (`steps.translate`, `steps.timing`).
+            elapsed = round(time.monotonic() - t0, 2)
+            summary["duration_s"] = elapsed
+            db.job_step(conn, job_id, "translate", {
+                "langs": len(langs), "chunks": summary["chunks"],
+                "calls": summary["calls"], "parallel": cap})
+            db.job_record_timing(conn, job_id, {
+                "steps": {"translate": elapsed}, "total_s": elapsed,
+                "attributed_s": elapsed, "unattributed_s": 0})
 
             if published:
                 # Publie les langues LIVRÉES (libellés fixes + name_i18n du seed localisés
@@ -318,14 +361,17 @@ def run(property_id: str, *, target_langs: list[str] | None = None,
     return summary
 
 
-def _translate_lang(conn, property_id, job_id, lang, source_lang,
-                    sections, pois, translator, summary) -> int:
-    """Traduit vers `lang` uniquement le manquant/périmé. Retourne le nombre
-    d'éléments (sections + POI) (re)traduits."""
+def _plan_lang(conn, lang, sections, pois) -> dict:
+    """Ce qu'il faut (re)traduire vers `lang` : uniquement le manquant/périmé (LECTURES
+    seules — V2-97b). Les traductions dont la source n'a plus de texte sont NOTÉES pour
+    suppression ; la suppression se fait à l'écriture de la langue (même transaction
+    qu'avant : une langue en échec ne supprime rien)."""
     batch: dict[str, str] = {}
     keymap: dict[str, tuple] = {}     # clé opaque -> ("section"/"poi", id, ref)
     pending_sections: dict[str, dict] = {}   # section_id -> {schema, content, body_md}
-    pending_pois: set[str] = set()
+    pending_pois: list[str] = []
+    drop_sections: list[str] = []
+    drop_pois: list[str] = []
     counter = 0
 
     def _add(text: str, target: tuple) -> None:
@@ -345,7 +391,7 @@ def _translate_lang(conn, property_id, job_id, lang, source_lang,
                                       sec.get("body_md"), sec.get("title_override"))
         if not texts:
             if row is not None:
-                db.delete_section_translation(conn, sid, lang)  # texte retiré
+                drop_sections.append(sid)                  # texte retiré
             continue
         pending_sections[sid] = {"schema": schema, "content": sec.get("content") or {},
                                  "body_md": sec.get("body_md")}
@@ -361,39 +407,65 @@ def _translate_lang(conn, property_id, job_id, lang, source_lang,
                   if isinstance(poi.get(k), str) and poi.get(k).strip()}
         if not fields:
             if row is not None:
-                db.delete_poi_translation(conn, pid, lang)
+                drop_pois.append(pid)
             continue
-        pending_pois.add(pid)
+        if pid not in pending_pois:
+            pending_pois.append(pid)
         for ref, text in fields.items():
             _add(text, ("poi", pid, ref))
 
-    if not batch:
+    return {"batch": batch, "keymap": keymap, "sections": pending_sections,
+            "pois": pending_pois, "drop_sections": drop_sections, "drop_pois": drop_pois}
+
+
+def _write_lang(conn, property_id, job_id, lang, plan: dict, outcomes: list,
+                summary: dict) -> int:
+    """Écrit la langue `lang` (fil principal, V2-97b) à partir des réponses de ses lots.
+    Un lot qui a LEVÉ fait échouer la langue entière, comme avant (le traducteur levait
+    pour toute la langue) : rien n'est écrit pour elle. Coût : UNE ligne `api_costs` par
+    langue, somme de ses lots — comme avant. Retourne le nombre d'éléments traduits."""
+    for out in outcomes:
+        if not out.ok:
+            raise out.error
+    for sid in plan["drop_sections"]:
+        db.delete_section_translation(conn, sid, lang)
+    for pid in plan["drop_pois"]:
+        db.delete_poi_translation(conn, pid, lang)
+    if not plan["batch"]:
         return 0
 
-    translations, meta = translator.translate(
-        batch, target_lang=lang, source_lang=source_lang)
-    db.record_cost(conn, property_id, job_id, "anthropic", "translate",
-                   meta["units"], meta["cost_cts"])
-    summary["cost_cts"] += meta["cost_cts"]
+    translations: dict[str, str] = {}
+    units, cost = 0, 0.0
+    for out in outcomes:
+        got, meta = out.value
+        translations.update(got)
+        units += meta["units"]
+        cost += meta["cost_cts"]
+    cost = round(cost, 4)
+    db.record_cost(conn, property_id, job_id, "anthropic", "translate", units, cost)
+    summary["cost_cts"] += cost
 
     # Regroupe les segments traduits par section / POI
-    sec_tr: dict[str, dict] = {sid: {} for sid in pending_sections}
-    poi_tr: dict[str, dict] = {pid: {} for pid in pending_pois}
+    keymap = plan["keymap"]
+    sec_tr: dict[str, dict] = {sid: {} for sid in plan["sections"]}
+    poi_tr: dict[str, dict] = {pid: {} for pid in plan["pois"]}
     for key, translated in translations.items():
+        if key not in keymap:
+            continue
         kind, oid, ref = keymap[key]
         (sec_tr if kind == "section" else poi_tr)[oid][ref] = translated
 
-    for sid, meta_sec in pending_sections.items():
+    for sid, meta_sec in plan["sections"].items():
         content2, body2, title2 = apply_section_texts(
             meta_sec["schema"], meta_sec["content"], meta_sec["body_md"],
             sec_tr[sid])
         db.upsert_section_translation(conn, sid, lang, content2, body2, title2)
 
-    for pid in pending_pois:
+    for pid in plan["pois"]:
         tr = poi_tr[pid]
         db.upsert_poi_translation(conn, pid, lang,
                                   tr.get("description_md"), tr.get("owner_comment"))
 
-    n = len(pending_sections) + len(pending_pois)
+    n = len(plan["sections"]) + len(plan["pois"])
     summary["translated"] += n
     return n
