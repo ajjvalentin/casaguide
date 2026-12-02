@@ -1399,7 +1399,7 @@ exposé, peer auth).
   RÉGLEMENTAIRES (urgences, tri, bruit) = pays + commune OFFICIELLE normalisée (géocodage
   inverse UNE fois par génération, étape `place` ; échec → saisie normalisée, noté) ; tous
   les autres = pays + PROXIMITÉ — le fait porte son point de collecte et la densité d'alors,
-  un guide reprend le plus proche dans `sector.share_radius_m(densité)` (réglages
+  un guide reprend le plus proche VALABLE dans `sector.share_radius_m(densité)` (réglages
   `CASAGUIDE_SECTOR_SHARE_*` : 5 km × √(700/N) borné [1 ; 5] km, < 60 → 10 km, inconnue →
   5 km). La densité est mesurée TÔT (étape `sector`, avant les passes web). Les passes ne
   connaissent plus de clé : `SectorMemory.get/put` (`enrich/sector_store.py`) ; une collecte
@@ -1410,6 +1410,16 @@ exposé, peer auth).
   et l'adresse ne sont JAMAIS réécrites. Durées : chaque étape porte `duration_s`
   (`enrich/steptime`, horloge monotone, temps exclusif), `steps.timing` = total + part non
   attribuée. Contrôle en lecture seule : `ops/sector_memory.py`.
+  **V2-97c — un fait VALABLE plutôt qu'un fait plus proche** : `SectorMemory.decide`
+  parcourt les faits géographiques du rayon du plus proche au plus lointain et retient le
+  PREMIER que `sector.memory_decision` accepte (à distance égale, le plus récent) ; aucun →
+  décision du plus proche (motif, contenu pour la fusion) et `put` met à jour CETTE ligne ;
+  `--refresh-sector` force la collecte sur le plus proche. Aucune condition d'âge ou de
+  version en SQL (`db.find_facts_near` rend tout le rayon). Un fait périmé qui n'est jamais
+  le plus proche valable n'est ni lu ni réécrit ni supprimé (inerte) ; `steps.<passe>.
+  passed_over` nomme les faits plus proches écartés. `ops/sector_memory.py` appelle la même
+  décision (`pipeline.reputed_decision` pour la sélection éditoriale). Réglementaires
+  (clé commune) inchangés. `memory_decision(schema_v=None)` = sans version (activités).
 - **Juge et traduction en parallèle (V2-97b)** : `enrich/parallel.run_all` lance les appels
   IA indépendants (lots du juge, lots langue × `translate_batch_size` de la traduction) au
   plus `CASAGUIDE_AI_PARALLEL` (4) à la fois et rend les résultats DANS L'ORDRE DES TÂCHES

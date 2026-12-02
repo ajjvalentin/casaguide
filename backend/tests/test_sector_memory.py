@@ -8,6 +8,7 @@ sur la génération, durées par étape, rejeu des migrations.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import uuid
@@ -354,7 +355,10 @@ def test_every_job_step_has_a_duration_and_the_sum_matches(zenia):
     assert total == pytest.approx(timing["attributed_s"], abs=0.05 * len(steps))
     assert timing["attributed_s"] + timing["unattributed_s"] == \
         pytest.approx(timing["total_s"], abs=0.02)
-    assert r["timing"]["total_s"] == timing["total_s"]
+    # Deux lectures d'horloge (job enregistré AVANT le commit, résumé après), arrondies au
+    # centième : égalité à un centième près (V2-97c — l'égalité stricte tombait sur une
+    # frontière d'arrondi, 0,07 / 0,08).
+    assert r["timing"]["total_s"] == pytest.approx(timing["total_s"], abs=0.02)
     for name in ("place", "sector", "overpass", "overture", "harvest", "judge"):
         assert name in steps, name
 
@@ -479,3 +483,205 @@ def test_stale_or_old_version_memory_in_radius_is_refreshed_merged_same_row(zeni
     assert {"Old Sitter", "Canguros Costa"} <= names
     acts = {a["activity"] for a in rows[ac]["content"]["activities"]}
     assert {"Pétanque", "Surf"} <= acts
+
+
+# ── V2-97c : préférer un fait VALABLE à un fait plus proche ──────────────────
+#
+# Production, 2/12 (calle de los Pinos, La Zenia) : marchés et livraison recollectés
+# (`why=version`) alors qu'une mémoire valable du 30/11 existait dans le rayon — seul le
+# PLUS PROCHE était regardé. Désormais : le plus proche que `memory_decision` accepte.
+
+_M_PER_DEG_LAT = 111_195.0
+
+
+def _north(point, metres):
+    """Point à `metres` au nord de `point`."""
+    return (point[0] + metres / _M_PER_DEG_LAT, point[1])
+
+
+def _decide_market(c, m, refresh=False):
+    return m.decide(c, "markets", max_age_days=settings.market_max_age_days,
+                    schema_v=1, refresh=refresh)
+
+
+def test_stale_at_50m_and_valid_at_400m_reads_the_valid_one(clean):
+    too_old = settings.market_max_age_days + 10
+    with psycopg.connect(settings.db_dsn, row_factory=dict_row) as c:
+        stale = sector_mem.seed(c, "ES", "markets", {"v": 1, "tag": "stale"},
+                                *_north(ZENIA_1, 50), days_old=too_old)
+        valid = sector_mem.seed(c, "ES", "markets", {"v": 1, "tag": "valid"},
+                                *_north(ZENIA_1, 400), days_old=3)
+        m = _mem(ZENIA_1)
+        dec = _decide_market(c, m)
+        assert dec.use and dec.reason == "memory" and dec.age_days == 3
+        assert dec.content["tag"] == "valid"
+        assert m.used["markets"] == valid                    # la fiche retient CELUI-LÀ
+        note = m.note("markets")
+        assert 395 <= note["memory_m"] <= 405
+        assert note["passed_over"] == [{"m": 50, "why": "stale"}]
+        assert stale not in m.used.values()
+        c.rollback()
+
+
+def test_two_valid_facts_the_nearest_wins(clean):
+    with psycopg.connect(settings.db_dsn, row_factory=dict_row) as c:
+        near_ = sector_mem.seed(c, "ES", "markets", {"v": 1, "tag": "near"},
+                                *_north(ZENIA_1, 300), days_old=10)
+        sector_mem.seed(c, "ES", "markets", {"v": 1, "tag": "far"},
+                        *_north(ZENIA_1, 900), days_old=1)   # plus récent, plus loin
+        m = _mem(ZENIA_1)
+        dec = _decide_market(c, m)
+        assert dec.use and dec.content["tag"] == "near" and m.used["markets"] == near_
+        assert "passed_over" not in m.note("markets")
+        c.rollback()
+
+
+def test_equal_distance_the_most_recent_valid_wins(clean):
+    with psycopg.connect(settings.db_dsn, row_factory=dict_row) as c:
+        p = _north(ZENIA_1, 423)
+        sector_mem.seed(c, "ES", "markets", {"v": 1, "tag": "older"}, *p, days_old=9)
+        newer = sector_mem.seed(c, "ES", "markets", {"v": 1, "tag": "newer"}, *p,
+                                days_old=2)
+        m = _mem(ZENIA_1)
+        assert _decide_market(c, m).content["tag"] == "newer"
+        assert m.used["markets"] == newer
+        c.rollback()
+
+
+def test_no_valid_fact_collects_and_merges_into_the_nearest_row(clean):
+    too_old = settings.market_max_age_days + 10
+    with psycopg.connect(settings.db_dsn, row_factory=dict_row) as c:
+        nearest = sector_mem.seed(c, "ES", "markets",
+                                  {"v": 0, "markets": [{"name": "Viejo"}]},
+                                  *_north(ZENIA_1, 80), days_old=1)
+        farther = sector_mem.seed(c, "ES", "markets", {"v": 1, "markets": []},
+                                  *_north(ZENIA_1, 600), days_old=too_old)
+        m = _mem(ZENIA_1)
+        dec = _decide_market(c, m)
+        assert not dec.use and dec.reason == "version"       # motif du PLUS PROCHE
+        assert dec.content["markets"] == [{"name": "Viejo"}]  # porté pour la fusion
+        assert "passed_over" not in m.note("markets")
+        merged = {"v": 1, "markets": sector.merge_items(dec.content["markets"],
+                                                        [{"name": "Nuevo"}])}
+        assert m.put(c, "markets", merged, "t") == nearest   # MÊME ligne
+        assert sector_mem.count(c, "ES", "markets") == 2     # aucune 3e ligne
+        rows = {str(r["id"]): r["content"] for r in c.execute(
+            "SELECT id, content FROM area_facts WHERE fact_type='markets'")}
+        assert {x["name"] for x in rows[nearest]["markets"]} == {"Viejo", "Nuevo"}
+        assert rows[farther] == {"v": 1, "markets": []}      # intact
+        c.rollback()
+
+
+def test_old_version_near_and_valid_farther_reads_the_valid_one(clean):
+    with psycopg.connect(settings.db_dsn, row_factory=dict_row) as c:
+        sector_mem.seed(c, "ES", "food_delivery", {"v": 0, "tag": "old"},
+                        *_north(ZENIA_1, 30), days_old=0)
+        valid = sector_mem.seed(c, "ES", "food_delivery", {"v": 1, "tag": "ok"},
+                                *_north(ZENIA_1, 700), days_old=2)
+        m = _mem(ZENIA_1)
+        dec = m.decide(c, "food_delivery",
+                       max_age_days=settings.food_delivery_max_age_days, schema_v=1)
+        assert dec.use and dec.content["tag"] == "ok" and m.used["food_delivery"] == valid
+        assert m.note("food_delivery")["passed_over"] == [{"m": 30, "why": "version"}]
+        c.rollback()
+
+
+def test_refresh_sector_still_forces_a_collection_on_the_nearest(clean):
+    with psycopg.connect(settings.db_dsn, row_factory=dict_row) as c:
+        nearest = sector_mem.seed(c, "ES", "markets", {"v": 0}, *_north(ZENIA_1, 50))
+        sector_mem.seed(c, "ES", "markets", {"v": 1}, *_north(ZENIA_1, 400))
+        m = _mem(ZENIA_1)
+        dec = _decide_market(c, m, refresh=True)
+        assert not dec.use and dec.reason == "forced"
+        assert m.used["markets"] == nearest
+        c.rollback()
+
+
+def test_regulatory_facts_keep_their_commune_key(clean):
+    """Les faits réglementaires (clé commune, une référence) ne sont pas concernés : un
+    fait du même type posé à un POINT voisin, même valable, n'est jamais regardé."""
+    with psycopg.connect(settings.db_dsn, row_factory=dict_row) as c:
+        ref = sector_mem.seed_commune(c, "ES", "Orihuela", "waste_rules", {"s": "ref"},
+                                      days_old=200)
+        sector_mem.seed(c, "ES", "waste_rules", {"s": "point"}, *ZENIA_1, days_old=1)
+        m = _mem(ZENIA_2)
+        dec = m.decide(c, "waste_rules", max_age_days=180, schema_v=None)
+        assert not dec.use and dec.reason == "stale" and dec.content == {"s": "ref"}
+        assert m.used["waste_rules"] == ref
+        assert m.note("waste_rules") == {"key": "commune", "commune": "orihuela"}
+        c.rollback()
+
+
+def _seed_real_case(c):
+    """Le cas réel du 2/12 : cinq faits « markets » dans le rayon — le plus proche (0 à
+    100 m) d'ancienne version, deux trop vieux entre les deux, deux valables à 423 m."""
+    too_old = settings.market_max_age_days + 10
+    ids = {
+        "old_version": sector_mem.seed(c, "ES", "markets", {"v": 0, "markets": []},
+                                       *_north(ZENIA_1, 60), days_old=1, density=726),
+        "stale_200": sector_mem.seed(c, "ES", "markets", {"v": 1, "markets": []},
+                                     *_north(ZENIA_1, 200), days_old=too_old),
+        "stale_300": sector_mem.seed(c, "ES", "markets", {"v": 1, "markets": []},
+                                     *_north(ZENIA_1, 300), days_old=too_old),
+        "valid_older": sector_mem.seed(c, "ES", "markets", {"v": 1, "markets": []},
+                                       *_north(ZENIA_1, 423), days_old=5, density=726),
+        "valid": sector_mem.seed(c, "ES", "markets", {"v": 1, "markets": []},
+                                 *_north(ZENIA_1, 423), days_old=2, density=726),
+        "fd_old": sector_mem.seed(c, "ES", "food_delivery",
+                                  {"v": 0, "platforms": []}, *_north(ZENIA_1, 40)),
+        "fd_valid": sector_mem.seed(c, "ES", "food_delivery",
+                                    {"v": 1, "platforms": [], "tag": "30/11"},
+                                    *_north(ZENIA_1, 423), days_old=2),
+    }
+    return ids
+
+
+def test_real_case_2_12_memory_at_423m_no_call(zenia):
+    p1, _ = zenia
+    with psycopg.connect(settings.db_dsn, row_factory=dict_row) as c:
+        ids = _seed_real_case(c)
+        c.commit()
+        before = {str(r["id"]): (r["fetched_at"], r["content"]) for r in c.execute(
+            "SELECT id, fetched_at, content FROM area_facts WHERE country_code='ES' "
+            "AND fact_type IN ('markets','food_delivery')")}
+    with httpx.Client(transport=httpx.MockTransport(_mock_handler)) as http:
+        r = pipeline.run(p1, use_claude=True, trigger="guest", http_client=http,
+                         only_categories={"restaurant"}, anthropic_client=FakeAnthropic())
+    with db.connect() as c:
+        st, costs = db.job_steps_and_costs(c, r["job_id"])
+        after = {str(r["id"]): (r["fetched_at"], r["content"]) for r in c.execute(
+            "SELECT id, fetched_at, content FROM area_facts WHERE country_code='ES' "
+            "AND fact_type IN ('markets','food_delivery')")}
+        kept = c.execute("SELECT area_fact_ids FROM properties WHERE id=%s",
+                         (p1,)).fetchone()["area_fact_ids"]
+    # Mémoire reprise à 423 m, aucun appel payé.
+    assert st["markets"]["source"] == "memory", st["markets"]
+    assert 420 <= st["markets"]["memory_m"] <= 426
+    assert [p["why"] for p in st["markets"]["passed_over"]] == \
+        ["version", "stale", "stale"]
+    assert st["food_delivery"]["source"] == "memory", st["food_delivery"]
+    assert "markets" not in costs and "food_delivery" not in costs, costs
+    # La fiche retient les faits valables (le plus récent à égalité de distance).
+    assert kept["markets"] == ids["valid"]
+    assert kept["food_delivery"] == ids["fd_valid"]
+    # Les faits périmés du rayon : ni lus, ni réécrits, ni supprimés.
+    assert after == before
+
+
+def test_ops_sector_memory_shows_the_same_decision_on_the_real_case(clean):
+    with psycopg.connect(settings.db_dsn, row_factory=dict_row) as c:
+        _seed_real_case(c)
+        c.commit()
+    root = Path(__file__).resolve().parents[2]
+    out = subprocess.run(
+        [sys.executable, str(root / "ops" / "sector_memory.py"), str(ZENIA_1[0]),
+         str(ZENIA_1[1]), "ES", "--commune", "Orihuela", "--density", "726",
+         "--no-network", "--dsn", settings.db_dsn],
+        check=True, capture_output=True, text=True).stdout
+    lines = {ln.split()[0]: ln for ln in out.splitlines() if ln and ln[0].islower()}
+    mk = lines["markets"]
+    head, passed = mk.split(";")
+    assert "mémoire" in head and re.search(r"42\d m", head) and " 2 j" in head
+    assert "version à 60 m" in passed and passed.count("périmé à") == 2
+    fd = lines["food_delivery"]
+    assert "mémoire" in fd and re.search(r"42\d m", fd) and "version à 40 m" in fd

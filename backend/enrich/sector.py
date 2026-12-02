@@ -64,7 +64,7 @@ class MemoryDecision:
 
 
 def memory_decision(fact: dict | None, age_days: int | None, *, max_age_days: int,
-                    schema_v: int, refresh: bool = False) -> MemoryDecision:
+                    schema_v: int | None, refresh: bool = False) -> MemoryDecision:
     """Décide si la mémoire du secteur est CONSOMMABLE. PURE (aucune E/S) — le fait et son
     âge sont lus par l'appelant, la règle vit ici et NULLE PART AILLEURS.
 
@@ -72,7 +72,9 @@ def memory_decision(fact: dict | None, age_days: int | None, *, max_age_days: in
       · `absent`  — rien en mémoire ;
       · `forced`  — `--refresh-sector` (recette, ou signalement d'une info périmée) ;
       · `stale`   — plus vieille que le délai propre à cette nature d'information ;
-      · `version` — écrite par un schéma/prompt périmé (le piège V2-73b / V2-77f).
+      · `version` — écrite par un schéma/prompt périmé (le piège V2-73b / V2-77f) ;
+                    `schema_v=None` : nature sans version (activités, réglementaire —
+                    l'âge seul décide).
 
     Dans TOUS les cas de refus, `content` porte quand même la mémoire existante : la
     collecte fraîche doit FUSIONNER avec elle, jamais l'écraser (invariant V2-56c).
@@ -81,7 +83,7 @@ def memory_decision(fact: dict | None, age_days: int | None, *, max_age_days: in
         return MemoryDecision(False, None, "absent")
     if refresh:
         return MemoryDecision(False, age_days, "forced", fact)
-    if fact.get("v") != schema_v:
+    if schema_v is not None and fact.get("v") != schema_v:
         return MemoryDecision(False, age_days, "version", fact)
     if age_days is None or age_days > max_age_days:
         return MemoryDecision(False, age_days, "stale", fact)

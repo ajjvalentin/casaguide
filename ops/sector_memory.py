@@ -4,7 +4,9 @@
 Pour un point (lat, lon, pays) ou une fiche (`--property`), affiche : la commune officielle
 et le libellé, la densité et le RAYON DE PARTAGE, puis, par type de fait, la décision que
 prendrait la génération — mémoire retrouvée (distance, âge, version) ou collecte fraîche
-(et pourquoi : absent, périmé, version).
+(et pourquoi : absent, périmé, version). V2-97c : c'est la décision de la génération
+elle-même (`SectorMemory.decide`) — le plus proche fait VALABLE du rayon, et les faits
+plus proches écartés sont nommés.
 
 **Aucune écriture** (transaction en lecture seule). **Aucun appel payant** : ni IA, ni web.
 Réseau gratuit seulement, et seulement si demandé ou nécessaire :
@@ -53,8 +55,22 @@ def _last_density(conn, pid: str) -> int | None:
     return int(row["d"]) if row and row["d"] not in (None, "") else None
 
 
-def decide(conn, mem, rules: dict, sector, db) -> list[dict]:
-    """Une ligne par type de fait : ce que la génération ferait (PURE hors lectures)."""
+_WHY = {"absent": "absent", "forced": "forcé", "empty": "marqueur sans pick (orphelin)",
+        "stale": "périmé", "version": "version"}
+
+
+def _why(dec, row, max_age, schema_v) -> str:
+    if dec.reason == "version":
+        return f"version {(row['content'] or {}).get('v')}≠{schema_v}"
+    if dec.reason == "stale":
+        return f"périmé {dec.age_days} j > {max_age} j"
+    return _WHY.get(dec.reason, dec.reason)
+
+
+def decide(conn, mem, rules: dict, sector, pipeline) -> list[dict]:
+    """Une ligne par type de fait : ce que la génération ferait. V2-97c : la MÊME
+    décision que la génération (`SectorMemory.decide`, et `pipeline.reputed_decision`
+    pour la sélection éditoriale) — aucune règle recopiée ici."""
     out = []
     for ft, (max_age, schema_v) in sorted(rules.items()):
         regulatory = sector.is_regulatory(ft)
@@ -62,25 +78,28 @@ def decide(conn, mem, rules: dict, sector, db) -> list[dict]:
             out.append({"fact_type": ft, "nature": "commune", "action": "?",
                         "why": "commune inconnue"})
             continue
-        row = mem.find(conn, ft)
-        line = {"fact_type": ft, "nature": "commune" if regulatory else "proximité"}
-        if row is None:
-            line.update(action="collecte", why="absent")
+        if ft == pipeline.REPUTED_FACT_TYPE:
+            dec = pipeline.reputed_decision(conn, mem)
         else:
-            content, age = row["content"] or {}, row["age_days"]
-            line.update(id=str(row["id"])[:8], age_days=age, v=content.get("v"),
-                        dist_m=row.get("dist_m"))
-            if schema_v is not None and content.get("v") != schema_v:
-                line.update(action="collecte", why=f"version {content.get('v')}≠{schema_v}"
-                            " (fusion, même ligne)")
-            elif age > max_age:
-                line.update(action="collecte", why=f"périmé {age} j > {max_age} j"
-                            " (fusion, même ligne)")
-            elif ft == "reputed_sorties" and db.sector_editorial_count(
-                    conn, str(row["id"]), max_age) == 0:
-                line.update(action="collecte", why="marqueur sans pick (orphelin)")
-            else:
-                line.update(action="mémoire", why=f"≤ {max_age} j")
+            dec = mem.decide(conn, ft, max_age_days=max_age, schema_v=schema_v)
+        row = mem._found.get(ft)
+        line = {"fact_type": ft, "nature": "commune" if regulatory else "proximité"}
+        if row is not None:
+            content = row["content"] or {}
+            line.update(id=str(row["id"])[:8], age_days=row["age_days"],
+                        v=content.get("v"), dist_m=row.get("dist_m"))
+        if dec.use:
+            why = f"≤ {max_age} j"
+        else:
+            why = _why(dec, row, max_age, schema_v)
+            if row is not None and dec.reason != "empty":
+                why += " (fusion, même ligne)"
+        passed = mem.passed_over(ft)
+        if passed:
+            why += " ; écarté(s) plus proche(s) : " + ", ".join(
+                f"{_WHY.get(p['why'], p['why'])} à {p['dist_m']} m ({p['age_days']} j)"
+                for p in passed)
+        line.update(action="mémoire" if dec.use else "collecte", why=why)
         out.append(line)
     return out
 
@@ -101,7 +120,7 @@ def main() -> int:
     ap.add_argument("--dsn", default=None, help="DSN PostgreSQL (défaut : CASAGUIDE_DB)")
     args = ap.parse_args()
     opsenv.load_env(args.env_file)
-    from enrich import db, geocode, overpass, pipeline, sector  # noqa: PLC0415
+    from enrich import geocode, overpass, pipeline, sector  # noqa: PLC0415
     from enrich.sector_store import SectorMemory  # noqa: PLC0415
 
     dsn = args.dsn or os.getenv("CASAGUIDE_DB", "postgresql:///casaguide")
@@ -151,7 +170,7 @@ def main() -> int:
         print(f"   densité {density if density is not None else 'inconnue'}"
               f"{' (' + density_src + ')' if density_src else ''} → rayon de partage "
               f"{mem.radius_m} m\n")
-        rows = decide(conn, mem, pipeline.sector_fact_rules(), sector, db)
+        rows = decide(conn, mem, pipeline.sector_fact_rules(), sector, pipeline)
         conn.rollback()
     print(f"{'fait':24} {'clé':9} {'décision':9} {'dist.':>7} {'âge':>5} {'v':>3}  "
           f"{'id':8}  motif")

@@ -202,23 +202,26 @@ def upsert_pois(conn, property_id: str, category: str, pois: list[dict]) -> int:
 # Deux clés, selon la NATURE du fait (`enrich/sector.is_regulatory`) :
 #   · réglementaire → (pays, commune officielle normalisée), UNE référence par clé
 #     (index unique partiel `ux_area_facts_commune`) ;
-#   · géographique  → (pays, type) + PROXIMITÉ du point de collecte (`geom`), le plus
-#     proche dans le rayon de partage du guide.
+#   · géographique  → (pays, type) + PROXIMITÉ du point de collecte (`geom`) : le plus
+#     proche que `sector.memory_decision` ACCEPTE dans le rayon de partage du guide
+#     (V2-97c — le choix est fait par `SectorMemory.decide`, pas en SQL).
 # Les doublons hérités (`superseded_at`) ne sont jamais lus.
 
 _FACT_COLS = """id, content, admin_area, density, commune_norm,
                 EXTRACT(EPOCH FROM (now() - fetched_at))::bigint / 86400 AS age_days"""
 
 
-def find_fact_near(conn, country_code: str, fact_type: str, lat: float, lon: float,
-                   radius_m: float) -> dict | None:
-    """Fait GÉOGRAPHIQUE le plus proche du point dans `radius_m` (même pays, même type),
-    à égalité le plus récent. `{id, content, age_days, dist_m, …}` ou None. Un fait sans
-    point (hérité sans correspondance) n'est jamais retrouvé ; un point INCONNU ne
-    retrouve rien."""
+def find_facts_near(conn, country_code: str, fact_type: str, lat: float, lon: float,
+                    radius_m: float) -> list[dict]:
+    """TOUS les faits GÉOGRAPHIQUES du rayon (même pays, même type), du plus proche au plus
+    lointain, à égalité de distance le plus récent d'abord. `[{id, content, age_days,
+    dist_m, …}]`. AUCUN filtre d'âge ni de version ici (V2-97c) : c'est
+    `sector.memory_decision` qui dit lequel est consommable, et nulle part ailleurs. Un
+    fait sans point (hérité sans correspondance) n'est jamais retrouvé ; un point INCONNU
+    ne retrouve rien."""
     if lat is None or lon is None:
-        return None
-    row = conn.execute(
+        return []
+    rows = conn.execute(
         f"""SELECT {_FACT_COLS},
                    ST_Distance(geom::geography,
                                ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography)
@@ -229,16 +232,23 @@ def find_fact_near(conn, country_code: str, fact_type: str, lat: float, lon: flo
                AND ST_DWithin(geom::geography,
                               ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography,
                               %(r)s)
-             ORDER BY dist_m, fetched_at DESC, id
-             LIMIT 1""",
+             ORDER BY dist_m, fetched_at DESC, id""",
         {"cc": country_code.upper(), "ft": fact_type, "lat": lat, "lon": lon,
-         "r": radius_m}).fetchone()
-    if row is None:
-        return None
-    out = dict(row)
-    out["age_days"] = int(out["age_days"])
-    out["dist_m"] = int(round(float(out["dist_m"])))
+         "r": radius_m}).fetchall()
+    out = []
+    for row in rows:
+        d = dict(row)
+        d["age_days"] = int(d["age_days"])
+        d["dist_m"] = int(round(float(d["dist_m"])))
+        out.append(d)
     return out
+
+
+def find_fact_near(conn, country_code: str, fact_type: str, lat: float, lon: float,
+                   radius_m: float) -> dict | None:
+    """Le fait GÉOGRAPHIQUE le plus proche du rayon (valable ou non), ou None."""
+    rows = find_facts_near(conn, country_code, fact_type, lat, lon, radius_m)
+    return rows[0] if rows else None
 
 
 def find_fact_commune(conn, country_code: str, commune_norm: str,

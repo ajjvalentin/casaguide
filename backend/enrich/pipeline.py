@@ -278,9 +278,8 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
     # coûte proportionnellement à ce qu'elle APPREND, et RIEN quand elle n'apprend rien.
     fact_type = claude_enrich.SERVICE_RULES_FACT_PREFIX + code
     mem = _mem(conn, prop)
-    memo, age = mem.get(conn, fact_type)
-    dec = sector.memory_decision(
-        memo, age, max_age_days=settings.service_complete_max_age_days,
+    dec = mem.decide(
+        conn, fact_type, max_age_days=settings.service_complete_max_age_days,
         schema_v=claude_enrich.SERVICE_RULES_SCHEMA_V, refresh=refresh_sector)
     known = (dec.content or {}).get("by_name") or {} if dec.use else {}
     todo = [p for p in pois
@@ -355,11 +354,11 @@ def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
     # chaque guide repayait 21 ct. La DÉCOUVERTE est mutualisée ; le géocodage, le plafond
     # et les distances restent propres au logement (ils dépendent de SON point).
     mem = _mem(conn, prop, origin)
-    memo, age = mem.get(conn, claude_enrich.RENTAL_WEB_FACT_TYPE)
-    dec = sector.memory_decision(memo, age,
-                                 max_age_days=settings.rental_web_max_age_days,
-                                 schema_v=claude_enrich.RENTAL_WEB_SCHEMA_V,
-                                 refresh=refresh_sector)
+    dec = mem.decide(conn, claude_enrich.RENTAL_WEB_FACT_TYPE,
+                     max_age_days=settings.rental_web_max_age_days,
+                     schema_v=claude_enrich.RENTAL_WEB_SCHEMA_V,
+                     refresh=refresh_sector)
+    age = dec.age_days
     today = _dt.date.today().isoformat()
     spent = 0.0
     if dec.use:
@@ -445,6 +444,21 @@ _EDITORIAL_MAX_DIST_M = claude_enrich.MARKET_MAX_DIST_M   # 25 km
 # corriger le prompt resterait sans effet là où la mémoire est pleine (leçon V2-73b/V2-77f).
 REPUTED_SCHEMA_V = 2   # V2-81 : cible calibrée sur la densité + vocabulaire de destination
 REPUTED_FACT_TYPE = "reputed_sorties"
+
+
+def reputed_decision(conn, mem: SectorMemory, refresh: bool = False):
+    """Décision de la sélection éditoriale — partagée par la génération et
+    `ops/sector_memory.py` (V2-97c). Le marqueur le plus proche VALABLE du rayon
+    (`mem.decide`) ; s'il n'a aucun pick mémorisé (marqueur orphelin hérité, V2-79), ce
+    n'est pas une mémoire : `empty`, on re-collecte."""
+    dec = mem.decide(conn, REPUTED_FACT_TYPE, max_age_days=settings.reputed_max_age_days,
+                     schema_v=REPUTED_SCHEMA_V, refresh=refresh)
+    if dec.use and db.sector_editorial_count(
+            conn, mem.used.get(REPUTED_FACT_TYPE), settings.reputed_max_age_days) == 0:
+        dec = sector.MemoryDecision(False, dec.age_days, "empty", dec.content)
+    return dec
+
+
 # Fraîcheur des faits RÉGLEMENTAIRES (urgences, tri, bruit) : la règle historique
 # (`area_facts_fresh`, 180 j, sans version) — V2-97 ne touche ni aux délais ni aux versions.
 _REGULATORY_MAX_AGE_DAYS = 180
@@ -483,12 +497,10 @@ def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
     # V2-97 : le secteur est un LIEU — le marqueur le plus proche dans le rayon de partage,
     # et ses picks lui sont rattachés (`editorial_picks.sector_fact_id`).
     mem = _mem(conn, prop, origin)
-    marker, age = mem.get(conn, REPUTED_FACT_TYPE)
+    dec = reputed_decision(conn, mem, refresh_sector)
+    age = dec.age_days
     sector_id = mem.used.get(REPUTED_FACT_TYPE)
     summary["_editorial_sector"] = sector_id
-    dec = sector.memory_decision(marker, age,
-                                 max_age_days=settings.reputed_max_age_days,
-                                 schema_v=REPUTED_SCHEMA_V, refresh=refresh_sector)
     # V2-79 — AUTO-GUÉRISON des marqueurs orphelins. Avant V2-79, le marqueur était posé
     # AVANT le placement des picks : un secteur dont aucun pick n'était placé (Altea,
     # Jávea) se verrouillait 21 jours sur une mémoire VIDE. Un marqueur sans aucun pick
@@ -496,9 +508,6 @@ def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
     # Depuis V2-79 le marqueur n'est plus posé sans pick persisté (même transaction) —
     # ce cas ne vise que l'héritage.
     city_norm = mem.place["commune_norm"]
-    if dec.use and db.sector_editorial_count(
-            conn, sector_id, settings.reputed_max_age_days) == 0:
-        dec = sector.MemoryDecision(False, dec.age_days, "empty", dec.content)
     # V2-78c — LE MARQUEUR FAIT FOI, SEUL. Une seconde condition exigeait aussi des picks
     # en `editorial_picks` : un secteur au marqueur frais mais SANS pick mémorisé (0 lieu
     # trouvé, ou aucun positionnable) retombait dans l'appel web… avec une décision
@@ -1247,9 +1256,8 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
         with conn.transaction():
             # MÉMOIRE DE SECTEUR (V2-78) : fraîcheur + version + fusion, une seule règle
             # pour toutes les passes (`enrich/sector.py`).
-            memo, age = mem.get(conn, fact_type)
-            dec = sector.memory_decision(memo, age, max_age_days=max_age_days,
-                                         schema_v=schema_v, refresh=refresh_sector)
+            dec = mem.decide(conn, fact_type, max_age_days=max_age_days,
+                             schema_v=schema_v, refresh=refresh_sector)
             spent = 0.0
             if not dec.use:
                 fresh, meta = fetch(_label(prop), cc, ai)
@@ -1428,9 +1436,9 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
     mem = _mem(conn, prop, origin)
     try:
         with conn.transaction():
-            memo, age = mem.get(conn, claude_enrich.LOCAL_COMMERCE_FACT_TYPE)
-            dec = sector.memory_decision(
-                memo, age, max_age_days=settings.local_commerce_max_age_days,
+            dec = mem.decide(
+                conn, claude_enrich.LOCAL_COMMERCE_FACT_TYPE,
+                max_age_days=settings.local_commerce_max_age_days,
                 schema_v=claude_enrich.LOCAL_COMMERCE_SCHEMA_V, refresh=refresh_sector)
             spent = 0.0
             if not dec.use:
@@ -2238,9 +2246,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # reste de l'enrichissement est déjà acquis) — « rejeté sans
                 # écriture », doctrine du prompt intacte (« N'invente jamais »).
                 steptime.begin("food_delivery")
-                fd_memo, fd_age = mem.get(conn, claude_enrich.FOOD_DELIVERY_FACT_TYPE)
-                fd_dec = sector.memory_decision(
-                    fd_memo, fd_age, max_age_days=settings.food_delivery_max_age_days,
+                fd_dec = mem.decide(
+                    conn, claude_enrich.FOOD_DELIVERY_FACT_TYPE,
+                    max_age_days=settings.food_delivery_max_age_days,
                     schema_v=claude_enrich.FOOD_DELIVERY_SCHEMA_V, refresh=refresh_sector)
                 if not fd_dec.use:
                     try:
@@ -2408,9 +2416,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 steptime.end("service_complete")
                 steptime.begin("babysitter")
                 if prop["lat"] is not None:
-                    bs_memo, bs_age = mem.get(conn, claude_enrich.BABYSITTER_FACT_TYPE)
-                    bs_dec = sector.memory_decision(
-                        bs_memo, bs_age,
+                    bs_dec = mem.decide(
+                        conn, claude_enrich.BABYSITTER_FACT_TYPE,
                         max_age_days=settings.babysitter_max_age_days,
                         schema_v=claude_enrich.BABYSITTER_SCHEMA_V,
                         refresh=refresh_sector)
@@ -2449,7 +2456,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                              meta["cost_cts"] if not bs_dec.use else None),
                                          **mem.note(claude_enrich.BABYSITTER_FACT_TYPE)})
                         _progress(f"  ✓ baby-sitting : {created} créé(s) "
-                                  + (f"— mémoire du secteur (âge {bs_age} j)"
+                                  + (f"— mémoire du secteur (âge {bs_dec.age_days} j)"
                                      if bs_dec.use else f"— {meta['cost_cts']:.2f} ct"))
                     except Exception as bs_exc:  # noqa: BLE001 — best-effort
                         log.warning("Baby-sitting (%s) non résolu : %s",
@@ -2473,9 +2480,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 steptime.begin("markets")
                 try:
                     with conn.transaction():
-                        mk_memo, mk_age = mem.get(conn, claude_enrich.MARKET_FACT_TYPE)
-                        mk_dec = sector.memory_decision(
-                            mk_memo, mk_age, max_age_days=settings.market_max_age_days,
+                        mk_dec = mem.decide(
+                            conn, claude_enrich.MARKET_FACT_TYPE,
+                            max_age_days=settings.market_max_age_days,
                             schema_v=claude_enrich.MARKET_SCHEMA_V,
                             refresh=refresh_sector)
                         if not mk_dec.use:
@@ -2579,11 +2586,15 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # `_backfill_activity_positions`) ; V2-97 : retrouvée par la proximité, et
                 # une collecte fraîche FUSIONNE avec le fait retrouvé (la mémoire
                 # s'enrichit, ne se vide pas).
-                ac_memo, ac_age = mem.get(conn, claude_enrich.ACTIVITIES_FACT_TYPE)
-                ac_fresh = (ac_memo is not None
-                            and ac_age <= settings.activities_max_age_days)
-                if not ac_fresh:
-                    ac_why = "absent" if ac_memo is None else "stale"
+                # V2-97c : la règle (âge seul, `schema_v=None`) est celle de
+                # `memory_decision`, et le fait retenu le plus proche VALABLE du rayon.
+                ac_dec = mem.decide(conn, claude_enrich.ACTIVITIES_FACT_TYPE,
+                                    max_age_days=settings.activities_max_age_days,
+                                    schema_v=None)
+                # (`--refresh-sector` n'a jamais forcé les activités : inchangé.)
+                ac_memo, ac_age = ac_dec.content, ac_dec.age_days
+                if not ac_dec.use:
+                    ac_why = ac_dec.reason
                     try:
                         with conn.transaction():
                             act, meta = claude_enrich.fetch_activities(

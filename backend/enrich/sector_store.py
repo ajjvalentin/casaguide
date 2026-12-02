@@ -5,12 +5,25 @@ Le pipeline ne connaît plus de clé : il demande `mem.get(conn, fact_type)` et 
 `mem.put(conn, fact_type, contenu)`. La nature du fait (`sector.is_regulatory`) choisit
 la clé — commune officielle, ou proximité du point dans le rayon de partage du guide.
 
-`put` met à jour LE fait retrouvé par `get` (le plus proche dans le rayon, même périmé)
-— la fusion des contenus (`merge_items`) reste à l'appelant, comme avant — sinon en crée
-un au point du guide. Chaque fait lu ou écrit est noté dans `used` ({type: id}) : la
-fiche les garde (`properties.area_fact_ids`) et l'affichage les lit tels quels.
+V2-97c — PRÉFÉRER UN FAIT VALABLE À UN FAIT PLUS PROCHE. `decide` parcourt les faits
+géographiques du rayon du plus proche au plus lointain et retient le PREMIER que
+`sector.memory_decision` accepte (à distance égale, le plus récent). S'il n'y en a aucun,
+la décision est celle du plus proche (motif stale/version/forced, son contenu porté pour
+la fusion) et `put` met à jour CETTE ligne. Avant V2-97c, seul le plus proche était
+regardé : un fait d'ancienne version à 50 m masquait un fait valable à 423 m (La Zenia,
+2/12 — marchés et livraison repayés). La règle (âge, version, forçage) reste dans
+`memory_decision` : aucun filtre recopié en SQL ni ici.
 
-La doctrine de consommation (`sector.memory_decision`) est INCHANGÉE.
+Un fait périmé du rayon qui n'est jamais le plus proche valable n'est ni lu ni écrit : il
+reste en base, intact, sans effet — jusqu'au jour où plus aucun fait valable ne le
+devance ET qu'il est le plus proche ; une collecte fraîche le met alors à jour (fusion).
+
+`put` met à jour LE fait retenu par `decide`/`get` — la fusion des contenus
+(`merge_items`) reste à l'appelant, comme avant — sinon en crée un au point du guide.
+Chaque fait lu ou écrit est noté dans `used` ({type: id}) : la fiche les garde
+(`properties.area_fact_ids`) et l'affichage les lit tels quels.
+
+Les faits RÉGLEMENTAIRES (une seule référence par commune) ne sont pas concernés.
 """
 from __future__ import annotations
 
@@ -30,6 +43,7 @@ class SectorMemory:
         self.place = place
         self.place_source = place_source
         self._found: dict[str, dict | None] = {}
+        self._passed: dict[str, list[dict]] = {}   # plus proches refusés (V2-97c)
         self.used: dict[str, str] = {}
 
     # ── Lecture ─────────────────────────────────────────────────────────────
@@ -41,9 +55,43 @@ class SectorMemory:
             row = db.find_fact_near(conn, self.country_code, fact_type,
                                     self.lat, self.lon, self.radius_m)
         self._found[fact_type] = row
+        self._passed.pop(fact_type, None)
         if row is not None:
             self.used[fact_type] = str(row["id"])
         return row
+
+    def decide(self, conn, fact_type: str, *, max_age_days: int, schema_v: int | None,
+               refresh: bool = False) -> sector.MemoryDecision:
+        """Décision de mémoire d'une passe (V2-97c). Géographique : le plus proche fait du
+        rayon que `memory_decision` ACCEPTE ; aucun → la décision du plus proche (son
+        contenu, pour la fusion, et c'est lui que `put` mettra à jour) ; `refresh` →
+        collecte forcée sur le plus proche. Réglementaire : la référence de la commune."""
+        def judge(row):
+            return sector.memory_decision(
+                row["content"] if row else None, row["age_days"] if row else None,
+                max_age_days=max_age_days, schema_v=schema_v, refresh=refresh)
+
+        if sector.is_regulatory(fact_type):
+            return judge(self.find(conn, fact_type))
+        rows = db.find_facts_near(conn, self.country_code, fact_type,
+                                  self.lat, self.lon, self.radius_m)
+        chosen, dec, passed = None, None, []
+        if not refresh:
+            for row in rows:
+                d = judge(row)
+                if d.use:
+                    chosen, dec = row, d
+                    break
+                passed.append({"id": str(row["id"]), "dist_m": row["dist_m"],
+                               "age_days": row["age_days"], "why": d.reason})
+        if chosen is None:
+            chosen = rows[0] if rows else None
+            dec, passed = judge(chosen), []
+        self._found[fact_type] = chosen
+        self._passed[fact_type] = passed
+        if chosen is not None:
+            self.used[fact_type] = str(chosen["id"])
+        return dec
 
     def get(self, conn, fact_type: str) -> tuple[dict | None, int | None]:
         """`(contenu, âge en jours)` — même contrat que l'ancien `get_area_fact_with_age`."""
@@ -104,7 +152,16 @@ class SectorMemory:
         out: dict = {"key": "near", "radius_m": self.radius_m}
         if row is not None and row.get("dist_m") is not None:
             out["memory_m"] = row["dist_m"]
+        passed = self._passed.get(fact_type)
+        if passed:
+            # V2-97c : des faits plus proches ont été écartés (périmés / ancienne version)
+            # au profit d'un fait valable plus loin — on le DIT.
+            out["passed_over"] = [{"m": p["dist_m"], "why": p["why"]} for p in passed]
         return out
+
+    def passed_over(self, fact_type: str) -> list[dict]:
+        """Faits plus proches écartés par la dernière `decide` de ce type (V2-97c)."""
+        return list(self._passed.get(fact_type) or [])
 
     def describe(self) -> dict:
         return {"commune": self.place["commune"],
