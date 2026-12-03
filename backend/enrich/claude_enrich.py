@@ -395,9 +395,13 @@ def _one_web_call(client: anthropic.Anthropic, prompt: str, tool: dict,
     inp = out = searches = 0
     final = None
     for _ in range(_MAX_WEB_SEARCH_TURNS):
-        msg = client.messages.create(
-            model=settings.anthropic_model, max_tokens=max_tokens,
-            messages=messages, tools=[tool])
+        # V2-100 : 429/529 → attente + nouvel essai borné, PAR TOUR (un 429 n'est pas
+        # facturé ; les tours déjà payés d'une boucle `pause_turn` ne sont jamais rejoués).
+        msg = parallel.with_rate_limit_retry(
+            lambda: client.messages.create(
+                model=settings.anthropic_model, max_tokens=max_tokens,
+                messages=messages, tools=[tool]),
+            label="web_search")
         usage = msg.usage
         inp += getattr(usage, "input_tokens", 0) or 0
         out += getattr(usage, "output_tokens", 0) or 0

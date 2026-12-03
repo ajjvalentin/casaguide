@@ -27,6 +27,8 @@ Les faits RÉGLEMENTAIRES (une seule référence par commune) ne sont pas concer
 """
 from __future__ import annotations
 
+import contextlib
+
 from enrich import db, sector
 from enrich.settings import settings
 
@@ -107,6 +109,19 @@ class SectorMemory:
             return db.get_fact_content(conn, fid)
         content, _age = self.get(conn, fact_type)
         return content
+
+    @contextlib.contextmanager
+    def preview(self):
+        """Décisions SANS trace (V2-100) : le lancement anticipé des collectes web prend la
+        décision que chaque passe prendra à sa place, sans toucher à ce que la passe lira
+        (fait retenu, faits écartés, `used`) — tout est rétabli à la sortie du bloc."""
+        found, passed, used = dict(self._found), dict(self._passed), dict(self.used)
+        try:
+            yield self
+        finally:
+            self._found.clear(); self._found.update(found)
+            self._passed.clear(); self._passed.update(passed)
+            self.used.clear(); self.used.update(used)
 
     # ── Écriture ────────────────────────────────────────────────────────────
     def put(self, conn, fact_type: str, content: dict, source: str) -> str:

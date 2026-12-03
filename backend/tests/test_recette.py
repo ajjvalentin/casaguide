@@ -61,7 +61,8 @@ def db():
             c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
-def _seed(dsn: str, *, judge_failed: int = 0, refresh_failed: int = 0) -> None:
+def _seed(dsn: str, *, judge_failed: int = 0, refresh_failed: int = 0,
+          web_ahead: bool = False) -> None:
     guest = uuid.uuid4()
     steps = {
         "timing": {"total_s": 412.5},
@@ -73,6 +74,11 @@ def _seed(dsn: str, *, judge_failed: int = 0, refresh_failed: int = 0) -> None:
         "judge": {"duration_s": 40.0, "batches": 6, "failed_batches": judge_failed,
                   "approved_by_default": 8 * judge_failed},
     }
+    if web_ahead:   # V2-100 : collectes anticipées
+        steps["reputed_sorties"]["call_s"] = 58.4
+        steps["activities"]["call_s"] = 40.2
+        steps["web_ahead"] = {"parallel": 4, "launched": ["reputed_sorties", "activities"],
+                              "waited_s": 31.6, "unconsumed": [], "duration_s": 0.3}
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute("INSERT INTO enrichment_jobs VALUES (%s, %s, 'guest', 'done', %s, NULL,"
                   " now() - interval '2 hours', now() - interval '1 hour')",
@@ -551,3 +557,20 @@ def test_place_memory_check_reports_pick_translations(world):
     assert "coups de cœur traduits en mémoire 3 (2 picks ; ancienne version 1)" in text
     assert "coups de cœur repris 264 / envoyés 0 ; mémorisés 0" in text
     assert not any("mémoire" in a.lower() or "cœur" in a.lower() for a in alerts)
+
+
+def test_guest_generation_shows_web_collect_call_and_step_times(world):
+    """V2-100 : la recette dit, par collecte, la durée de l'appel (dans son fil) et le
+    temps passé par le fil principal dans l'étape — ce qui reste séquentiel."""
+    _seed(world.db, web_ahead=True)
+    text, alerts = world.report()
+    assert "collectes web : 4 à la fois, 2 lancée(s) d'avance, attente 32 s" in text
+    assert ("collecte (appel / étape) : reputed_sorties 58/61 s, activities 40/12 s"
+            in text)
+    assert alerts == []
+
+
+def test_guest_generation_without_web_ahead_is_unchanged(world):
+    _seed(world.db)
+    text, _alerts = world.report()
+    assert "collectes web" not in text and "collecte (appel" not in text

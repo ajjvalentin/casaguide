@@ -867,6 +867,20 @@ def job_step(conn, job_id: str, step: str, state: dict) -> None:
     )
 
 
+def job_step_merge(conn, job_id: str, step: str, fields: dict) -> None:
+    """Complète l'étape `step` de `fields` sans effacer ce qu'elle porte (V2-100 : `call_s`
+    des collectes web, posé au solde de fin de job). Étape absente → créée."""
+    conn.execute(
+        """UPDATE enrichment_jobs
+              SET steps = steps || jsonb_build_object(
+                  %s::text,
+                  CASE WHEN jsonb_typeof(steps -> %s::text) = 'object'
+                       THEN steps -> %s::text ELSE '{}'::jsonb END || %s::jsonb)
+            WHERE id = %s""",
+        (step, step, step, json.dumps(fields), job_id),
+    )
+
+
 def job_record_timing(conn, job_id: str, report: dict) -> None:
     """Durées réelles (V2-97, `enrich.steptime`) : `duration_s` posé dans CHAQUE étape de
     `steps` (créée si l'étape n'avait rien écrit d'autre), et le résumé `timing`

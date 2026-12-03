@@ -1451,7 +1451,12 @@ exposé, peer auth).
   les essais payés sont comptés ; `steps.judge` et `summary["judge"]` disent lots, lots en
   échec, approuvées par défaut, appels, plafond. 429/529 : `parallel.with_rate_limit_retry`
   (autour de `messages.create`, en plus des 2 essais du SDK). Couvert par
-  `tests/test_ai_parallel.py`.
+  `tests/test_ai_parallel.py`. V2-100 (`enrich/web_ahead.py`) : les appels des collectes
+  web partent dès la fin de l'étape `sector` (`local_commerces` dès la fin de la moisson),
+  au plus `CASAGUIDE_WEB_PARALLEL` (4 ; 1 = chemin d'avant), et chaque étape les consomme
+  à sa place via `pipeline._web_call` — mêmes décisions de mémoire, écritures dans le fil
+  principal, appel non consommé soldé dans `api_costs` (`steps.web_ahead`, `call_s` par
+  collecte) ; couvert par `tests/test_web_ahead.py`.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

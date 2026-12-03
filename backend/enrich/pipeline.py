@@ -30,7 +30,7 @@ import httpx
 
 from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
                overpass, overture)
-from . import content_rules, journal, parallel, place_memory, sector, steptime
+from . import content_rules, journal, parallel, place_memory, sector, steptime, web_ahead
 from .sector_store import SectorMemory
 from .settings import settings
 
@@ -366,8 +366,8 @@ def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
         meta = {"cost_cts": 0.0}
     else:
       try:
-        renters, meta = claude_enrich.fetch_rentals(
-            _label(prop), prop["country_code"], ai, today=today)
+        renters, meta = _web_call(prop, "rental_web", claude_enrich.fetch_rentals,
+                                  _label(prop), prop["country_code"], ai, today=today)
         renters = sector.merge_items((dec.content or {}).get("renters"), renters)
         mem.put(conn, claude_enrich.RENTAL_WEB_FACT_TYPE,
                 {"renters": renters, "v": claude_enrich.RENTAL_WEB_SCHEMA_V},
@@ -535,7 +535,8 @@ def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
     density, density_src = _sorties_density(pool, overture_by_code, origin)
     target = settings.reputed_target(density)
     try:
-        places, meta = claude_enrich.fetch_reputed_places(
+        places, meta = _web_call(
+            prop, REPUTED_FACT_TYPE, claude_enrich.fetch_reputed_places,
             _label(prop), prop["country_code"], ai, today=today,
             lang=prop.get("default_lang") or "fr", target=target)
     except Exception as exc:  # noqa: BLE001 — best-effort (web/parse)
@@ -1272,7 +1273,7 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
                              schema_v=schema_v, refresh=refresh_sector)
             spent = 0.0
             if not dec.use:
-                fresh, meta = fetch(_label(prop), cc, ai)
+                fresh, meta = _web_call(prop, step_name, fetch, _label(prop), cc, ai)
                 # INVARIANT V2-78/V2-56c : la mémoire s'ENRICHIT, ne se VIDE pas — ce que
                 # la collecte du jour n'a pas rendu survit (le web est capricieux).
                 fresh[fact_type][items_key] = sector.merge_items(
@@ -1454,7 +1455,9 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                 schema_v=claude_enrich.LOCAL_COMMERCE_SCHEMA_V, refresh=refresh_sector)
             spent = 0.0
             if not dec.use:
-                fact, meta = claude_enrich.fetch_local_commerces(
+                fact, meta = _web_call(
+                    prop, claude_enrich.LOCAL_COMMERCE_FACT_TYPE,
+                    claude_enrich.fetch_local_commerces,
                     _label(prop), cc, ai, lang=prop.get("default_lang") or "fr")
                 ft = claude_enrich.LOCAL_COMMERCE_FACT_TYPE
                 fact[ft]["commerces"] = sector.merge_items(
@@ -1759,6 +1762,185 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
               f"échec, {jrun['approved_by_default']} par défaut ; guide publié")
 
 
+# ── V2-100 : collectes web ANTICIPÉES (`enrich/web_ahead.py`) ──────────────────
+#
+# Chaque collecte garde, À SA PLACE, sa décision de mémoire, son `try`, sa fusion, ses
+# écritures. Seul change le moment où l'appel PART : `_launch_web_ahead` (fin de la phase
+# `sector`) et `_launch_local_commerces_ahead` (fin de la moisson) reprennent les MÊMES
+# conditions d'entrée et la MÊME décision de mémoire (sans trace : `mem.preview`), et
+# lancent en arrière-plan l'appel de chaque collecte qui DOIT appeler. À sa place, l'étape
+# appelle `_web_call` : le résultat anticipé si l'appel est parti avec les MÊMES arguments,
+# sinon l'appel comme avant. Ce qui a été lancé et jamais consommé est soldé par
+# `_settle_web_ahead` (coût dans `api_costs`, `steps.web_ahead.unconsumed`).
+
+def _web_key(fetch, args: tuple, kwargs: dict) -> tuple:
+    """Clé d'arguments d'un appel de collecte : la fonction, ses arguments positionnels
+    (le client IA y figure, comparé par identité) et nommés."""
+    return (fetch, args, tuple(sorted(kwargs.items())))
+
+
+def _web_call(prop: dict, name: str, fetch, *args, **kwargs):
+    """Appel `fetch(*args, **kwargs)` de la collecte `name` — ou le résultat de l'appel
+    anticipé identique (attendu s'il tourne ; son exception relevée ICI, dans le `try` de
+    l'étape). Hors exécution (pas de `_web_ahead`) : l'appel direct."""
+    return web_ahead.take(prop.get("_web_ahead"), name, _web_key(fetch, args, kwargs),
+                          lambda: fetch(*args, **kwargs))
+
+
+def _web_job(name: str, fetch, *args, **kwargs) -> tuple:
+    """(collecte, clé, appel) pour `WebAhead.launch` — l'appel NE fait QUE `fetch` : aucune
+    connexion, aucune écriture, ni `mem`, ni `summary`, ni horloge, ni cache partagé."""
+    return (name, _web_key(fetch, args, kwargs), lambda: fetch(*args, **kwargs))
+
+
+def _launch_web_ahead(conn, prop: dict, ai, summary: dict, wanted_codes: set,
+                      overture_by_code: dict, origin: tuple,
+                      refresh_sector: bool) -> list[str]:
+    """Lancement anticipé (fin de la phase `sector`) : pour chaque collecte, les conditions
+    d'entrée et la décision de mémoire de SON étape, prises sans trace ; un appel part
+    seulement pour une collecte qui appellerait aujourd'hui. `local_commerces` (besoin
+    connu après la moisson) et `tobacco_shops` (dépend des fiches moissonnées) n'en sont
+    pas : voir `_launch_local_commerces_ahead` / séquentiel."""
+    ahead: web_ahead.WebAhead | None = prop.get("_web_ahead")
+    if ahead is None or not ahead.enabled or ai is None:
+        return []
+    ce, st = claude_enrich, settings
+    mem = prop["_mem"]
+    cc = prop["country_code"]
+    label = _label(prop)
+    lang = prop.get("default_lang") or "fr"
+    today = _dt.date.today().isoformat()
+    jobs = []
+
+    def must_call(fact_type, max_age, schema_v, refresh=refresh_sector) -> bool:
+        return not mem.decide(conn, fact_type, max_age_days=max_age, schema_v=schema_v,
+                              refresh=refresh).use
+
+    with mem.preview():
+        # Sélection éditoriale (boucle de moisson, 1re catégorie « sorties » demandée).
+        if (prop.get("guest_guide") and wanted_codes & set(ce.EDITORIAL_SORTIES)
+                and "_editorial_picks" not in summary
+                and not reputed_decision(conn, mem, refresh_sector).use):
+            density, _src = _sorties_density(summary.get("_sorties_pool") or [],
+                                             overture_by_code, origin)
+            jobs.append(_web_job(REPUTED_FACT_TYPE, ce.fetch_reputed_places, label, cc, ai,
+                                 today=today, lang=lang,
+                                 target=st.reputed_target(density)))
+        # Loueurs (boucle de moisson, catégorie `rental`).
+        if "rental" in wanted_codes and must_call(ce.RENTAL_WEB_FACT_TYPE,
+                                                  st.rental_web_max_age_days,
+                                                  ce.RENTAL_WEB_SCHEMA_V):
+            jobs.append(_web_job("rental_web", ce.fetch_rentals, label, cc, ai, today=today))
+        # 4a. Faits réglementaires : les trois présents et de moins de 180 jours.
+        reg_ages = [mem.get(conn, ft)[1] for ft in sector.REGULATORY_FACT_TYPES]
+        if any(a is None or a > _REGULATORY_MAX_AGE_DAYS for a in reg_ages):
+            jobs.append(_web_job("area_facts", ce.fetch_area_facts,
+                                 _commune_label(prop), cc, ai))
+        # 4a-bis, 4d, 4e, 4f.
+        if must_call(ce.FOOD_DELIVERY_FACT_TYPE, st.food_delivery_max_age_days,
+                     ce.FOOD_DELIVERY_SCHEMA_V):
+            jobs.append(_web_job("food_delivery", ce.fetch_food_delivery, label, cc, ai))
+        if prop.get("lat") is not None and must_call(ce.BABYSITTER_FACT_TYPE,
+                                                     st.babysitter_max_age_days,
+                                                     ce.BABYSITTER_SCHEMA_V):
+            jobs.append(_web_job("babysitter", ce.fetch_babysitters, label, cc, ai,
+                                 today=today))
+        if must_call(ce.MARKET_FACT_TYPE, st.market_max_age_days, ce.MARKET_SCHEMA_V):
+            jobs.append(_web_job("markets", ce.fetch_markets, label, cc, ai, today=today))
+        # Activités : âge seul, jamais forcées par `--refresh-sector` (inchangé).
+        if must_call(ce.ACTIVITIES_FACT_TYPE, st.activities_max_age_days, None,
+                     refresh=False):
+            jobs.append(_web_job("activities", ce.fetch_activities, label, cc, ai,
+                                 lang=lang))
+        # (4h) Estancos & chicha : catégorie demandée (+ pays licencié / réglage).
+        if ("tobacco" in wanted_codes
+                and (cc or "").upper() in ce.TOBACCO_LICENSED_COUNTRIES
+                and must_call(ce.ESTANCO_FACT_TYPE, st.estanco_max_age_days,
+                              ce.ESTANCO_SCHEMA_V)):
+            jobs.append(_web_job("estancos", ce.fetch_estancos, label, cc, ai))
+        if ("bar" in wanted_codes and st.shisha_enabled
+                and must_call(ce.SHISHA_FACT_TYPE, st.shisha_max_age_days,
+                              ce.SHISHA_SCHEMA_V)):
+            jobs.append(_web_job("shisha_bars", ce.fetch_shisha_bars, label, cc, ai))
+    return ahead.launch(jobs)
+
+
+def _launch_local_commerces_ahead(conn, prop: dict, ai, summary: dict,
+                                  wanted_codes: set, all_harvested: list[dict],
+                                  origin: tuple, refresh_sector: bool) -> list[str]:
+    """Commerces de village (4g) : leur besoin (`_void_essentials` + plancher vital) n'est
+    connu qu'APRÈS la moisson — l'appel part dès qu'il l'est, jamais avant (aucun appel
+    spéculatif). Même calcul et même décision de mémoire que l'étape 4g."""
+    ahead: web_ahead.WebAhead | None = prop.get("_web_ahead")
+    if ahead is None or not ahead.enabled or ai is None:
+        return []
+    void = set(_void_essentials(all_harvested, wanted_codes, origin,
+                                settings.local_commerce_proximity_m,
+                                prop.get("country_code")))
+    void |= set(_vital_void(all_harvested, wanted_codes, bool(summary.get("dense"))))
+    if not void:
+        return []
+    mem = prop["_mem"]
+    with mem.preview():
+        if mem.decide(conn, claude_enrich.LOCAL_COMMERCE_FACT_TYPE,
+                      max_age_days=settings.local_commerce_max_age_days,
+                      schema_v=claude_enrich.LOCAL_COMMERCE_SCHEMA_V,
+                      refresh=refresh_sector).use:
+            return []
+    return ahead.launch([_web_job(
+        claude_enrich.LOCAL_COMMERCE_FACT_TYPE, claude_enrich.fetch_local_commerces,
+        _label(prop), prop["country_code"], ai, lang=prop.get("default_lang") or "fr")])
+
+
+def _settle_one(conn, prop: dict, job_id: str, summary: dict,
+                u: web_ahead.Unconsumed) -> dict:
+    """Un appel anticipé jamais consommé : son coût (réponse OU essais payés d'un échec)
+    dans `api_costs` sous l'opération de sa collecte ; une ligne de `web_ahead.unconsumed`.
+    Un appel annulé avant de partir n'a rien coûté."""
+    if u.cancelled:
+        return {"step": u.name, "status": "cancelled", "cost_cts": 0.0}
+    if u.error is not None:
+        attempts = getattr(u.error, "attempts", None) or []
+    else:
+        attempts = (u.value[1] or {}).get("attempts") or []
+    db.record_costs(conn, prop["id"], job_id, "anthropic", u.name, attempts)
+    cost = round(sum(c["cost_cts"] for c in attempts), 4)
+    summary["cost_cts"] += cost
+    log.warning("Collecte anticipée %s jamais consommée — %.2f ct enregistrés", u.name, cost)
+    return {"step": u.name, "status": "error" if u.error is not None else "ok",
+            "cost_cts": round(cost, 2), "call_s": round(u.call_s, 2)}
+
+
+def _settle_web_ahead(conn, prop: dict, job_id: str, summary: dict) -> None:
+    """Solde des collectes anticipées (fin de job, succès OU échec — après le rollback) :
+    attend les appels lancés et non consommés, enregistre LEUR coût dans `api_costs` sous
+    leur opération (rien n'est écrit en mémoire de secteur), note `steps.web_ahead`, et
+    pose `call_s` (durée de l'appel, dans son fil) dans l'étape de chaque collecte.
+    Best-effort : une mesure ne fait jamais échouer un job."""
+    ahead: web_ahead.WebAhead | None = prop.pop("_web_ahead", None)
+    if ahead is None:
+        return
+    unconsumed: list[dict] = []
+    try:
+        with steptime.phase("web_ahead"):    # l'attente du solde est du temps de job
+            for u in ahead.drain():
+                unconsumed.append(_settle_one(conn, prop, job_id, summary, u))
+            db.job_step(conn, job_id, "web_ahead", ahead.report(unconsumed))
+            for name, sec in ahead.call_s.items():
+                db.job_step_merge(conn, job_id, name, {"call_s": round(sec, 2)})
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001 — la mesure ne casse jamais un job
+        log.warning("Solde des collectes anticipées non enregistré : %s", exc)
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        ahead.close()
+    if unconsumed:
+        summary["web_ahead_unconsumed"] = unconsumed
+
+
 def _nominatim_job_cache(fn):
     """V2-79b : un job = un cache des requêtes Nominatim identiques (le centroïde d'une
     commune ne change pas pendant un run — il était redemandé une fois PAR pick)."""
@@ -1992,6 +2174,18 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                     conn.commit()
                 _progress(f"  ✓ secteur : densité {density} ({density_src}) → rayon de "
                           f"partage {prop['_mem'].radius_m} m")
+                # V2-100 : collectes web ANTICIPÉES — tout ce qu'il faut à leurs appels
+                # (mémoire de secteur, libellé du lieu, densité) existe désormais.
+                # Plafond 1 : `_launch_web_ahead` ne fait rien (aucun fil, aucune décision).
+                prop["_web_ahead"] = web_ahead.WebAhead()
+                with steptime.phase("web_ahead"):
+                    launched = _launch_web_ahead(
+                        conn, prop, ai, summary, {c["code"] for c in wanted},
+                        overture_by_code, origin, refresh_sector)
+                if launched:
+                    _progress(f"  ✓ collectes web lancées en arrière-plan "
+                              f"({prop['_web_ahead'].limit} à la fois) : "
+                              + ", ".join(launched))
             else:
                 prop["_mem"] = SectorMemory(
                     country_code=prop["country_code"], lat=origin[0], lon=origin[1],
@@ -2193,6 +2387,13 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             # Densité déduite de la moisson (V2-68 p3) : sert au PLANCHER VITAL (p4) —
             # une zone urbaine sans hôpital/pharmacie/police proche = mauvais ancrage.
             summary["dense"] = bool(harvest.get("dense"))
+            # V2-100 : le besoin des commerces de village est connu — leur appel part.
+            if use_claude and prop.get("_web_ahead") is not None \
+                    and prop["_web_ahead"].enabled:
+                with steptime.phase("web_ahead"):
+                    _launch_local_commerces_ahead(
+                        conn, prop, ai, summary, {c["code"] for c in wanted},
+                        all_harvested, origin, refresh_sector)
             db.job_step(conn, job_id, "overpass",
                         {"ok": not failed_categories or summary["pois"] > 0,
                          "pois": summary["pois"],
@@ -2239,8 +2440,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 reg_note = mem.note(sector.REGULATORY_FACT_TYPES[0])
                 if any(a is None or a > _REGULATORY_MAX_AGE_DAYS for a in reg_ages):
                     why = "absent" if all(a is None for a in reg_ages) else "stale"
-                    facts, meta = claude_enrich.fetch_area_facts(
-                        _commune_label(prop), prop["country_code"], ai)
+                    facts, meta = _web_call(prop, "area_facts",
+                                            claude_enrich.fetch_area_facts,
+                                            _commune_label(prop), prop["country_code"], ai)
                     mem.put_many(conn, facts, settings.anthropic_model)
                     db.record_cost(conn, property_id, job_id, "anthropic",
                                    "area_facts", meta["units"], meta["cost_cts"])
@@ -2276,8 +2478,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                         # restent intacts (sinon un pépin de livraison ruinerait
                         # tout l'enrichissement).
                         with conn.transaction():
-                            fd, meta = claude_enrich.fetch_food_delivery(
-                                _label(prop), prop["country_code"], ai)
+                            fd, meta = _web_call(prop, "food_delivery",
+                                                 claude_enrich.fetch_food_delivery,
+                                                 _label(prop), prop["country_code"], ai)
                             # La mémoire s'ENRICHIT, ne se vide pas (invariant V2-78).
                             _ft = claude_enrich.FOOD_DELIVERY_FACT_TYPE
                             fd[_ft]["platforms"] = sector.merge_items(
@@ -2456,7 +2659,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                 sitters = (bs_dec.content or {}).get("sitters") or []
                                 meta = {"cost_cts": 0.0, "attempts": []}
                             else:
-                                sitters, meta = claude_enrich.fetch_babysitters(
+                                sitters, meta = _web_call(
+                                    prop, "babysitter", claude_enrich.fetch_babysitters,
                                     _label(prop), prop["country_code"], ai, today=today)
                                 sitters = sector.merge_items(
                                     (bs_dec.content or {}).get("sitters"), sitters)
@@ -2515,7 +2719,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                             schema_v=claude_enrich.MARKET_SCHEMA_V,
                             refresh=refresh_sector)
                         if not mk_dec.use:
-                            mk_fact, meta = claude_enrich.fetch_markets(
+                            mk_fact, meta = _web_call(
+                                prop, "markets", claude_enrich.fetch_markets,
                                 _label(prop), prop["country_code"], ai, today=today)
                             _mt = claude_enrich.MARKET_FACT_TYPE
                             mk_fact[_mt]["markets"] = sector.merge_items(
@@ -2626,7 +2831,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                     ac_why = ac_dec.reason
                     try:
                         with conn.transaction():
-                            act, meta = claude_enrich.fetch_activities(
+                            act, meta = _web_call(
+                                prop, "activities", claude_enrich.fetch_activities,
                                 _label(prop), prop["country_code"], ai,
                                 lang=prop.get("default_lang") or "fr")
                             acts = act[claude_enrich.ACTIVITIES_FACT_TYPE]["activities"]
@@ -2748,6 +2954,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             if mem is not None and mem.used:
                 db.save_property_fact_ids(conn, property_id, mem.used)
                 summary["area_fact_ids"] = dict(mem.used)
+            _settle_web_ahead(conn, prop, job_id, summary)
             with steptime.phase("memory_coherence"):
                 _check_memory_coherence(conn, job_id, summary)
             _record_timing(conn, job_id)
@@ -2763,12 +2970,19 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 f"coût IA {summary['cost_cts']:.2f} ct")
         except Exception as exc:  # échec -> job 'failed', rien de corrompu
             conn.rollback()
+            # V2-100 : un appel payé n'est jamais perdu de vue — les collectes anticipées
+            # non consommées sont attendues et leur coût enregistré (aucune mémoire écrite).
+            _settle_web_ahead(conn, prop, job_id, summary)
             _record_timing(conn, job_id)
             db.job_finish(conn, job_id, "failed", error=f"{type(exc).__name__}: {exc}")
             conn.commit()
             _progress(f"✖ job {job_id} en échec : {type(exc).__name__}: {exc}")
             raise
         finally:
+            # V2-100 : jamais un fil d'appel laissé derrière (sortie par BaseException).
+            leftover = prop.pop("_web_ahead", None)
+            if leftover is not None:
+                leftover.close()
             # OPS-4 Pièce 4 : fermeture EXPLICITE du client Anthropic créé ici (son
             # pool httpx laissé ouvert bloquait la sortie du process). Quel que soit
             # le dénouement (succès, échec, re-levée).

@@ -434,6 +434,29 @@ pick ; la mémoire se remplit au premier guide voyageur généré après le dép
 Lecture : recette, section « Mémoire par lieu » (traductions de coups de cœur en mémoire ;
 pour le dernier guide voyageur, coups de cœur repris / envoyés).
 
+### 1.19 Collectes web en simultané (V2-100)
+
+**Aucune migration.** Réglage `CASAGUIDE_WEB_PARALLEL` (défaut **4**) dans
+`backend/.env` : nombre d'appels de collecte web (adresses réputées, marchés, commerces de
+village, activités, estancos, loueurs, baby-sitting, livraison de repas, faits
+réglementaires) en cours au plus. Dès la fin de l'étape `sector`, chaque collecte qui doit
+appeler lance son appel en arrière-plan ; l'étape le consomme à sa place habituelle. Le
+contenu d'un guide ne change pas.
+
+**`CASAGUIDE_WEB_PARALLEL=1` = le chemin d'avant V2-100** : aucun fil, aucun appel
+anticipé, les appels partent l'un après l'autre, à leur place. C'est le retour arrière :
+modifier la valeur dans `.env` puis `sudo systemctl restart casaguide`.
+
+Les appels avec recherche web passent désormais, comme le juge et la traduction, par
+l'attente sur 429/529 (`CASAGUIDE_AI_RATE_LIMIT_*`, § V2-97b). Un appel lancé d'avance et
+jamais consommé (job en échec, mémoire devenue valable entre-temps) a son coût dans
+`api_costs` sous l'opération de sa collecte et figure dans `steps.web_ahead.unconsumed`.
+
+Lecture : recette, section « Dernière génération de guide voyageur » — ligne « collectes
+web » (plafond, lancées d'avance, attente du fil principal) et, par collecte, la durée de
+l'appel / celle de l'étape (`call_s` / `duration_s`) : l'écart est la part restée
+séquentielle (géocodage, appariement, écritures).
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

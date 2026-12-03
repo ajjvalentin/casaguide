@@ -317,6 +317,16 @@ class Settings:
         os.getenv("CASAGUIDE_AI_RATE_LIMIT_BACKOFF", "5"))
     ai_rate_limit_max_wait_s: float = float(
         os.getenv("CASAGUIDE_AI_RATE_LIMIT_MAX_WAIT", "60"))
+    # V2-100 — collectes web ANTICIPÉES (`enrich/web_ahead.py`) : dès que la mémoire de
+    # secteur et le libellé du lieu existent, les appels des collectes qui doivent appeler
+    # partent en arrière-plan, au plus `web_parallel` à la fois ; chaque étape consomme
+    # son résultat À SA PLACE. 1 = aucun fil, aucun appel anticipé (chemin d'avant V2-100).
+    web_parallel: int = int(os.getenv("CASAGUIDE_WEB_PARALLEL", "4"))
+    # Ordre de mise en file : du plus long au plus court (mesure de production du 3/12,
+    # guide 9088c77b, Torre de la Horadada). Une collecte absente passe en dernier.
+    web_ahead_order: tuple = ("reputed_sorties", "markets", "local_commerces",
+                              "activities", "estancos", "shisha_bars", "tobacco_shops",
+                              "rental_web", "babysitter", "food_delivery", "area_facts")
 
     # Offre « Guide Voyageur » (V2-54) — anti-abus & cache. Une même adresse (point
     # géocodé à moins de `guest_cache_radius_m`) demandée à nouveau dans la fenêtre

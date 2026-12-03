@@ -395,6 +395,22 @@ def check_guest_generation(ctx: Context) -> Section:
                   key=lambda t: -t[1])
     s.lines.append("étapes > 5 s : " + (", ".join(f"{k} {d:.0f} s" for k, d in slow)
                                          if slow else "aucune"))
+    # V2-100 : collectes web anticipées — ce qui reste séquentiel se lit en comparant la
+    # durée de l'APPEL (`call_s`, dans son fil) au temps passé par le fil principal dans
+    # l'étape (`duration_s`, attente comprise).
+    wa = steps.get("web_ahead") if isinstance(steps.get("web_ahead"), dict) else None
+    if wa is not None:
+        s.lines.append(f"collectes web : {wa.get('parallel', '?')} à la fois, "
+                       f"{len(wa.get('launched') or [])} lancée(s) d'avance, attente "
+                       f"{float(wa.get('waited_s') or 0):.0f} s"
+                       + (f", {len(wa['unconsumed'])} jamais consommée(s)"
+                          if wa.get("unconsumed") else ""))
+    calls = sorted(((k, float(v["call_s"]), float(v.get("duration_s") or 0))
+                    for k, v in steps.items() if isinstance(v, dict) and "call_s" in v),
+                   key=lambda t: -t[1])
+    if calls:
+        s.lines.append("collecte (appel / étape) : "
+                       + ", ".join(f"{k} {c:.0f}/{d:.0f} s" for k, c, d in calls))
     fresh = [f"{k} ({v.get('why') or '?'})" for k, v in sorted(steps.items())
              if isinstance(v, dict) and v.get("source") == "fresh"]
     s.lines.append("collecte fraîche : " + (", ".join(fresh) if fresh else "aucune"))
