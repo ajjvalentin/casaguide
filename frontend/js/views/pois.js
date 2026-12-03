@@ -129,7 +129,7 @@ export async function renderPois(view, pid, initialFilter) {
   function addMarker(p) {
     if (p.lat == null) return;
     const m = L.circleMarker([p.lat, p.lon], markerStyle(p));
-    m.bindPopup(`<b>${escapeHtml(p.name)}</b><br>${t(p.category_name, p.category_code)}`);
+    m.bindPopup(`<b>${escapeHtml(p.display_name || p.name)}</b><br>${t(p.category_name, p.category_code)}`);
     m.on("mouseover", () => highlightCard(p.id, true));
     m.on("mouseout", () => highlightCard(p.id, false));
     m.on("click", () => { const c = cardsById.get(p.id); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); });
@@ -269,7 +269,7 @@ export async function renderPois(view, pid, initialFilter) {
     },
       el("div", { class: "acted-banner" },
         icon(info.action === "approve" ? "check" : "x", 15),
-        el("span", { class: "acted-lbl" }, `${label} — ${p.name}`),
+        el("span", { class: "acted-lbl" }, `${label} — ${p.display_name || p.name}`),
         el("span", { class: "spacer" }),
         el("button", { class: "btn btn-sm btn-ghost", onClick: () => undoAction(p) },
           icon("undo-2", 15), "Annuler")));
@@ -291,7 +291,7 @@ export async function renderPois(view, pid, initialFilter) {
       el("div", { class: "dist" }, el("b", {}, String(d.n)), el("span", {}, d.u)),
       el("div", { class: "body" },
         el("div", { class: "row", style: { justifyContent: "space-between", gap: "8px" } },
-          el("h4", {}, p.name),
+          el("h4", {}, p.display_name || p.name),
           el("span", { class: "badge " + badgeCls }, badgeLbl)),
         p.address ? el("div", { class: "sub" }, p.address) : null,
         // V2-95 : fiche retenue dont l'objet a disparu de sa source — ses horaires

@@ -135,12 +135,12 @@ def test_requalification_detected_and_nothing_reported(conn, prop):
     conn.execute("UPDATE pois SET source_tags = %s WHERE id = %s",
                  ('{"name": "Casa Pepe", "amenity": "restaurant"}', poi))
     conn.commit()
-    osm = FakeOSM({ref: {**_same(conn, poi), "phone": "+34 NEUF",
+    osm = FakeOSM({ref: {**_same(conn, poi), "phone": "+34 965 23 18 43",
                          "tags": {"name": "Casa Pepe", "shop": "supermarket"}}})
     rep = _run(conn, prop, osm)
     row = _row(conn, poi)
     assert rep.requalified == 1 and row["source_state"] == "requalified"
-    assert row["phone"] == "+34 1"                        # rien n'est reporté
+    assert row["phone"] == "+34 965 04 18 24"                        # rien n'est reporté
     assert row["last_checked_at"] is not None
 
 
@@ -228,7 +228,7 @@ def test_relink_changes_only_ref_and_state_one_journal_row_revertible(conn, prop
     before = _row(conn, poi)
     new_ref = f"way/{uuid.uuid4().int % 10**9}"
     # Le remplaçant porte les mêmes champs simples : seul l'identifiant change.
-    el = _el(new_ref, "Casa Pepe", amenity="restaurant", phone="+34 1",
+    el = _el(new_ref, "Casa Pepe", amenity="restaurant", phone="+34 965 04 18 24",
              website="https://casa.example", opening_hours="Mo-Fr 09:00-18:00")
     fr = FakeRematch([el])
     rep = _run(conn, prop, FakeOSM(), rematch_fetch=fr)
@@ -256,11 +256,11 @@ def test_relink_changes_only_ref_and_state_one_journal_row_revertible(conn, prop
 def test_relink_then_simple_fields_follow_new_source_under_locks(conn, prop):
     poi = _poi(conn, prop, name="Casa Pepe", human_fields=["website"])
     new_ref = f"way/{uuid.uuid4().int % 10**9}"
-    el = _el(new_ref, "Casa Pepe", amenity="restaurant", phone="+34 NOUVEAU",
+    el = _el(new_ref, "Casa Pepe", amenity="restaurant", phone="+34 965 25 18 45",
              website="https://autre.example")
     _run(conn, prop, FakeOSM(), rematch_fetch=FakeRematch([el]))
     row = _row(conn, poi)
-    assert row["phone"] == "+34 NOUVEAU" and row["website"] == "https://casa.example"
+    assert row["phone"] == "+34 965 25 18 45" and row["website"] == "https://casa.example"
 
 
 # ── 5. Remplaçant déjà présent ──────────────────────────────────────────────
@@ -508,7 +508,7 @@ def test_prompt_carries_fiche_observation_and_rejected_candidates(conn, prop):
          rematch_fetch=FakeRematch([_el("way/77", "Casa Pepa Bis", amenity="restaurant")]))
     p = judge.calls[0]
     assert "Casa Pepe" in p and "restaurant" in p and "SUPPRIMÉ" in p
-    assert "Casa Pepa Bis" in p and "+34 1" in p and "https://casa.example" in p
+    assert "Casa Pepa Bis" in p and "+34 965 04 18 24" in p and "https://casa.example" in p
 
 
 # ── 16. API ─────────────────────────────────────────────────────────────────

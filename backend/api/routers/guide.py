@@ -165,6 +165,10 @@ def _assemble_guide(conn, prop: dict, lang: str | None, *, media_base: str):
     effective = _effective_lang(conn, prop, lang)
     if effective != (prop.get("default_lang") or "fr"):
         _overlay_translations(conn, pid, effective, sections, pois)
+    # V2-98 : qualité du contenu, UNE passe avant tout affichage (SSR, /data, carte,
+    # recherche) — nom local hors de propos, téléphone invraisemblable, nom peu parlant
+    # (`display_name`), marché hors critères d'un guide voyageur. Rien n'est écrit.
+    pois = guide_page.prepare_display_pois(pois, prop, effective)
 
     media_by_section: dict[str, list] = {}
     property_media: list = []

@@ -1447,6 +1447,23 @@ exposé, peer auth).
   échec, approuvées par défaut, appels, plafond. 429/529 : `parallel.with_rate_limit_retry`
   (autour de `messages.create`, en plus des 2 essais du SDK). Couvert par
   `tests/test_ai_parallel.py`.
+- **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
+  V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
+  seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue
+  (`local_name_allowed` ; `_pick_non_latin` retenait un `name:ru` en Espagne) — moisson,
+  picks éditoriaux (`local_meta_from(…, country_code)`), affichage. (2) Téléphone :
+  `plausible_phone` (suite/répétition de 6 chiffres, longueur impossible ; court ou douteux
+  → gardé) à la moisson, dans `locks.plan_refresh` (source invraisemblable = muette),
+  `db.upsert_pois`, écrivains web/service et à l'affichage ; saisie humaine jamais filtrée ;
+  rattrapage `ops/fix_implausible_phones.py`. **Les tests doivent porter des numéros
+  plausibles** (« +34 1 », « +34 NEUF » ne passent plus : leçon mock ≠ réel). (3) Marchés :
+  les étiquettes OSM ne distinguent pas un étal/une supérette `amenity=marketplace` d'un
+  marché → critère de NOM décidé par André (`MARKET_NAME_WORDS`, règles nommées
+  `market_name_stall`/`market_name_shop` jusqu'à la demande `criteria`) ; guide voyageur :
+  fiche masquée. (4) Noms peu parlants : AFFICHAGE seul (`clear_kind` → libellé de
+  catégorie de la langue du guide, posé au rendu ; `display_name` dans `/data` et le
+  back-office), toponymes = ceux que le GUIDE connaît (aucun réseau). Passe unique
+  `guide_page.prepare_display_pois` dans `routers/guide._assemble_guide`.
 - **Rubrique chicha suspendue (V2-96)** : `CASAGUIDE_SHISHA_ENABLED` (défaut 0) est la
   SEULE source de vérité ; à 0, passe web coupée, catégorie `shisha` filtrée à la LECTURE
   partout (`api/repo.hidden_categories`, `refresh`, `reviews`), données intouchées, aucune

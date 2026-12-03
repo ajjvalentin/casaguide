@@ -52,6 +52,10 @@ export const CRITERIA_RULE_TEXT = {
   airport_no_scheduled: "Cet aéroport n'a pas, ou presque pas, de vols réguliers.",
   no_category_tag: "Sa source ne le classe plus dans cette catégorie.",
   disqualified: "Sa source le décrit comme un autre type de lieu.",
+  // V2-98 : fiches `amenity=marketplace` que seul leur NOM trahit (liste unique côté
+  // serveur : enrich/content_rules.MARKET_NAME_WORDS).
+  market_name_stall: "Son nom désigne un étal d'un marché, pas le marché lui-même.",
+  market_name_shop: "Son nom désigne une supérette ou un commerce, pas un marché.",
 };
 
 /** La raison en clair d'une demande « criteria », ou null. */

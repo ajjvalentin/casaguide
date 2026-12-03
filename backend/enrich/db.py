@@ -18,7 +18,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from . import locks
+from . import content_rules, locks
 from .journal import JournalConnection, acting
 from .settings import settings
 
@@ -66,7 +66,14 @@ def save_geocode(conn, property_id: str, lat: float, lon: float,
     )
 
 
-def upsert_pois(conn, property_id: str, category: str, pois: list[dict]) -> int:
+def _plausible_or_none(phone: str | None) -> str | None:
+    """V2-98 : un téléphone invraisemblable n'est jamais enregistré (pays inconnu ici :
+    suites, répétitions et bornes E.164 seulement — `content_rules.plausible_phone`)."""
+    return phone if content_rules.plausible_phone(phone) else None
+
+
+def upsert_pois(conn, property_id: str, category: str, pois: list[dict],
+                country_code: str | None = None) -> int:
     """Insère/actualise les POI suggérés. Ne touche JAMAIS le contenu d'une fiche
     déjà arbitrée (invariant 1) — À UNE EXCEPTION, gravée et étroite (V2-38bis) : la
     seule colonne `locality` est complétée quel que soit le statut.
@@ -95,7 +102,14 @@ def upsert_pois(conn, property_id: str, category: str, pois: list[dict]) -> int:
     `rejected` reste entièrement intouchée ; tout le reste d'une fiche retenue aussi."""
     n = 0
     for p in pois:
+        # V2-98 : un téléphone invraisemblable (quelle que soit sa provenance : OSM,
+        # Overture, mémoire éditoriale) n'est jamais enregistré — même règle que
+        # `locks.plan_refresh` (parité SQL ↔ Python : `sv` est filtrée ici).
         sv = locks.source_values_of(p)
+        if not content_rules.plausible_phone(sv.get("phone"), country_code):
+            sv = {**sv, "phone": None}
+        if not content_rules.plausible_phone(p.get("phone"), country_code):
+            p = {**p, "phone": None}
         conn.execute(
             """INSERT INTO pois (property_id, category_code, name, geom, address,
                                  locality, phone, website, opening_hours, cuisine, subtype,
@@ -408,6 +422,8 @@ def apply_poi_completion(conn, poi_id: str, fields: dict, source_url: str,
     trois colonnes du périmètre."""
     cols = {f: v for f, v in fields.items()
             if f in ("phone", "website", "opening_hours")}
+    if "phone" in cols and not content_rules.plausible_phone(cols["phone"]):
+        cols.pop("phone")                    # V2-98 : jamais un numéro invraisemblable
     meta = {f: {"source_url": source_url, "verified_on": verified_on} for f in cols}
     meta["_checked_on"] = checked_on
     set_parts = [f"{f} = COALESCE({f}, %({f})s)" for f in cols]
@@ -584,7 +600,7 @@ def insert_service_poi(conn, property_id: str, category: str, name: str,
                          completion_meta = EXCLUDED.completion_meta, fetched_at = now()
            WHERE pois.status = 'suggested'""",
         {"pid": property_id, "cat": category, "name": name, "lat": lat, "lon": lon,
-         "phone": phone, "website": website,
+         "phone": _plausible_or_none(phone), "website": website,
          "meta": json.dumps(completion_meta) if completion_meta else None,
          "ref": source_ref},
     )
@@ -728,7 +744,7 @@ def insert_local_commerce_poi(conn, property_id: str, poi: dict) -> int:
            WHERE pois.status = 'suggested'""",
         {"pid": property_id, "cat": poi["category"], "name": poi["name"],
          "lat": poi["lat"], "lon": poi["lon"], "address": poi.get("address"),
-         "locality": poi.get("locality"), "phone": poi.get("phone"),
+         "locality": poi.get("locality"), "phone": _plausible_or_none(poi.get("phone")),
          "website": poi.get("website"),
          "dist_walk_m": poi.get("dist_walk_m"), "walk_min": poi.get("walk_min"),
          "dist_drive_m": poi.get("dist_drive_m"), "drive_min": poi.get("drive_min"),
@@ -768,7 +784,8 @@ def set_poi_subtype_by_name(conn, property_id: str, category: str, name: str,
                                     || jsonb_build_object(%(key)s::text, %(meta)s::jsonb)
             WHERE property_id = %(pid)s AND category_code = %(cat)s AND name = %(name)s""",
         {"pid": property_id, "cat": category, "name": name, "subtype": subtype,
-         "phone": (fill or {}).get("phone"), "website": (fill or {}).get("website"),
+         "phone": _plausible_or_none((fill or {}).get("phone")),
+         "website": (fill or {}).get("website"),
          "key": meta_key, "meta": json.dumps(meta)},
     )
     return cur.rowcount

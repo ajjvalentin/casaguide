@@ -212,12 +212,12 @@ def test_merge_nominal_then_next_check_follows_new_object(api):
                        headers=h).json() == {"pending": 0}
 
         # 9. Le contrôle suivant voit la fiche `ok` et reporte ses champs simples.
-        answers[other_ref] = {**_same(conn, target), "phone": "+34 NOUVEL OBJET",
+        answers[other_ref] = {**_same(conn, target), "phone": "+34 965 26 18 46",
                               "tags": {"name": "Casa Pepe", "amenity": "restaurant"}}
         rep = _run(conn, pid, FakeOSM(answers), ask=_no_judge)
         assert rep.ok and rep.missing == 0
         row = _row(conn, target)
-        assert row["source_state"] == "ok" and row["phone"] == "+34 NOUVEL OBJET"
+        assert row["source_state"] == "ok" and row["phone"] == "+34 965 26 18 46"
 
 
 def test_merge_refusals(api):

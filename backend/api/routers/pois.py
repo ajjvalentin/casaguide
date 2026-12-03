@@ -10,6 +10,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from enrich import content_rules
+
 from .. import repo
 from ..deps import (Conn, DistanceComputer, NominatimSearcher, OwnedProperty,
                     get_distance_computer, get_poi_searcher,
@@ -29,7 +31,21 @@ def list_pois(conn: Conn, prop: OwnedProperty,
     if status_filter and status_filter not in _STATUSES:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                             detail=f"Statut invalide : {status_filter}")
-    return repo.list_pois(conn, str(prop["id"]), status_filter)
+    rows = repo.list_pois(conn, str(prop["id"]), status_filter)
+    return with_display_names(rows, prop)
+
+
+def with_display_names(rows: list[dict], prop: dict) -> list[dict]:
+    """V2-98 : `display_name` = le nom tel que le guide l'affiche (« Pharmacie Playa
+    Flamenca »), en LECTURE seulement — `name` reste le champ édité. Libellé français
+    (back-office FR). Même règle que le guide (`content_rules.clear_kind`)."""
+    places = content_rules.guide_places(prop, rows)
+    for r in rows:
+        kind = content_rules.clear_kind(r.get("name"), r.get("category_code"), places)
+        label = (r.get("category_name") or {}).get("fr") if kind else None
+        r["display_name"] = content_rules.apply_clear_kind(r.get("name"), kind, label)
+        r.pop("source_places", None)
+    return rows
 
 
 # ── Ajout manuel de lieux (M-22) ─────────────────────────────────────────────

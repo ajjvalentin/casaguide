@@ -30,7 +30,7 @@ import httpx
 
 from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
                overpass, overture)
-from . import journal, parallel, sector, steptime
+from . import content_rules, journal, parallel, sector, steptime
 from .sector_store import SectorMemory
 from .settings import settings
 
@@ -714,7 +714,8 @@ def _fill_editorial_contacts(target: dict, src: dict) -> None:
             target[f] = src[f]
 
 
-def _mark_editorial(poi: dict, pk: dict, origin_tag: str) -> None:
+def _mark_editorial(poi: dict, pk: dict, origin_tag: str,
+                    country_code: str | None = None) -> None:
     """Marque un POI comme pick éditorial (badge « réputé » + raison), sans écraser un
     coup de cœur déjà présent. `pk` = pick BRUT (porte `reason`/`source_url`)."""
     if not poi.get("owner_comment") and pk.get("reason"):
@@ -725,7 +726,8 @@ def _mark_editorial(poi: dict, pk: dict, origin_tag: str) -> None:
     # V2-66b cas (a) : si la fiche OSM appariée n'a pas de nom local (OSM sans name:<lang>)
     # mais que la mémoire de secteur en connaît un, le compléter (jamais l'écraser).
     if not meta.get("_name_local"):
-        meta.update(overpass.local_meta_from(poi.get("name") or "", pk.get("name_local")))
+        meta.update(overpass.local_meta_from(poi.get("name") or "", pk.get("name_local"),
+                                             country_code))
     # V2-77 : la chicha relevée par la passe éditoriale complète une fiche OSM muette —
     # jamais un sous-type déjà tagué (OSM fait foi quand il parle, esprit V2-71).
     if pk.get("subtype") and not poi.get("subtype"):
@@ -734,14 +736,15 @@ def _mark_editorial(poi: dict, pk: dict, origin_tag: str) -> None:
 
 
 def _build_editorial_poi(pk: dict, code: str, lat: float, lon: float,
-                         locality, origin: tuple, origin_tag: str) -> dict:
+                         locality, origin: tuple, origin_tag: str,
+                         country_code: str | None = None) -> dict:
     """Construit un POI éditorial à une position FIABLE (base ou géocodage de rue).
     V2-66b cas (a) : reporte le nom LOCAL (`pk['name_local']`, écriture d'origine) en
     `completion_meta._name_local` — le nom affiché (web) est latin, l'original passe donc
     en 2e ligne copiable/prononçable (V2-66 cas A)."""
     meta = {"_editorial": {"source_url": pk.get("source_url"),
                            "verified_on": pk.get("verified_on"), "origin": origin_tag}}
-    meta.update(overpass.local_meta_from(pk["name"], pk.get("name_local")))
+    meta.update(overpass.local_meta_from(pk["name"], pk.get("name_local"), country_code))
     return {
         "name": pk["name"], "lat": lat, "lon": lon,
         "address": pk.get("address"), "locality": locality,
@@ -1516,6 +1519,10 @@ def _memorize_fresh_picks(conn, prop: dict, code: str, pois: list[dict],
         # Nom local (V2-66b cas a) : celui de la fiche OSM appariée d'abord (vrai nom OSM),
         # sinon celui fourni par la recherche web (le modèle connaît 銀座 久兵衛).
         name_local = base_local or (pk.get("name_local") or None)
+        # V2-98 : un nom local n'entre en mémoire que dans l'écriture du pays.
+        if name_local and not content_rules.local_name_allowed(name_local,
+                                                               prop.get("country_code")):
+            name_local = None
         db.upsert_editorial_pick(
             conn, sector_fact_id=sector_fact_id, country_code=prop["country_code"],
             city=_mem(conn, prop).place["commune"] or prop.get("city") or "",
@@ -1529,7 +1536,8 @@ def _memorize_fresh_picks(conn, prop: dict, code: str, pois: list[dict],
 
 def _merge_sector_picks(pois: list[dict], memory: list[dict], origin: tuple,
                         http_client: httpx.Client | None, *, preferred_m: int,
-                        hard_cap: int | None) -> tuple[list[dict], int]:
+                        hard_cap: int | None,
+                        country_code: str | None = None) -> tuple[list[dict], int]:
     """Fusionne l'UNION mémorisée du secteur (V2-56c) dans le guide : chaque pick est
     DÉJÀ positionné (mémoire). Apparié par nom à l'OSM courant → MARQUE la fiche (pas
     de doublon) ; sinon entre comme sa propre fiche à sa position mémorisée. Distances
@@ -1539,13 +1547,13 @@ def _merge_sector_picks(pois: list[dict], memory: list[dict], origin: tuple,
     for mp in memory:
         m = _name_match(mp["name"], pois)
         if m is not None:
-            _mark_editorial(m, mp, "sector_memory")
+            _mark_editorial(m, mp, "sector_memory", country_code)
             _fill_editorial_contacts(m, mp)
             matched += 1
             continue
         new_pois.append(_build_editorial_poi(
             mp, mp["category"], mp["lat"], mp["lon"], mp.get("locality"),
-            origin, "sector_memory"))
+            origin, "sector_memory", country_code))
     if new_pois:
         try:
             _distances(origin, new_pois, client=http_client)
@@ -2125,7 +2133,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                         pois, n_ed = _merge_sector_picks(
                             pois, memory, origin, http_client,
                             preferred_m=cat["default_radius_m"],
-                            hard_cap=overpass.target_for(code).hard_cap_drive_min)
+                            hard_cap=overpass.target_for(code).hard_cap_drive_min,
+                            country_code=prop.get("country_code"))
                         summary["editorial_added"] = (
                             summary.get("editorial_added", 0) + n_ed)
                     pois = _cap_guest_sorties(pois, settings.guest_sorties_target(code))
@@ -2151,7 +2160,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                     {"name": p.get("name"), "lat": p.get("lat"), "lon": p.get("lon"),
                      "category": code}
                     for p in pois if p.get("lat") is not None and p.get("lon") is not None)
-                n = db.upsert_pois(conn, property_id, code, pois)
+                n = db.upsert_pois(conn, property_id, code, pois,
+                                   country_code=prop.get("country_code"))
                 summary["categories"][code] = n
                 summary["pois"] += n
                 conn.commit()  # les POI de cette catégorie sont acquis
@@ -2312,7 +2322,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                             for code in {p["category"] for p in all_editorial}:
                                 db.upsert_pois(conn, property_id, code,
                                                [p for p in all_editorial
-                                                if p["category"] == code])
+                                                if p["category"] == code],
+                                               country_code=prop.get("country_code"))
                             db.record_costs(conn, property_id, job_id, "anthropic",
                                             "describe_pois", meta["attempts"])
                             summary["cost_cts"] += meta["cost_cts"]
@@ -2867,7 +2878,8 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
                 pois = _cap_by_travel(code, pois)   # V2-89 : tabac → 4 plus proches
                 if code in settings.describe_categories:
                     editorial.extend(pois)
-                got += db.upsert_pois(conn, property_id, code, pois)
+                got += db.upsert_pois(conn, property_id, code, pois,
+                                      country_code=prop.get("country_code"))
                 resolved.append(code)
                 conn.commit()
 
@@ -2890,7 +2902,8 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
                         p["description_md"] = descs[p["source_ref"]]
                 for code in {p["category"] for p in editorial}:
                     db.upsert_pois(conn, property_id, code,
-                                   [p for p in editorial if p["category"] == code])
+                                   [p for p in editorial if p["category"] == code],
+                                   country_code=prop.get("country_code"))
                 db.record_costs(conn, property_id, job_id, "anthropic",
                                 "describe_pois", meta["attempts"])
 

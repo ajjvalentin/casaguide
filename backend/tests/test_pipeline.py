@@ -500,7 +500,7 @@ def test_position_pick_cascade_never_centroid(monkeypatch):
     prop = {"city": "Orihuela Costa", "country_code": "ES"}
     origin = (37.90, -0.75)
     osm = [{"name": "Casa Manolo", "lat": 37.905, "lon": -0.752,
-            "phone": "+34 111", "website": None}]
+            "phone": "+34 965 05 18 25", "website": None}]
 
     def fake_geocode(**kw):
         if "Y" in (kw.get("street") or ""):   # centroïde communal refusé
@@ -513,7 +513,7 @@ def test_position_pick_cascade_never_centroid(monkeypatch):
     # (1) name-match OSM → position + contacts de la base (+ nom local, None ici : V2-66b).
     assert pipeline._position_pick({"name": "Casa Manolo", "address": "Av X"},
                                    osm, None, prop, origin, None) == \
-        (37.905, -0.752, None, "+34 111", None, None)
+        (37.905, -0.752, None, "+34 965 05 18 25", None, None)
     # (2) sans appariement, géocode 'city' → None (JAMAIS le centroïde).
     assert pipeline._position_pick({"name": "Bar Centroïde", "address": "Calle Y"},
                                    osm, None, prop, origin, None) is None
@@ -826,7 +826,7 @@ def test_fetch_local_commerces_proof_or_nothing():
     from enrich import claude_enrich as ce
     ai = FakeAnthropic(local_commerces=[
         {"name": "Pharmacie du Centre", "category": "pharmacy",
-         "place_address": "3 place de l'Église, 33340 Bégadan", "phone": "+33 5 56 00 00 00",
+         "place_address": "3 place de l'Église, 33340 Bégadan", "phone": "+33 5 56 42 12 22",
          "source_url": "https://mairie.example/commerces", "verified_on": "2026-09-15"},
         {"name": "Sans adresse", "category": "pharmacy", "source_url": "https://x"},  # écartée
         {"name": "Cinéma", "category": "cinema",                                       # catégorie hors liste
@@ -856,7 +856,7 @@ def test_local_commerce_fills_rural_void(monkeypatch):
         conn.commit()
     ai = FakeAnthropic(local_commerces=[
         {"name": "Farmacia del Pueblo", "category": "pharmacy",
-         "place_address": "Plaza Mayor 1, Orihuela Costa", "phone": "+34 966 00 00 00",
+         "place_address": "Plaza Mayor 1, Orihuela Costa", "phone": "+34 965 16 18 36",
          "source_url": "https://ayto.example/farmacias", "verified_on": "2026-09-15"}])
     try:
         with httpx.Client(transport=httpx.MockTransport(_mock_handler)) as client:
@@ -902,12 +902,12 @@ def test_sector_editorial_memory_accumulates_and_dedups():
             conn, sector_fact_id=sid, country_code="ES", city="La Zenia", city_norm=SECT,
             name="Casa Manolo", name_norm="casamanolo", category="restaurant",
             reason="Arroces", source_url="u1", verified_on="2026-09-13",
-            lat=37.92, lon=-0.73, phone="+34 1", website=None, locality="La Zenia")
+            lat=37.92, lon=-0.73, phone="+34 965 04 18 24", website=None, locality="La Zenia")
         edb.upsert_editorial_pick(   # re-vu : rafraîchit (pas de doublon)
             conn, sector_fact_id=sid, country_code="ES", city="La Zenia", city_norm=SECT,
             name="Casa Manolo", name_norm="casamanolo", category="restaurant",
             reason="Arroces (maj)", source_url="u1b", verified_on="2026-09-14",
-            lat=37.921, lon=-0.731, phone="+34 1", website="https://cm.example",
+            lat=37.921, lon=-0.731, phone="+34 965 04 18 24", website="https://cm.example",
             locality="La Zenia")
         edb.upsert_editorial_pick(   # autre élu du secteur
             conn, sector_fact_id=sid, country_code="ES", city="La Zenia", city_norm=SECT,
@@ -952,7 +952,8 @@ def test_editorial_pick_local_name_round_trip_and_poi(monkeypatch):
     assert mem and mem[0]["name_local"] == "銀座 久兵衛"        # round-trip DB
     # Matérialisation en POI : le nom latin reste le nom affiché, l'original va en meta.
     poi = pipeline._build_editorial_poi(mem[0], "restaurant", mem[0]["lat"], mem[0]["lon"],
-                                        mem[0].get("locality"), (35.68, 139.76), "sector_memory")
+                                        mem[0].get("locality"), (35.68, 139.76), "sector_memory",
+                                        "JP")   # V2-98 : le pays décide du nom local
     assert poi["name"] == "Kyubey"
     assert poi["completion_meta"]["_name_local"] == "銀座 久兵衛"
     assert poi["completion_meta"]["_name_script"] == "cjk"
@@ -996,7 +997,7 @@ def test_second_run_inherits_first_run_editorial_picks(http_client):
                      anthropic_client=FakeAnthropic(reputed_places=[
                          {"name": "Casa Manolo", "category": "restaurant",
                           "address": "Av Manolo, La Zenia", "reason": "Arroces",
-                          "source_url": "u1", "phone": "+34 1",
+                          "source_url": "u1", "phone": "+34 965 04 18 24",
                           "website": "https://cm.example"}]))
         # Run 2 : le jury web renvoie Brown's SEULEMENT (Casa Manolo absent du jury).
         pipeline.run(pid2, use_claude=True, trigger="guest",
@@ -1004,7 +1005,7 @@ def test_second_run_inherits_first_run_editorial_picks(http_client):
                      anthropic_client=FakeAnthropic(reputed_places=[
                          {"name": "Brown's", "category": "restaurant",
                           "address": "Calle Brown, La Zenia", "reason": "Cocktails",
-                          "source_url": "u2", "phone": "+34 2",
+                          "source_url": "u2", "phone": "+34 965 06 18 26",
                           "website": "https://browns-cocktailbar.com"}]))
         with psycopg.connect(settings.db_dsn, row_factory=psycopg.rows.dict_row) as conn:
             names2 = {r["name"] for r in conn.execute(
@@ -1138,7 +1139,7 @@ def test_apply_completion_never_overwrites_and_guards_status(property_id):
                                  source, source_ref, status)
                VALUES (%s, 'taxi', 'Taxi A',
                        ST_SetSRID(ST_MakePoint(-0.7, 37.9), 4326),
-                       '+34 111', 'osm', 'n1', 'approved') RETURNING id""",
+                       '+34 965 05 18 25', 'osm', 'n1', 'approved') RETURNING id""",
             (property_id,)).fetchone()
         sugg = conn.execute(
             """INSERT INTO pois (property_id, category_code, name, geom,
@@ -1151,17 +1152,17 @@ def test_apply_completion_never_overwrites_and_guards_status(property_id):
 
         # Tente d'écraser le téléphone d'un POI approuvé → COALESCE le protège.
         n = db.apply_poi_completion(conn, str(appr["id"]),
-                                    {"phone": "+34 999"}, "https://x", "2026-08-12",
+                                    {"phone": "+34 965 19 18 39"}, "https://x", "2026-08-12",
                                     "2026-08-12")
         # Une fiche 'suggested' n'est jamais complétée (garde de status).
         n2 = db.apply_poi_completion(conn, str(sugg["id"]),
-                                     {"phone": "+34 888"}, "https://x", "2026-08-12",
+                                     {"phone": "+34 965 11 18 31"}, "https://x", "2026-08-12",
                                      "2026-08-12")
         conn.commit()
         assert n == 1 and n2 == 0
         got = conn.execute("SELECT phone, completion_meta FROM pois WHERE id=%s",
                            (appr["id"],)).fetchone()
-        assert got["phone"] == "+34 111"                 # jamais écrasé
+        assert got["phone"] == "+34 965 05 18 25"                 # jamais écrasé
         assert got["completion_meta"]["_checked_on"]     # provenance/marqueur posés
         got2 = conn.execute("SELECT phone FROM pois WHERE id=%s",
                             (sugg["id"],)).fetchone()
@@ -1910,7 +1911,7 @@ def test_retry_preserves_arbitrated_pois(property_id, monkeypatch):
                        human_fields)
                    VALUES (%s,'airport','Mon aéroport à moi',
                        ST_SetSRID(ST_MakePoint(-0.5581,38.2822),4326),
-                       'osm','node/999','approved','owner','+34 000 000 000',
+                       'osm','node/999','approved','owner','+34 965 03 18 23',
                        'https://mon-aeroport.example', ARRAY['phone','website'])""",
                 (property_id,))
             conn.commit()
@@ -1932,7 +1933,7 @@ def test_retry_preserves_arbitrated_pois(property_id, monkeypatch):
     assert rows[0]["status"] == "approved"        # choix du propriétaire conservé
     assert rows[0]["status_by"] == "owner"
     assert rows[0]["name"] == "Mon aéroport à moi"  # non écrasé par le retry
-    assert rows[0]["phone"] == "+34 000 000 000"    # champs verrouillés intacts
+    assert rows[0]["phone"] == "+34 965 03 18 23"    # champs verrouillés intacts
     assert rows[0]["website"] == "https://mon-aeroport.example"
     assert rows[0]["human_fields"] == ["phone", "website"]
     assert rows[0]["opening_hours"] == "24/7"       # non verrouillé : suit la source
@@ -2147,7 +2148,7 @@ def test_empty_categories_reported_in_steps_and_summary(property_id):
 # ── V2-44 volet 2 : location par découverte web avec preuve ──────────────────
 
 _KASSTEELE = {"name": "Kassteele Tweewielers", "address": "Kloosterweg 44, Noordgouwe",
-              "phone": "+31 111 22 33", "website": "https://kassteele.nl",
+              "phone": "+31 20 500 31 70", "website": "https://kassteele.nl",
               "source_url": "https://kassteele.nl/verhuur", "verified_on": "2026-08-31"}
 _RENTER_DLAT = 0.0135   # ~1,5 km au nord du logement
 
@@ -2307,7 +2308,7 @@ def test_web_rental_never_touches_arbitrated(property_id):
                    source_ref, status, phone)
                VALUES (%s,'rental','Kassteele Tweewielers',
                    ST_SetSRID(ST_MakePoint(%s,%s),4326),'owner','owner:1','approved',
-                   '+31 999')""", (property_id, rlon, rlat))
+                   '+31 20 501 31 70')""", (property_id, rlon, rlat))
         conn.commit()
     handler = _rental_handler(
         renter_coords={"Kloosterweg": (rlat, rlon, {"village": "Noordgouwe"})})
@@ -2324,7 +2325,7 @@ def test_web_rental_never_touches_arbitrated(property_id):
             "AND category_code='rental'", (property_id,)).fetchall()
     assert len(rows) == 1                       # le web n'a pas re-proposé l'arbitrée
     assert rows[0]["status"] == "approved" and rows[0]["source"] == "owner"
-    assert rows[0]["phone"] == "+31 999"        # non écrasée (invariant 1)
+    assert rows[0]["phone"] == "+31 20 501 31 70"        # non écrasée (invariant 1)
 
 
 def test_web_rental_malformed_is_best_effort_and_costs_per_attempt(property_id):
@@ -2662,9 +2663,9 @@ def test_overture_fills_empty_atm_with_banks(property_id, http_client):
     def fetch(lat, lon, radius):
         # Espacés > 150 m (sinon la dédup V2-40 les prendrait pour le même lieu).
         return [_ovt_place("Banco Santander", "bank_or_credit_union",
-                           PROP_LAT + 0.001, PROP_LON, phone="+34 900 111", ref="gers:s"),
+                           PROP_LAT + 0.001, PROP_LON, phone="+34 965 13 18 33", ref="gers:s"),
                 _ovt_place("CaixaBank", "bank_or_credit_union",
-                           PROP_LAT + 0.003, PROP_LON + 0.002, phone="+34 900 222",
+                           PROP_LAT + 0.003, PROP_LON + 0.002, phone="+34 965 14 18 34",
                            ref="gers:c")]
 
     result = pipeline.run(property_id, use_claude=False, only_categories={"atm"},
@@ -2694,7 +2695,7 @@ def test_overture_enriches_osm_contact_without_adding(property_id, http_client):
     consommé, il ne repart pas en comblement)."""
     def fetch(lat, lon, radius):
         return [_ovt_place("Mercadona", "grocery_store", 37.9310, -0.7510,
-                           phone="+34 966 000 000", website="https://mercadona.es",
+                           phone="+34 965 17 18 37", website="https://mercadona.es",
                            ref="gers:merca")]
 
     result = pipeline.run(property_id, use_claude=False, only_categories={"supermarket"},
@@ -2711,7 +2712,7 @@ def test_overture_enriches_osm_contact_without_adding(property_id, http_client):
     merca = next(r for r in rows if r["name"] == "Mercadona")
     lidl = next(r for r in rows if r["name"] == "Lidl")
     assert merca["source"] == "osm"                        # jamais requalifié
-    assert merca["phone"] == "+34 966 000 000"
+    assert merca["phone"] == "+34 965 17 18 37"
     assert merca["website"] == "https://mercadona.es"
     assert merca["completion_meta"]["_overture"]["source_ref"] == "gers:merca"
     assert set(merca["completion_meta"]["_overture"]["fields"]) == {"phone", "website"}
@@ -2761,9 +2762,9 @@ def test_overture_respects_arbitrated_pois(property_id, http_client):
 
     def fetch(lat, lon, radius):
         return [_ovt_place("Banco Santander", "bank_or_credit_union",
-                           PROP_LAT + 0.0001, PROP_LON, phone="+34 1", ref="gers:s"),
+                           PROP_LAT + 0.0001, PROP_LON, phone="+34 965 04 18 24", ref="gers:s"),
                 _ovt_place("CaixaBank", "bank_or_credit_union",
-                           PROP_LAT + 0.003, PROP_LON + 0.003, phone="+34 2", ref="gers:c")]
+                           PROP_LAT + 0.003, PROP_LON + 0.003, phone="+34 965 06 18 26", ref="gers:c")]
 
     result = pipeline.run(property_id, use_claude=False, only_categories={"atm"},
                           http_client=http_client, anthropic_client=FakeAnthropic(),
@@ -3163,10 +3164,10 @@ def test_shisha_contacts_reach_the_poi_created_and_matched(monkeypatch, property
     from enrich import db as edb
     _stub_web_pass(monkeypatch, bars=[
         {"name": "Kalani Lounge", "place_address": "av. Kalani, Costa Adeje",
-         "website": "https://kalani.test", "phone": "+34 111",
+         "website": "https://kalani.test", "phone": "+34 965 05 18 25",
          "source_url": "https://ex.test/k"},
         {"name": "Mogu", "place_address": "", "website": "https://mogu.test",
-         "phone": "+34 222", "source_url": "https://ex.test/m"}])
+         "phone": "+34 965 07 18 27", "source_url": "https://ex.test/m"}])
     monkeypatch.setattr(pipeline, "_commune_center", lambda *a, **k: (28.12, -16.72))
     monkeypatch.setattr(pipeline, "_geocode_local_commerce",
                         lambda *a, **k: (28.12, -16.72, "Adeje", False))
@@ -3177,7 +3178,7 @@ def test_shisha_contacts_reach_the_poi_created_and_matched(monkeypatch, property
         c.execute("""INSERT INTO pois (property_id, category_code, name, geom, source, status,
                                        phone)
                      VALUES (%s,'bar','Mogu',ST_SetSRID(ST_MakePoint(-16.74,28.09),4326),
-                             'osm','approved','+34 DEJA')""", (property_id,))
+                             'osm','approved','+34 965 21 18 41')""", (property_id,))
         c.commit()
         harv = [{"name": "Mogu", "lat": 28.09, "lon": -16.74, "category": "bar"}]
         pipeline._discover_shisha_bars(c, {"id": property_id, "country_code": "ES",
@@ -3190,11 +3191,11 @@ def test_shisha_contacts_reach_the_poi_created_and_matched(monkeypatch, property
     # Créé dans la rubrique dédiée, AVEC son site et son téléphone.
     k = rows["Kalani Lounge"]
     assert k["category_code"] == "shisha" and k["website"] == "https://kalani.test"
-    assert k["phone"] == "+34 111"
+    assert k["phone"] == "+34 965 05 18 25"
     # Apparié : le site MANQUANT est comblé, le téléphone DÉJÀ PRÉSENT n'est pas écrasé.
     m = rows["Mogu"]
     assert m["category_code"] == "bar" and m["subtype"] == "shisha"
-    assert m["website"] == "https://mogu.test" and m["phone"] == "+34 DEJA"
+    assert m["website"] == "https://mogu.test" and m["phone"] == "+34 965 21 18 41"
 
 
 def test_geocode_guard_anchors_on_the_property_not_only_the_town_hall(monkeypatch):
@@ -3351,12 +3352,12 @@ def test_sector_memory_enriches_and_never_empties():
     un guide ne doit pas maigrir parce qu'une recherche a moins bien répondu ce jour-là.
     Le frais gagne sur le champ (plus à jour), l'ancien survit s'il n'est plus rendu."""
     from enrich import sector
-    memoire = [{"name": "Casa Manolo", "phone": "+34 1"}, {"name": "La Marejada"}]
-    frais = [{"name": "casa manolo", "phone": "+34 NOUVEAU"}, {"name": "Brown's"}]
+    memoire = [{"name": "Casa Manolo", "phone": "+34 965 04 18 24"}, {"name": "La Marejada"}]
+    frais = [{"name": "casa manolo", "phone": "+34 965 25 18 45"}, {"name": "Brown's"}]
     out = sector.merge_items(memoire, frais)
     noms = [it["name"] for it in out]
     assert "Brown's" in noms and "La Marejada" in noms          # rien n'est perdu
-    assert out[0]["phone"] == "+34 NOUVEAU"                     # le frais gagne
+    assert out[0]["phone"] == "+34 965 25 18 45"                     # le frais gagne
     assert len([n for n in noms if n.lower() == "casa manolo"]) == 1   # pas de doublon
     # Idempotent : refusionner ne change rien (ordre déterministe).
     assert sector.merge_items(out, frais) == out
@@ -3549,7 +3550,7 @@ def test_service_rules_asks_only_about_what_the_sector_does_not_know(monkeypatch
 
     def fake_qualify(code, label, pois, city, cc, client, today=None):
         asked.append([p["name"] for p in pois])
-        return ({ce._norm_service_name(p["name"]): {"phone": "+34 1",
+        return ({ce._norm_service_name(p["name"]): {"phone": "+34 965 04 18 24",
                                                     "source_url": "https://e.test"}
                   for p in pois}, {"cost_cts": 3.0, "attempts": []})
 
@@ -3619,9 +3620,9 @@ def test_merge_map_keeps_negative_answers_without_erasing_known_ones():
     """V2-78c — « demandé, rien trouvé » entre en mémoire (sinon le lieu relance l'appel à
     chaque guide) mais n'écrase jamais une réponse pleine déjà acquise."""
     from enrich import sector
-    old = {"loca rent": {"phone": "+34 1"}}
+    old = {"loca rent": {"phone": "+34 965 04 18 24"}}
     out = sector.merge_map(old, {"loca rent": {}, "sol cars": {}})
-    assert out == {"loca rent": {"phone": "+34 1"}, "sol cars": {}}
+    assert out == {"loca rent": {"phone": "+34 965 04 18 24"}, "sol cars": {}}
 
 
 def test_service_rules_remembers_what_the_web_did_not_find(monkeypatch, property_id):
@@ -3634,7 +3635,7 @@ def test_service_rules_remembers_what_the_web_did_not_find(monkeypatch, property
     def fake_qualify(code, label, pois, city, cc, client, today=None):
         asked.append([p["name"] for p in pois])
         # Le web ne rend QU'UN lieu, et sous une autre graphie ; l'autre : rien.
-        return ({"radio taxi altea": {"phone": "+34 2", "source_url": "u"}},
+        return ({"radio taxi altea": {"phone": "+34 965 06 18 26", "source_url": "u"}},
                 {"cost_cts": 6.5, "attempts": []})
 
     monkeypatch.setattr(ce, "qualify_services", fake_qualify)
@@ -4049,7 +4050,7 @@ def test_dense_zone_without_vitals_asks_the_web_for_a_hospital(monkeypatch):
         conn.commit()
     ai = FakeAnthropic(local_commerces=[
         {"name": "Clínica San Jaime", "category": "hospital",
-         "place_address": "Calle Mayor 3, Orihuela Costa", "phone": "+34 966 11 11 11",
+         "place_address": "Calle Mayor 3, Orihuela Costa", "phone": "+34 965 18 18 38",
          "source_url": "https://ayto.example/salud", "verified_on": "2026-10-05"}])
     try:
         with httpx.Client(transport=httpx.MockTransport(no_hospital)) as client:

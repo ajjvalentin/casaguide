@@ -334,7 +334,7 @@ def test_quota_on_second_property_stops_pass(keyed, owner, monkeypatch, caplog):
             raise overpass.OverpassQuotaExceeded(KEYED_URL, 429, "", "quota_exceeded",
                                                  "quota mensuel épuisé")
         i = refs.index(rs[0])
-        return {rs[0]: {"state": "ok", **same[i], "phone": "+34 9"}}
+        return {rs[0]: {"state": "ok", **same[i], "phone": "+34 965 12 18 32"}}
 
     monkeypatch.setattr(refresh, "due_properties", lambda *_a, **_k: list(pids))
     caplog.set_level(logging.INFO)
@@ -344,7 +344,7 @@ def test_quota_on_second_property_stops_pass(keyed, owner, monkeypatch, caplog):
     jobs = _jobs(pids)
     assert jobs == {pids[0]: "done", pids[1]: "failed"}          # 3ᵉ : aucun job
     with psycopg.connect(settings.db_dsn, row_factory=psycopg.rows.dict_row) as conn:
-        assert _row(conn, pois[0])["phone"] == "+34 9"
+        assert _row(conn, pois[0])["phone"] == "+34 965 12 18 32"
         assert _row(conn, pois[2])["last_checked_at"] is None
     assert "Passage ARRÊTÉ" in caplog.text and "non tenté" in caplog.text
     assert "1 non tenté(s)" in caplog.text

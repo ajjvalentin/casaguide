@@ -84,8 +84,8 @@ class FieldChange:
     new: Any
 
 
-def plan_refresh(poi: Mapping[str, Any], source_values: Mapping[str, Any]
-                 ) -> list[FieldChange]:
+def plan_refresh(poi: Mapping[str, Any], source_values: Mapping[str, Any],
+                 country_code: str | None = None) -> list[FieldChange]:
     """Changements à appliquer à une fiche RETENUE d'après sa source d'origine. PURE.
 
     Pour chacun de `REFRESH_FIELDS`, `system_may_write` décide : champ dans
@@ -95,11 +95,17 @@ def plan_refresh(poi: Mapping[str, Any], source_values: Mapping[str, Any]
     d'Overture ou de la complétion web sur une fiche OSM est donc remplacé si OSM en
     donne un, et conservé si OSM reste muet.
 
-    Le statut n'est pas vérifié ici (l'appelant ne passe que des fiches retenues)."""
+    Le statut n'est pas vérifié ici (l'appelant ne passe que des fiches retenues).
+
+    V2-98 : un téléphone source INVRAISEMBLABLE (`content_rules.plausible_phone`, pays
+    `country_code`) compte comme une source muette — il n'est jamais (ré)introduit."""
+    from enrich import content_rules   # noqa: PLC0415 — module pur, import local
     human = poi.get("human_fields") or ()
     out: list[FieldChange] = []
     for f in REFRESH_FIELDS:
         cur, new = poi.get(f), source_values.get(f)
+        if f == "phone" and not content_rules.plausible_phone(new, country_code):
+            continue
         if system_may_write(f, human, cur, new):
             out.append(FieldChange(f, cur, new))
     return out

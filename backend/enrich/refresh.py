@@ -369,7 +369,7 @@ def refresh_property(conn, property_id: str, *, osm_fetch: OsmFetch | None = Non
             if e["state_seen"] != "ok":
                 _problem(rep, p, e)
             # Rien n'est reporté depuis un élément fermé, disparu ou requalifié.
-            plan = locks.plan_refresh(p, e["ans"]) if state == "ok" else []
+            plan = locks.plan_refresh(p, e["ans"], cc) if state == "ok" else []
             if state == "ok":
                 rep.locked_skipped += _locked_differences(p, e["ans"])
             e["plan"] = plan

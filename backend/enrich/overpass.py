@@ -37,6 +37,8 @@ import math
 import re
 import time
 import unicodedata
+
+from enrich import content_rules
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -775,6 +777,10 @@ def _is_disqualified(category: str, tags: dict) -> bool:
     # Un vrai marché hebdomadaire n'a pas de tag `shop` (minimarket, commerce…).
     if category == "market" and "shop" in tags:
         return True
+    # V2-98 : étal ou supérette étiquetés `amenity=marketplace` — seul le NOM les trahit
+    # (constat La Zenia 2/12). Liste unique : `content_rules.MARKET_NAME_WORDS`.
+    if category == "market" and content_rules.market_name_rule(tags):
+        return True
     # Gare de TOURISME / PATRIMOINE (tram-musée, ligne préservée) : pas une gare de
     # transport réelle (V2-44 — cas « Middelplaat Haven (RTM) » du benchmark, tram
     # historique taggé railway=station).
@@ -905,6 +911,11 @@ def category_mismatch(category: str, tags: dict, country_code: str | None = None
     if not (any(tags.get(k) == v for k, v in positives)
             or any(all(tags.get(k) == v for k, v in combo) for combo in combos)):
         return "no_category_tag"
+    # V2-98 : règle NOMMÉE (« market_name_stall », « market_name_shop ») — elle remonte
+    # telle quelle dans la demande `criteria` au propriétaire.
+    named = content_rules.market_name_rule(tags) if category == "market" else None
+    if named:
+        return named
     if _is_disqualified(category, tags):
         return "disqualified"
     if category == "airport" and not _is_public_airport(tags):
@@ -1442,17 +1453,27 @@ def _script_of(s: str) -> str | None:
     return None
 
 
+def _lang_script_ok(value: str, country_lang: str | None) -> bool:
+    """V2-98 : `value` est écrit dans l'écriture de la langue du pays (`ja` → kanji/kana,
+    jamais du cyrillique). Faux dans un pays d'écriture latine (`country_lang` None)."""
+    allowed = content_rules._LANG_SCRIPTS.get(country_lang or "")
+    found = content_rules.scripts_of(value)
+    return bool(allowed) and bool(found) and found <= allowed
+
+
 def _pick_non_latin(tags: dict, disp: str, country_lang: str | None) -> str | None:
     """Meilleure variante de nom en écriture NON latine qui DIFFÈRE du nom affiché
-    (V2-66). Priorité à la langue du pays (`name:ja`…), puis toute autre `name:*` non
-    latine (ordre déterministe). None si aucune (ou dans un pays latin)."""
-    keys: list[str] = []
-    if country_lang:
-        keys.append(f"name:{country_lang}")
+    (V2-66). Priorité à la langue du pays (`name:ja`…), puis toute autre `name:*` —
+    V2-98 : TOUJOURS dans l'écriture de la langue du pays (au Japon, jamais un
+    `name:ru`), et jamais rien dans un pays d'écriture latine (`country_lang` None :
+    l'Espagne retenait « Музей моря и соли »)."""
+    if not country_lang:
+        return None
+    keys: list[str] = [f"name:{country_lang}"]
     keys += sorted(k for k in tags if k.startswith("name:") and k not in keys)
     for k in keys:
         v = (tags.get(k) or "").strip()
-        if v and v != disp and _is_non_latin(v):
+        if v and v != disp and _is_non_latin(v) and _lang_script_ok(v, country_lang):
             return v
     return None
 
@@ -1473,13 +1494,19 @@ def _pick_latin(tags: dict, disp: str) -> str | None:
     return None
 
 
-def local_meta_from(display: str, local: str | None) -> dict:
+def local_meta_from(display: str, local: str | None,
+                    country_code: str | None = None) -> dict:
     """Fragment `completion_meta` {`_name_local`, `_name_script`} pour un nom LOCAL fourni
     HORS OSM (pick éditorial issu de la recherche web, V2-66b cas (a)). On ne retient que
     ce qui apporte quelque chose : un nom local en écriture NON latine, différent du nom
-    affiché. Sinon `{}` (aucune régression en pays latin). Miroir de `_local_name_meta`."""
+    affiché. Sinon `{}` (aucune régression en pays latin). Miroir de `_local_name_meta`.
+
+    V2-98 : seulement dans un pays d'écriture non latine, et dans SON écriture
+    (`content_rules.local_name_allowed`) — pays inconnu ⇒ rien."""
     loc = (local or "").strip()
     if not loc or loc == (display or "").strip() or not _is_non_latin(loc):
+        return {}
+    if not content_rules.local_name_allowed(loc, country_code):
         return {}
     meta = {"_name_local": loc}
     script = _script_of(loc)
@@ -1505,8 +1532,10 @@ def _local_name_meta(tags: dict, disp: str, country_lang: str | None) -> dict:
         latin = _pick_latin(tags, disp)
         if latin:                       # nom latin lisible → il passe en tête
             meta["_name_latin"] = latin
-            meta["_name_local"] = disp
-            meta["_name_script"] = _script_of(disp) or ""
+            # V2-98 : l'original n'est retenu comme nom LOCAL que dans l'écriture du pays.
+            if _lang_script_ok(disp, country_lang):
+                meta["_name_local"] = disp
+                meta["_name_script"] = _script_of(disp) or ""
     else:
         local = _pick_non_latin(tags, disp, country_lang)
         if local:
@@ -1520,7 +1549,8 @@ def _local_name_meta(tags: dict, disp: str, country_lang: str | None) -> dict:
 
 
 def _element_to_poi(el: dict, lat0: float, lon0: float,
-                    country_lang: str | None = None) -> dict | None:
+                    country_lang: str | None = None,
+                    country_code: str | None = None) -> dict | None:
     """Transforme un élément Overpass en POI. Conserve les tags (`_tags`) pour la
     re-ventilation par catégorie ; ils sont retirés par `_finalize`.
 
@@ -1559,9 +1589,18 @@ def _element_to_poi(el: dict, lat0: float, lon0: float,
     # V2-93 : ce que OSM dit LUI-MÊME des trois champs reportables, avant tout
     # comblement (Overture, mémoire éditoriale, fusion de doublons) — en mémoire, jamais
     # stocké ; `locks.source_values_of` le lit à l'upsert d'une fiche retenue.
+    # V2-98 : un téléphone MANIFESTEMENT faux (« +34966123456 ») n'entre ni dans
+    # `phone` ni dans `source_values` (la revérification ne le réintroduit donc pas) ;
+    # la valeur brute reste dans les étiquettes (`_tags` → `pois.source_tags` au contrôle)
+    # et est notée en `completion_meta._phone_rejected`.
+    rejected_phone = None
+    if poi["phone"] and not content_rules.plausible_phone(poi["phone"], country_code):
+        rejected_phone, poi["phone"] = poi["phone"], None
     poi["source_values"] = {f: poi[f] for f in ("phone", "website", "opening_hours")}
     # Nom/adresse locaux (V2-66) + accès (V2-71b) : stockés en completion_meta.
     meta = dict(_local_name_meta(tags, name, country_lang))
+    if rejected_phone:
+        meta["_phone_rejected"] = rejected_phone
     acc = _access_from(tags)
     if acc:
         meta["_access"] = acc
@@ -1845,7 +1884,7 @@ def _run_buckets(client: httpx.Client, codes: list[str],
 
         parsed: list[dict] = []
         for el in elements:
-            p = _element_to_poi(el, lat, lon, country_lang)
+            p = _element_to_poi(el, lat, lon, country_lang, country_code)
             if p is None:
                 continue
             if is_generic_name(p["name"]):   # V2-44 : nom générique de type -> rejeté
@@ -1860,7 +1899,19 @@ def _run_buckets(client: httpx.Client, codes: list[str],
                 if category_matches(code, p["_tags"], country_code)
                 and p["crow_m"] <= query_radius[code]  # re-filtrage au rayon exact
             ]
+            if code == "market":
+                _log_named_rejections(code, parsed, country_code)
     return matched, failures, generic_dropped
+
+
+def _log_named_rejections(code: str, parsed: list[dict], country_code: str | None) -> None:
+    """Journal de moisson (V2-98) : chaque fiche écartée par une règle NOMMÉE le dit
+    (« market_name_stall », « market_name_shop »), avec sa référence OSM."""
+    for p in parsed:
+        rule = category_mismatch(code, p["_tags"], country_code)
+        if rule and rule.startswith("market_name_"):
+            log.info("Moisson « %s » : %s « %s » écarté — hors critères (%s)",
+                     code, p.get("source_ref"), p.get("name"), rule)
 
 
 def nearby_neighborhoods(lat: float, lon: float,

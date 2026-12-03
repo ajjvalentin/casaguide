@@ -252,10 +252,10 @@ def test_real_change_after_dismissed_criteria_opens_requalified(conn, prop):
 def test_criteria_poi_stays_ok_and_simple_fields_follow_source(conn, prop):
     poi = _poi(conn, prop)
     rep = _run(conn, prop, FakeOSM({_ref(conn, poi): _ans(
-        conn, poi, SUPER, phone="+34 NEUF", opening_hours="Mo-Su 10:00-22:00")}))
+        conn, poi, SUPER, phone="+34 965 23 18 43", opening_hours="Mo-Su 10:00-22:00")}))
     row = _row(conn, poi)
     assert rep.criteria == 1 and row["source_state"] == "ok"
-    assert (row["phone"], row["opening_hours"]) == ("+34 NEUF", "Mo-Su 10:00-22:00")
+    assert (row["phone"], row["opening_hours"]) == ("+34 965 23 18 43", "Mo-Su 10:00-22:00")
 
 
 def test_category_locked_neither_requalified_nor_criteria(conn, prop):

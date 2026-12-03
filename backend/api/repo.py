@@ -1269,6 +1269,10 @@ _POI_SELECT = (
     "p.dist_walk_m, p.walk_min, p.dist_drive_m, p.drive_min, "
     "p.source, p.source_ref, p.status, p.fetched_at, "
     "p.human_fields, p.status_by, "
+    # V2-98 : toponymes déclarés par la fiche (nom peu parlant, `content_rules`).
+    "ARRAY_REMOVE(ARRAY[p.source_tags->>'addr:city', p.source_tags->>'addr:suburb', "
+    "p.source_tags->>'addr:place', p.source_tags->>'addr:hamlet', "
+    "p.source_tags->>'addr:neighbourhood'], NULL) AS source_places, "
     # V2-95 : suivi par la source (mention « N'est plus suivi par sa source »).
     "p.source_state, p.last_checked_at, "
     # V2-96d : motif du choix d'aéroport → ordre d'affichage (airports.order_airports).
@@ -1972,7 +1976,15 @@ def guide_pois(conn, property_id: str) -> list[dict]:
                   CASE WHEN p.has_location THEN p.walk_min END AS walk_min,
                   CASE WHEN p.has_location THEN p.dist_drive_m END AS dist_drive_m,
                   CASE WHEN p.has_location THEN p.drive_min END AS drive_min,
-                  p.status,
+                  p.status, p.source, p.human_fields,
+                  -- V2-98 : toponymes que la fiche déclare (« quartier » connu du guide,
+                  -- `content_rules.guide_places`) — retirés avant tout affichage.
+                  ARRAY_REMOVE(ARRAY[p.source_tags->>'addr:city',
+                                     p.source_tags->>'addr:suburb',
+                                     p.source_tags->>'addr:place',
+                                     p.source_tags->>'addr:hamlet',
+                                     p.source_tags->>'addr:neighbourhood'], NULL)
+                      AS source_places,
                   jsonb_exists(p.completion_meta, '_nearest_of_network')
                       AS nearest_of_network,
                   jsonb_exists(p.completion_meta, '_editorial') AS editorial,

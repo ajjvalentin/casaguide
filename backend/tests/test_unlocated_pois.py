@@ -103,7 +103,7 @@ def owner_guide():
                                  status, phone, website, has_location, walk_min, dist_walk_m)
                VALUES (%s, 'babysitter', 'Sitly Suisse',
                        ST_SetSRID(ST_MakePoint(%s, %s), 4326), 'claude',
-                       'claude:babysitter:sitly', 'approved', '+41 79 000 00 00',
+                       'claude:babysitter:sitly', 'approved', '+41 27 333 18 40',
                        'https://sitly.example', FALSE, 0, 0)""", (pid, HOME[1], HOME[0]))
         c.execute(
             """INSERT INTO pois (property_id, category_code, name, geom, source, source_ref,
@@ -132,7 +132,7 @@ def test_owner_guide_unlocated_poi_end_to_end(owner_guide):
     page = tc.get(f"/g/{token}").text
     card = _html.unescape(_card(page, "Sitly Suisse"))
     assert "route-link" not in card and '<div class="dist"></div>' in card
-    assert "https://sitly.example" in card and "tel:+41790000000" in card
+    assert "https://sitly.example" in card and "tel:+41273331840" in card
     assert "Sitly Suisse" not in _map_names(page)
     data = tc.get(f"/g/{token}/data").json()
     d = next(p for p in data["pois"] if p["name"] == "Sitly Suisse")

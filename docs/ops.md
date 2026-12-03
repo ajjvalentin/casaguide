@@ -670,6 +670,22 @@ sortant ni payant, rien de secret dans `lines`/`alerts`, quelques dixièmes de s
 Une vérification qui lève une exception s'affiche « indisponible » et rejoint « À
 REGARDER » sans arrêter les autres. Ajouter un test dans `backend/tests/test_recette.py`.
 
+### Heures, dernier passage nocturne, contrôle « Contenu » (V2-98)
+
+- **Heures** : le serveur est en UTC ; toutes les heures du rapport sont converties en
+  **heure de Madrid** (`recette.REPORT_TZ`), l'en-tête le dit. Une date naïve est lue en UTC.
+- **Revérification nocturne** : `ops/refresh_pois.py` écrit à chaque passage réel (pas en
+  `--dry-run`) `backend/var/ops/refresh.json` (`CASAGUIDE_REFRESH_STATE`) — heure UTC avec
+  fuseau, logements à contrôler, échecs, non tentés — **même à zéro logement**. La recette
+  affiche ce dernier passage (alerte au-delà de 26 h), puis les derniers contrôles (jobs).
+- **Contenu** : la recette rejoue la passe d'affichage réelle
+  (`enrich/content_rules.prepare_guide_pois`) sur les fiches retenues des guides publiés et
+  compte ce qui SURVIT : téléphones invraisemblables, noms locaux hors de propos, marchés
+  hors critères (`market_name_rule`). « En base » = avant la passe (masqué à l'affichage) ;
+  un marché d'un guide de logement avec une demande ouverte est « en attente du
+  propriétaire ». Attendu : zéro affiché. Téléphones en base : `ops/fix_implausible_phones.py`
+  (compte ; `--apply` écrit, journal `system`, un lot annulable).
+
 ### Watchdog : historique persistant
 
 `/run/casaguide-watchdog.json` (compteur) vit en mémoire et disparaît au redémarrage de

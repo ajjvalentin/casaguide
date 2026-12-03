@@ -32,6 +32,7 @@ from typing import Any
 from enrich import airports as _airports                 # V2-96d : ordre des aéroports
 from enrich.sector import display_place as _guest_place   # V2-97 : libellé du lieu
 from enrich import overpass as _overpass                 # V2-89 : règles tabac par pays
+from enrich import content_rules as _content_rules       # V2-98 : qualité du contenu
 
 from . import i18n as _i18n_mod
 from .assets import versioned
@@ -1359,7 +1360,8 @@ def _render_poi_local(p: dict, lang: str) -> str:
     # (« Janu Mercato (ジャヌ メルカート) » porte déjà l'écriture d'origine).
     if name_local and name_local != disp and name_local not in disp:
         rows.append(_local_copy_row(name_local, lang, speakable=True))
-    elif not name_local and not (p.get("name_latin") or "").strip() and _is_non_latin(raw):
+    elif not name_local and not (p.get("name_latin") or "").strip() and _is_non_latin(raw) \
+            and not p.get("no_local_row"):     # V2-98 : jamais en pays d'écriture latine
         rows.append(_local_copy_row(raw, lang, speakable=True))     # cas (b)
     addr_local = (p.get("addr_local") or "").strip()
     if addr_local:
@@ -2176,6 +2178,22 @@ def _norm_label(s: str) -> str:
 _NEAREST_SUFFIX_RE = re.compile(r"\s*\(\s*station la plus proche\s*\)\s*$", re.IGNORECASE)
 
 
+def _category_label(p: dict, lang: str) -> str:
+    """Libellé de la catégorie d'une fiche dans la langue du guide (overlay compris)."""
+    code = p.get("category_code") or ""
+    return _seed_label(lang, _i18n_mod.poi_category_key(code), p.get("category_name"), code)
+
+
+def prepare_display_pois(pois: list[dict], prop: dict, lang: str) -> list[dict]:
+    """V2-98 — passe UNIQUE de qualité du contenu avant tout affichage du guide (SSR,
+    `/data`, carte, recherche) : `content_rules.prepare_guide_pois` avec le pays, la
+    nature (guide voyageur) et le libellé de catégorie du guide. Rien n'est écrit."""
+    return _content_rules.prepare_guide_pois(
+        pois, country_code=prop.get("country_code"),
+        guest_guide=bool(prop.get("guest_guide")),
+        label_for=lambda p: _category_label(p, lang), prop=prop)
+
+
 def _poi_display_name(p: dict, lang: str) -> str:
     """Nom d'affichage d'un POI (V2-51b) : si c'est le survivant d'un réseau (marqueur
     `nearest_of_network` OU ancien nom portant le suffixe français figé), on affiche le
@@ -2185,6 +2203,12 @@ def _poi_display_name(p: dict, lang: str) -> str:
     lisible existe (`name_latin`), on l'affiche EN PREMIER (le voyageur ne peut ni lire ni
     prononcer みんなのぱんや) ; l'original passe en 2e ligne (`_render_poi_local`)."""
     name = (p.get("name_latin") or p.get("name") or "").strip()
+    # V2-98 : nom peu parlant (« Pharmacy », « Dehesa de Campoamor » pour un tabac) →
+    # libellé de catégorie dans la langue du guide (`content_rules.clear_kind`, posé par
+    # `prepare_display_pois`). Le champ `name` n'est jamais modifié.
+    if p.get("clear_kind"):
+        name = _content_rules.apply_clear_kind(name, p["clear_kind"],
+                                               _category_label(p, lang))
     nu = _NEAREST_SUFFIX_RE.sub("", name).strip()
     is_network = bool(p.get("nearest_of_network")) or nu != name
     if is_network and nu:

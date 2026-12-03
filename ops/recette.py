@@ -41,6 +41,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
+from zoneinfo import ZoneInfo
 
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
@@ -52,6 +53,10 @@ DISK_ALERT_PCT = 80
 MEM_ALERT_PCT = 90
 SLOW_STEP_S = 5.0
 WATCHDOG_WINDOW_D = 7
+STALE_REFRESH_H = 26         # dernier passage de la revérification plus vieux → à regarder
+# V2-98 : le serveur est en UTC ; TOUTES les heures du rapport sont dites en heure de
+# Madrid (celle d'André et des timers), et l'en-tête le précise.
+REPORT_TZ = ZoneInfo("Europe/Madrid")
 
 
 # ── Contexte (tout ce qui touche le système est injectable) ──────────────────
@@ -152,8 +157,14 @@ def human_size(n: float) -> str:
     return f"{n:.1f} Go"
 
 
-def _fmt_dt(d: _dt.datetime) -> str:
-    return d.astimezone().strftime("%d/%m %H:%M")
+def _fmt_dt(d: _dt.datetime | str) -> str:
+    """Date-heure en heure de Madrid (V2-98). Une date naïve est lue en UTC (horloge du
+    serveur) ; une chaîne ISO est acceptée."""
+    if isinstance(d, str):
+        d = _dt.datetime.fromisoformat(d)
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=_dt.timezone.utc)
+    return d.astimezone(REPORT_TZ).strftime("%d/%m %H:%M")
 
 
 # ── Vérifications ────────────────────────────────────────────────────────────
@@ -277,7 +288,7 @@ def check_backups(ctx: Context) -> Section:
                             f"(> {STALE_BACKUP_H} h)")
     last = state.get("last_attempt") or {}
     if last and not last.get("ok"):
-        s.lines.append(f"           dernier essai EN ÉCHEC ({last.get('at')}) : "
+        s.lines.append(f"           dernier essai EN ÉCHEC ({_fmt_dt(last['at']) if last.get('at') else '?'}) : "
                        f"{last.get('error')}")
         s.alerts.append(f"dernière copie hors site en échec : {last.get('error')}")
     return s
@@ -298,10 +309,30 @@ def check_refresh(ctx: Context) -> Section:
     ).fetchone()
     pending = ctx.db.execute(
         "SELECT count(*) AS n FROM poi_reviews WHERE state = 'pending'").fetchone()["n"]
+    # V2-98 : le dernier PASSAGE (fichier écrit par ops/refresh_pois.py), même sans
+    # logement à contrôler — les jobs seuls ne disaient rien d'une nuit « vide ».
+    passage = _read_json(Path(ctx.get(
+        "CASAGUIDE_REFRESH_STATE",
+        str(ctx.app_dir / "backend" / "var" / "ops" / "refresh.json"))))
+    if passage.get("at"):
+        when = _dt.datetime.fromisoformat(passage["at"])
+        age = ctx.now - when
+        s.lines.append(f"dernier passage {_fmt_dt(when)} (il y a {human_age(age)}) — "
+                       f"{passage.get('properties', 0)} logement(s) à contrôler"
+                       + (f", {passage['failed']} en échec" if passage.get("failed") else "")
+                       + (f", {passage['skipped']} non tenté(s)" if passage.get("skipped")
+                          else ""))
+        if age > _dt.timedelta(hours=STALE_REFRESH_H):
+            s.alerts.append(f"revérification : dernier passage il y a {human_age(age)} "
+                            f"(> {STALE_REFRESH_H} h)")
+    else:
+        s.lines.append("dernier passage non enregistré (le premier après V2-98 le "
+                       "notera)")
     if not row or not row["last_at"]:
-        s.lines.append(f"aucun passage enregistré — demandes ouvertes {pending}")
+        s.lines.append(f"aucun logement contrôlé enregistré — demandes ouvertes {pending}")
         return s
-    s.lines.append(f"{_fmt_dt(row['last_at'])} — {row['properties']} logement(s), "
+    s.lines.append(f"derniers contrôles {_fmt_dt(row['last_at'])} — "
+                   f"{row['properties']} logement(s), "
                    f"{row['modified']} modification(s), {pending} demande(s) ouverte(s)"
                    + (f", {row['failed']} en échec" if row["failed"] else ""))
     if row["failed"]:
@@ -348,6 +379,84 @@ def check_guest_generation(ctx: Context) -> Section:
                             "dernière génération")
     if job["status"] == "failed":
         s.alerts.append("dernière génération de guide voyageur en échec")
+    return s
+
+
+# V2-98 — fiches que les guides publiés MONTRERAIENT avec un défaut de contenu. La
+# recette rejoue la passe d'affichage réelle (`content_rules.prepare_guide_pois`) sur la
+# base : un défaut qui survit à cette passe est un défaut que le voyageur voit.
+CONTENT_SQL = """
+    SELECT pr.id AS property_id, pr.country_code, pr.guest_guide, pr.city,
+           p.name, p.category_code, p.source, p.phone, p.human_fields,
+           p.completion_meta->>'_name_local' AS name_local,
+           p.completion_meta->>'_name_latin' AS name_latin,
+           EXISTS (SELECT 1 FROM poi_reviews r WHERE r.poi_id = p.id
+                    AND r.state = 'pending') AS review_pending
+      FROM pois p JOIN properties pr ON pr.id = p.property_id
+     WHERE pr.status = 'published' AND p.status IN ('approved', 'edited')"""
+
+
+def content_counts(rows: list[dict]) -> dict:
+    """Compte, par défaut, les fiches EN BASE et celles qui restent AFFICHÉES après la
+    passe d'affichage. PURE (hors import du module de règles)."""
+    from enrich import content_rules as cr   # noqa: PLC0415
+    by_prop: dict = {}
+    for r in rows:
+        by_prop.setdefault(r["property_id"], []).append(dict(r))
+    c = {"phone_base": 0, "phone_shown": 0, "local_base": 0, "local_shown": 0,
+         "market_base": 0, "market_shown": 0, "market_pending": 0}
+
+    def market_bad(p, human) -> bool:
+        return (p["category_code"] == "market" and p.get("source") == "osm"
+                and "category_code" not in human
+                and bool(cr.market_name_rule({"amenity": "marketplace",
+                                              "name": p.get("name")})))
+    for pois in by_prop.values():
+        cc, guest = pois[0]["country_code"], bool(pois[0]["guest_guide"])
+        human = {id(p): tuple(p.get("human_fields") or ()) for p in pois}
+        for p in pois:
+            h = human[id(p)]
+            c["phone_base"] += (p["phone"] is not None and "phone" not in h
+                                and not cr.plausible_phone(p["phone"], cc))
+            c["local_base"] += bool(p["name_local"]) and not cr.local_name_allowed(
+                p["name_local"], cc)
+            c["market_base"] += market_bad(p, h)
+        shown = cr.prepare_guide_pois(pois, country_code=cc, guest_guide=guest)
+        for p in shown:
+            h = human[id(p)]
+            c["phone_shown"] += (p["phone"] is not None and "phone" not in h
+                                 and not cr.plausible_phone(p["phone"], cc))
+            c["local_shown"] += bool(p["name_local"]) and not cr.local_name_allowed(
+                p["name_local"], cc)
+            if market_bad(p, h):
+                if p.get("review_pending"):
+                    c["market_pending"] += 1   # demande au propriétaire en cours
+                else:
+                    c["market_shown"] += 1
+    return c
+
+
+@check("Contenu")
+def check_content(ctx: Context) -> Section:
+    s = Section()
+    backend = str(ctx.app_dir / "backend")
+    if backend not in sys.path:
+        sys.path.insert(0, backend)
+    c = content_counts(ctx.db.execute(CONTENT_SQL).fetchall())
+    s.lines.append(f"téléphones invraisemblables affichés {c['phone_shown']} "
+                   f"(en base {c['phone_base']})")
+    s.lines.append(f"noms locaux hors de propos affichés {c['local_shown']} "
+                   f"(en base {c['local_base']}, masqués à l'affichage)")
+    s.lines.append(f"marchés hors critères affichés {c['market_shown']}"
+                   + (f" — {c['market_pending']} en attente du propriétaire"
+                      if c["market_pending"] else ""))
+    if c["phone_base"]:
+        s.lines.append("  → rattrapage : ops/fix_implausible_phones.py --apply")
+    for key, label in (("phone_shown", "téléphone(s) invraisemblable(s)"),
+                       ("local_shown", "nom(s) local(aux) hors de propos"),
+                       ("market_shown", "marché(s) hors critères")):
+        if c[key]:
+            s.alerts.append(f"contenu : {c[key]} {label} affiché(s)")
     return s
 
 
@@ -416,7 +525,8 @@ def _meminfo(path: Path) -> tuple[int, int] | None:
 # ── Rapport ──────────────────────────────────────────────────────────────────
 
 def report(ctx: Context, checks=None) -> tuple[str, list[str]]:
-    out = [f"══ RECETTE Holaguia — {ctx.now.astimezone():%d/%m/%Y %H:%M} ══"]
+    out = [f"══ RECETTE Holaguia — {ctx.now.astimezone(REPORT_TZ):%d/%m/%Y %H:%M} "
+           "(heure de Madrid) ══"]
     alerts: list[str] = []
     for title, fn in (checks or CHECKS):
         try:

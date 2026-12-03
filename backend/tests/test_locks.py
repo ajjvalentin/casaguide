@@ -10,8 +10,8 @@ from enrich.locks import EDITABLE_FIELDS, LOCKABLE_FIELDS, system_may_write
 def test_locked_field_is_never_written():
     """Branche 1 : un champ saisi par un humain n'est jamais réécrit, même si la
     source apporte une valeur neuve et non vide."""
-    assert system_may_write("phone", {"phone", "name"}, "+41 27 000 00 00",
-                            "+41 27 111 11 11") is False
+    assert system_may_write("phone", {"phone", "name"}, "+41 27 331 18 40",
+                            "+41 27 332 18 40") is False
 
 
 @pytest.mark.parametrize("incoming", [None, "", "   ", [], {}])
@@ -36,7 +36,7 @@ def test_unlocked_changed_value_may_be_written():
     y compris pour remplir un champ vide et pour `geom`."""
     assert system_may_write("opening_hours", {"name"}, "Mo-Fr 08:00-18:00",
                             "Mo-Sa 08:00-19:00") is True
-    assert system_may_write("phone", [], None, "+34 965 00 00 00") is True
+    assert system_may_write("phone", [], None, "+34 965 15 18 35") is True
     assert system_may_write("geom", ["phone"], (7.1, 46.2), (7.2, 46.2)) is True
 
 
@@ -58,8 +58,8 @@ def test_lockable_fields_are_the_editable_ones_plus_geom():
 
 from enrich.locks import REFRESH_FIELDS, FieldChange, plan_refresh, source_values_of  # noqa: E402
 
-_BASE = {"phone": "+34 1", "website": "https://a.example", "opening_hours": "Mo-Fr 09:00-18:00"}
-_NEW = {"phone": "+34 2", "website": "https://b.example", "opening_hours": "Mo-Sa 09:00-20:00"}
+_BASE = {"phone": "+34 965 04 18 24", "website": "https://a.example", "opening_hours": "Mo-Fr 09:00-18:00"}
+_NEW = {"phone": "+34 965 06 18 26", "website": "https://b.example", "opening_hours": "Mo-Sa 09:00-20:00"}
 
 
 @pytest.mark.parametrize("f", REFRESH_FIELDS)
@@ -88,35 +88,35 @@ def test_plan_refresh_changed_value_written(f):
 def test_plan_refresh_fills_null_and_ignores_other_fields():
     """Un champ NULL est rempli ; un nom/une adresse fournis par la source sont ignorés."""
     poi = {"phone": None, "website": None, "opening_hours": None, "human_fields": []}
-    plan = plan_refresh(poi, {"phone": "+34 3", "name": "Autre", "address": "Calle 9"})
-    assert plan == [FieldChange("phone", None, "+34 3")]
+    plan = plan_refresh(poi, {"phone": "+34 965 08 18 28", "name": "Autre", "address": "Calle 9"})
+    assert plan == [FieldChange("phone", None, "+34 965 08 18 28")]
 
 
 def test_secondary_phone_on_osm_fiche_origin_wins_or_stays():
     """Téléphone venu d'Overture ou de la complétion web sur une fiche OSM : si OSM
     donne AUJOURD'HUI un téléphone, il l'emporte ; si OSM reste muet, on ne touche à
     rien (la source secondaire n'est jamais la référence)."""
-    poi = {"phone": "+34 999 (overture)", "website": None, "opening_hours": None,
+    poi = {"phone": "+34 965 47 19 90 (overture)", "website": None, "opening_hours": None,
            "human_fields": [],
            "completion_meta": {"_overture": {"fields": ["phone"]},
                                "phone": {"source_url": "https://web.example"}}}
-    assert plan_refresh(poi, {"phone": "+34 111"}) == [
-        FieldChange("phone", "+34 999 (overture)", "+34 111")]
+    assert plan_refresh(poi, {"phone": "+34 965 05 18 25"}) == [
+        FieldChange("phone", "+34 965 47 19 90 (overture)", "+34 965 05 18 25")]
     assert plan_refresh(poi, {"phone": None}) == []
 
 
 def test_source_values_of_prefers_harvest_origin_values():
     """À l'upsert : `source_values` (posé par la moisson OSM, avant tout comblement)
     fait foi ; à défaut, les champs comblés par Overture sont retirés."""
-    harvested = {"source": "osm", "phone": "+34 ovt", "website": "https://osm",
+    harvested = {"source": "osm", "phone": "+34 965 29 18 49", "website": "https://osm",
                  "opening_hours": None,
                  "source_values": {"phone": None, "website": "https://osm",
                                    "opening_hours": None}}
     assert source_values_of(harvested) == {"phone": None, "website": "https://osm",
                                            "opening_hours": None}
-    filled = {"source": "osm", "phone": "+34 ovt", "website": "https://w",
+    filled = {"source": "osm", "phone": "+34 965 29 18 49", "website": "https://w",
               "completion_meta": {"_overture": {"fields": ["phone"]}}}
     assert source_values_of(filled) == {"phone": None, "website": "https://w",
                                         "opening_hours": None}
-    ovt = {"source": "overture", "phone": "+34 5", "website": None}
-    assert source_values_of(ovt)["phone"] == "+34 5"
+    ovt = {"source": "overture", "phone": "+34 965 09 18 29", "website": None}
+    assert source_values_of(ovt)["phone"] == "+34 965 09 18 29"

@@ -64,7 +64,7 @@ def conn(prop):
 
 def _poi(conn, pid, *, status="approved", source="osm", source_ref=None,
          human_fields=(), **cols) -> str:
-    base = {"category_code": "restaurant", "name": "Casa Pepe", "phone": "+34 1",
+    base = {"category_code": "restaurant", "name": "Casa Pepe", "phone": "+34 965 04 18 24",
             "website": "https://casa.example", "opening_hours": "Mo-Fr 09:00-18:00",
             "address": "Calle 2", "description_md": "Paella au feu de bois.",
             "owner_comment": "Notre cantine", "dist_walk_m": 300, "walk_min": 4}
@@ -177,7 +177,7 @@ def test_field_cleared_by_owner_stays_empty(conn, prop):
     repo.edit_poi(conn, prop, poi, {"phone": ""})
     conn.commit()
     assert _row(conn, poi)["phone"] is None
-    osm = FakeOSM({_ref(conn, poi): {**_same(conn, poi), "phone": "+34 777"}})
+    osm = FakeOSM({_ref(conn, poi): {**_same(conn, poi), "phone": "+34 965 10 18 30"}})
     rep = _run(conn, prop, osm)
     assert _row(conn, poi)["phone"] is None and rep.locked_skipped == 1
 
@@ -190,7 +190,7 @@ def test_silent_source_keeps_value(conn, prop):
     rep = _run(conn, prop, osm)
     row = _row(conn, poi)
     assert (row["phone"], row["website"], row["opening_hours"]) == (
-        "+34 1", "https://casa.example", "Mo-Fr 09:00-18:00")
+        "+34 965 04 18 24", "https://casa.example", "Mo-Fr 09:00-18:00")
     assert rep.modified == 0 and rep.checked == 1
 
 
@@ -221,7 +221,7 @@ def test_closed_at_source_recorded_never_removed(conn, prop):
     `source_state_since` posé, fiche toujours approved et servie ; rien n'est reporté
     depuis un élément fermé."""
     poi = _poi(conn, prop)
-    osm = FakeOSM({_ref(conn, poi): {"opening_hours": "closed", "phone": "+34 9"}})
+    osm = FakeOSM({_ref(conn, poi): {"opening_hours": "closed", "phone": "+34 965 12 18 32"}})
     osm.answers[_ref(conn, poi)]["state"] = "closed"
     rep = _run(conn, prop, osm)
     row = _row(conn, poi)
@@ -311,12 +311,12 @@ def test_rejected_untouched_by_task_and_upsert(conn, prop):
     poi = _poi(conn, prop, status="rejected")
     ref = _ref(conn, poi)
     before = _row(conn, poi)
-    osm = FakeOSM({ref: {"phone": "+34 NEW", "opening_hours": "24/7"}})
+    osm = FakeOSM({ref: {"phone": "+34 965 24 18 44", "opening_hours": "24/7"}})
     rep = _run(conn, prop, osm)
     assert rep.checked == 0 and osm.calls == []
     db.upsert_pois(conn, prop, "restaurant", [{
         "name": "Autre nom", "lat": LAT + 0.01, "lon": LON, "source": "osm",
-        "source_ref": ref, "phone": "+34 NEW", "opening_hours": "24/7",
+        "source_ref": ref, "phone": "+34 965 24 18 44", "opening_hours": "24/7",
         "website": "https://new.example"}])
     conn.commit()
     after = _row(conn, poi)
@@ -349,14 +349,14 @@ def test_network_failure_isolated_job_failed_exit_nonzero(conn, owner, prop,
     def osm(refs):
         if bad_ref in refs:
             raise RuntimeError("HTTP 504 de overpass.test")
-        return {good_ref: {"state": "ok", **_same(conn, good), "phone": "+34 2"}}
+        return {good_ref: {"state": "ok", **_same(conn, good), "phone": "+34 965 06 18 26"}}
 
     monkeypatch.setattr(refresh, "due_properties", lambda *_a, **_k: [prop, other])
     code = _load_ops().main(["--env-file", "/nonexistent"], osm_fetch=osm,
                             overture_fetch=lambda *_: None)
     assert code == 1
     assert _row(conn, bad)["last_checked_at"] is None
-    assert _row(conn, good)["phone"] == "+34 2"
+    assert _row(conn, good)["phone"] == "+34 965 06 18 26"
     jobs = {str(r["property_id"]): r for r in conn.execute(
         "SELECT property_id, status, error FROM enrichment_jobs "
         "WHERE property_id IN (%s, %s) AND trigger = 'refresh'", (prop, other))}
@@ -372,7 +372,7 @@ def test_dry_run_writes_nothing_same_report(conn, prop):
     c = _poi(conn, prop)
     _poi(conn, prop, source="web", source_ref="web:reputed:x")
     answers = {_ref(conn, a): {**_same(conn, a), "website": "https://neuf.example"},
-               _ref(conn, b): {**_same(conn, b), "phone": "+34 LOCK"}}
+               _ref(conn, b): {**_same(conn, b), "phone": "+34 965 22 18 42"}}
     before = {i: _row(conn, i) for i in (a, b, c)}
     jobs0 = conn.execute("SELECT count(*) AS n FROM enrichment_jobs WHERE property_id = %s",
                          (prop,)).fetchone()["n"]
@@ -410,12 +410,12 @@ def test_overture_cache_lookup_and_out_of_cache(conn, prop):
 
     def ovt(refs, lat, lon):
         seen["args"] = (list(refs), round(lat, 3), round(lon, 3))
-        return {ref: {"state": "ok", "phone": "+34 OVT", "website": None,
+        return {ref: {"state": "ok", "phone": "+34 965 27 18 47", "website": None,
                       "opening_hours": None}}
     rep = _run(conn, prop, FakeOSM(), ovt=ovt)
     assert seen["args"] == ([ref], round(LAT, 3), round(LON, 3))
     row = _row(conn, ovt_poi)
-    assert row["phone"] == "+34 OVT" and row["website"] == "https://casa.example"
+    assert row["phone"] == "+34 965 27 18 47" and row["website"] == "https://casa.example"
     assert row["source_state"] == "ok" and rep.checked == 1
 
 
@@ -434,14 +434,14 @@ def test_overture_fetch_cached_by_gers_reads_local_cache_only(tmp_path):
             return self
 
         def fetchall(self):
-            return [("a1", "+34 1", ""), ]
+            return [("a1", "+34 965 04 18 24", ""), ]
 
         def close(self):
             pass
 
     out = overture.fetch_cached_by_gers(["gers:a1", "gers:b2", "node/1"], LAT, LON,
                                         connect=Con, zones=zones, cache_dir=tmp_path)
-    assert out == {"gers:a1": {"state": "ok", "phone": "+34 1", "website": None,
+    assert out == {"gers:a1": {"state": "ok", "phone": "+34 965 04 18 24", "website": None,
                                "opening_hours": None},
                    "gers:b2": {"state": "missing", "phone": None, "website": None,
                                "opening_hours": None}}
@@ -456,8 +456,8 @@ def test_overture_fetch_cached_by_gers_reads_local_cache_only(tmp_path):
 
 _MATRIX = [  # (courant, source, verrouillé)
     (cur, src, locked)
-    for cur in (None, "+34 1")
-    for src in (None, "", "   ", "+34 1", "+34 2")
+    for cur in (None, "+34 965 04 18 24")
+    for src in (None, "", "   ", "+34 965 04 18 24", "+34 965 06 18 26")
     for locked in (False, True)
 ]
 
@@ -476,7 +476,7 @@ def test_upsert_matches_plan_refresh_on_retained(conn, prop, field):
                          "address": "Autre rue", "description_md": "Autre texte",
                          "owner_comment": "Autre", "dist_walk_m": 9999, "walk_min": 99,
                          "source": "osm", "source_ref": before["source_ref"],
-                         "phone": "+34 fusion", "website": "https://fusion",
+                         "phone": "+34 965 28 18 48", "website": "https://fusion",
                          "opening_hours": "fusion",
                          "source_values": {f: (src if f == field else None)
                                            for f in REFRESH_FIELDS}}
@@ -495,13 +495,13 @@ def test_upsert_matches_plan_refresh_on_retained(conn, prop, field):
 def test_upsert_secondary_fill_never_reaches_retained(conn, prop):
     """Le téléphone qu'Overture a comblé sur un POI OSM moissonné (OSM muet) n'atteint
     pas une fiche retenue : la source d'origine est muette ⇒ rien ne change."""
-    poi = _poi(conn, prop, phone="+34 web")
+    poi = _poi(conn, prop, phone="+34 965 30 18 50")
     db.upsert_pois(conn, prop, "restaurant", [{
         "name": "Casa Pepe", "lat": LAT, "lon": LON, "source": "osm",
-        "source_ref": _ref(conn, poi), "phone": "+34 ovt",
+        "source_ref": _ref(conn, poi), "phone": "+34 965 29 18 49",
         "completion_meta": {"_overture": {"fields": ["phone"]}}}])
     conn.commit()
-    assert _row(conn, poi)["phone"] == "+34 web"
+    assert _row(conn, poi)["phone"] == "+34 965 30 18 50"
 
 
 def test_upsert_suggested_unchanged_behaviour(conn, prop):
@@ -566,7 +566,7 @@ def test_edit_poi_without_change_keeps_status_journal_translations(conn, prop):
     before = _row(conn, poi)
     n0 = len(_changes(conn, pid=prop))
     form = {"category_code": "restaurant", "name": "Casa Pepe", "locality": None,
-            "phone": "+34 1", "website": "https://casa.example", "cuisine": None,
+            "phone": "+34 965 04 18 24", "website": "https://casa.example", "cuisine": None,
             "description_md": "Paella au feu de bois.", "owner_comment": "Notre cantine"}
     out = repo.edit_poi(conn, prop, poi, form)
     conn.commit()
@@ -601,7 +601,7 @@ def test_refresh_jobs_do_not_consume_enrichment_quota(conn, prop):
 def test_refresh_makes_no_ai_cost(conn, prop):
     """Aucun appel IA : un passage n'écrit aucune ligne `api_costs`."""
     poi = _poi(conn, prop)
-    rep = _run(conn, prop, FakeOSM({_ref(conn, poi): {"phone": "+34 5"}}))
+    rep = _run(conn, prop, FakeOSM({_ref(conn, poi): {"phone": "+34 965 09 18 29"}}))
     assert conn.execute("SELECT count(*) AS n FROM api_costs WHERE job_id = %s",
                         (rep.job_id,)).fetchone()["n"] == 0
 
@@ -653,7 +653,7 @@ def test_fetch_by_refs_states_normalisation_and_batches(fast_overpass):
     élément sans nom toujours « existant »."""
     queries = []
     els = {
-        ("node", 1): {"tags": {"name": "A", "contact:phone": "+34 1",
+        ("node", 1): {"tags": {"name": "A", "contact:phone": "+34 965 04 18 24",
                                "opening_hours": "Mo-Fr 09:00-14:00"}, "lat": 1, "lon": 1},
         ("way", 2): {"tags": {"name": "B", "disused": "yes"}, "center": {"lat": 1, "lon": 1}},
         ("relation", 3): {"tags": {"website": "https://c.example"},
@@ -674,7 +674,7 @@ def test_fetch_by_refs_states_normalisation_and_batches(fast_overpass):
         res = overpass.fetch_by_refs(["node/1", "way/2", "relation/3", "node/4",
                                       "web:x"], client=client, batch_size=2)
     assert len(queries) == 2 and all(q.endswith("out center tags;") for q in queries)
-    assert res["node/1"] == {"state": "ok", "phone": "+34 1", "website": None,
+    assert res["node/1"] == {"state": "ok", "phone": "+34 965 04 18 24", "website": None,
                              "opening_hours": "Mo-Fr 09:00-14:00"}
     assert res["way/2"]["state"] == "closed"
     assert res["relation/3"] == {"state": "ok", "phone": None,

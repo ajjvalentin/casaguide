@@ -37,7 +37,12 @@ CREATE TABLE enrichment_jobs (id uuid PRIMARY KEY, property_id uuid, trigger tex
     status text, steps jsonb NOT NULL DEFAULT '{}', error text,
     started_at timestamptz, finished_at timestamptz);
 CREATE TABLE api_costs (id bigserial PRIMARY KEY, job_id uuid, cost_cts numeric);
-CREATE TABLE poi_reviews (id bigserial PRIMARY KEY, state text);
+CREATE TABLE poi_reviews (id bigserial PRIMARY KEY, state text, poi_id uuid);
+CREATE TABLE properties (id uuid PRIMARY KEY, country_code text, guest_guide boolean,
+    city text, status text);
+CREATE TABLE pois (id uuid PRIMARY KEY, property_id uuid, name text, category_code text,
+    source text, phone text, human_fields text[] NOT NULL DEFAULT '{}',
+    completion_meta jsonb, status text);
 """
 
 
@@ -92,7 +97,8 @@ def _snapshot(dsn: str) -> list:
     with psycopg.connect(dsn) as c:
         return [c.execute(f"SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) "
                           f"FROM {t} t").fetchone()[0]
-                for t in ("enrichment_jobs", "api_costs", "poi_reviews")]
+                for t in ("enrichment_jobs", "api_costs", "poi_reviews", "properties",
+                          "pois")]
 
 
 @pytest.fixture
@@ -136,7 +142,8 @@ def world(tmp_path, db):
     env = {"CASAGUIDE_DB": db, "CASAGUIDE_BACKUP_DIR": str(bdir),
            "CASAGUIDE_OFFSITE_REMOTE": "fake:bucket",
            "CASAGUIDE_OFFSITE_STATE": str(state),
-           "CASAGUIDE_WATCHDOG_HISTORY": str(tmp_path / "watchdog.jsonl")}
+           "CASAGUIDE_WATCHDOG_HISTORY": str(tmp_path / "watchdog.jsonl"),
+           "CASAGUIDE_REFRESH_STATE": str(tmp_path / "refresh.json")}
 
     class W:
         pass
@@ -287,3 +294,128 @@ def test_recette_sh_runs_end_to_end(world):
     assert "Dernière génération de guide voyageur" in r.stdout
     assert time.monotonic() - t0 < 30
     assert os.access(ROOT / "ops" / "recette.sh", os.X_OK)
+
+
+# ── V2-98 : heures de Madrid, dernier passage nocturne, contrôle « Contenu » ──
+
+from zoneinfo import ZoneInfo  # noqa: E402
+
+MADRID = ZoneInfo("Europe/Madrid")
+
+
+def _madrid(d: dt.datetime) -> str:
+    return d.astimezone(MADRID).strftime("%d/%m %H:%M")
+
+
+def test_times_are_madrid_time_everywhere(world):
+    """Le serveur est en UTC : chaque heure du rapport est dite en heure de Madrid, et
+    l'en-tête le précise (une heure UTC n'apparaît nulle part)."""
+    _seed(world.db)
+    utc = dt.timezone.utc
+    passage = (NOW - dt.timedelta(hours=3)).astimezone(utc).replace(microsecond=0)
+    (world.tmp / "refresh.json").write_text(json.dumps(
+        {"at": passage.isoformat(), "properties": 2, "failed": 0, "skipped": 0}))
+    failed_at = (NOW - dt.timedelta(minutes=10)).astimezone(utc).replace(microsecond=0)
+    world.state.write_text(json.dumps({
+        "last_success": {"at": (NOW - dt.timedelta(minutes=50)).isoformat(),
+                         "file": world.names[0], "size": 2048, "md5_checked": True},
+        "last_attempt": {"at": failed_at.isoformat(), "ok": False, "error": "réseau"}}))
+    text, _ = world.report()
+    assert text.splitlines()[0] == (f"══ RECETTE Holaguia — "
+                                    f"{NOW.astimezone(MADRID):%d/%m/%Y %H:%M} "
+                                    "(heure de Madrid) ══")
+    assert f"dernier passage {_madrid(passage)}" in text
+    assert f"EN ÉCHEC ({_madrid(failed_at)})" in text
+    with psycopg.connect(world.db) as c:
+        last = c.execute("SELECT max(started_at) FROM enrichment_jobs "
+                         "WHERE trigger = 'refresh'").fetchone()[0]
+    assert f"derniers contrôles {_madrid(last)}" in text
+    assert failed_at.isoformat() not in text
+
+
+def test_refresh_passage_shown_even_without_property(world):
+    """Un passage sans aucun logement à contrôler s'affiche (avant V2-98 : « aucun
+    passage enregistré »). Trop vieux → à regarder."""
+    at = (NOW - dt.timedelta(hours=5)).astimezone(dt.timezone.utc)
+    (world.tmp / "refresh.json").write_text(json.dumps(
+        {"at": at.isoformat(), "properties": 0, "failed": 0, "skipped": 0}))
+    text, alerts = world.report()
+    assert "dernier passage" in text and "0 logement(s) à contrôler" in text
+    assert "aucun logement contrôlé enregistré" in text
+    assert not any("revérification" in a for a in alerts)
+    old = (NOW - dt.timedelta(hours=30)).astimezone(dt.timezone.utc)
+    (world.tmp / "refresh.json").write_text(json.dumps(
+        {"at": old.isoformat(), "properties": 0}))
+    _, alerts = world.report()
+    assert any("revérification : dernier passage il y a 30 h" in a for a in alerts)
+    (world.tmp / "refresh.json").unlink()
+    text, alerts = world.report()
+    assert "dernier passage non enregistré" in text and alerts == []
+
+
+def test_refresh_script_records_the_passage(tmp_path, monkeypatch):
+    """`ops/refresh_pois.record_passage` écrit le passage (UTC, avec fuseau), même à
+    zéro logement ; un dossier illisible ne fait pas échouer le passage."""
+    import refresh_pois
+    monkeypatch.setenv("CASAGUIDE_REFRESH_STATE", str(tmp_path / "x" / "refresh.json"))
+    refresh_pois.record_passage(0, 0, 0)
+    got = json.loads((tmp_path / "x" / "refresh.json").read_text())
+    assert got["properties"] == 0 and got["at"].endswith("+00:00")
+    monkeypatch.setenv("CASAGUIDE_REFRESH_STATE", "/nonexistent/dir/refresh.json")
+    refresh_pois.record_passage(1, 0, 0)          # n'échoue pas
+
+
+def _seed_content(dsn: str) -> None:
+    owner_guide, guest_guide, draft = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with psycopg.connect(dsn, autocommit=True) as c:
+        for pid, guest, st in ((owner_guide, False, "published"),
+                               (guest_guide, True, "published"),
+                               (draft, False, "draft")):
+            c.execute("INSERT INTO properties VALUES (%s, 'ES', %s, 'La Zenia', %s)",
+                      (pid, guest, st))
+
+        def poi(pid, name, cat, *, phone=None, human=(), meta=None, status="approved"):
+            i = uuid.uuid4()
+            c.execute("INSERT INTO pois VALUES (%s, %s, %s, %s, 'osm', %s, %s, %s, %s)",
+                      (i, pid, name, cat, phone, list(human),
+                       json.dumps(meta) if meta else None, status))
+            return i
+        poi(owner_guide, "Coffe del mar", "cafe", phone="+34966123456")
+        poi(owner_guide, "Saisi à la main", "cafe", phone="+34966123456", human=["phone"])
+        poi(owner_guide, "Farmacia Campoamor", "pharmacy", phone="+34 965 320 584")
+        poi(owner_guide, "Museo del Mar y de la Sal", "sight",
+            meta={"_name_local": "Музей моря и соли"})
+        stall = poi(owner_guide, "Aceitunas, salazones y encurtidos Adelaida. puesto nº 12",
+                    "market")
+        poi(owner_guide, "Aguada Minimarket", "market")
+        poi(owner_guide, "Plasa", "market")
+        poi(guest_guide, "Aguada Minimarket", "market")             # masqué (voyageur)
+        poi(draft, "Aguada Minimarket", "market")                   # guide non publié
+        poi(owner_guide, "Minimarket rejeté", "market", status="rejected")
+        c.execute("INSERT INTO poi_reviews (state, poi_id) VALUES ('pending', %s)", (stall,))
+
+
+def test_content_check_counts_what_guests_would_see(world):
+    """Contrôle « Contenu » : la passe d'affichage réelle est rejouée sur la base. Ce
+    qu'elle masque (téléphone, nom local, marché d'un guide voyageur) compte « en
+    base », jamais « affiché » ; un marché hors critères d'un guide de logement reste
+    affiché tant que le propriétaire n'a pas de demande — sinon « en attente »."""
+    _seed(world.db)
+    _seed_content(world.db)
+    text, alerts = world.report()
+    assert "── Contenu" in text
+    assert "téléphones invraisemblables affichés 0 (en base 1)" in text
+    assert "ops/fix_implausible_phones.py --apply" in text
+    assert "noms locaux hors de propos affichés 0 (en base 1" in text
+    assert "marchés hors critères affichés 1 — 1 en attente du propriétaire" in text
+    assert alerts == ["contenu : 1 marché(s) hors critères affiché(s)"]
+
+
+def test_content_check_zero_on_a_clean_base(world):
+    _seed(world.db)
+    text, alerts = world.report()
+    for line in ("téléphones invraisemblables affichés 0 (en base 0)",
+                 "noms locaux hors de propos affichés 0 (en base 0",
+                 "marchés hors critères affichés 0"):
+        assert line in text, line
+    assert alerts == []

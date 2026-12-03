@@ -138,7 +138,35 @@ def main(argv: list[str] | None = None, *, osm_fetch=None, overture_fetch=None,
              sum(r.requalified for r in reports), sum(r.criteria for r in reports),
              sum(r.rematch_searches for r in reports),
              json.dumps(dict(sorted(by_reason.items())), ensure_ascii=False))
+    if not args.dry_run:
+        record_passage(len(reports), failed, skipped)
     return 1 if (failed or skipped) else 0
+
+
+def state_path() -> Path:
+    """Fichier du dernier PASSAGE (V2-98), lu par la recette. Surchargé par
+    `CASAGUIDE_REFRESH_STATE` (tests)."""
+    import os   # noqa: PLC0415
+    return Path(os.environ.get("CASAGUIDE_REFRESH_STATE")
+                or Path(__file__).resolve().parents[1] / "backend" / "var" / "ops"
+                / "refresh.json")
+
+
+def record_passage(properties: int, failed: int, skipped: int, *, now=None) -> None:
+    """Note le passage — MÊME sans aucun logement à contrôler (V2-98 : la recette ne
+    voyait que les jobs, donc rien un soir sans logement dû). Heure en UTC, ISO avec
+    fuseau. Best-effort : un échec d'écriture ne fait jamais échouer le passage."""
+    import datetime as _dt   # noqa: PLC0415
+    when = (now or _dt.datetime.now(_dt.timezone.utc)).isoformat(timespec="seconds")
+    path = state_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"at": when, "properties": properties, "failed": failed,
+                                   "skipped": skipped}), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        log.warning("· dernier passage non enregistré (%s)", type(exc).__name__)
 
 
 if __name__ == "__main__":
