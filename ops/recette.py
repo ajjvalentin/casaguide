@@ -404,7 +404,8 @@ def content_counts(rows: list[dict]) -> dict:
     for r in rows:
         by_prop.setdefault(r["property_id"], []).append(dict(r))
     c = {"phone_base": 0, "phone_shown": 0, "local_base": 0, "local_shown": 0,
-         "market_base": 0, "market_shown": 0, "market_pending": 0}
+         "market_base": 0, "market_shown": 0, "market_pending": 0,
+         "phone_refused": []}
 
     def market_bad(p, human) -> bool:
         return (p["category_code"] == "market" and p.get("source") == "osm"
@@ -416,8 +417,11 @@ def content_counts(rows: list[dict]) -> dict:
         human = {id(p): tuple(p.get("human_fields") or ()) for p in pois}
         for p in pois:
             h = human[id(p)]
-            c["phone_base"] += (p["phone"] is not None and "phone" not in h
-                                and not cr.plausible_phone(p["phone"], cc))
+            refused = (p["phone"] is not None and "phone" not in h
+                       and not cr.plausible_phone(p["phone"], cc, p["category_code"]))
+            c["phone_base"] += refused
+            if refused:   # V2-98b : chaque refus se VOIT (un refus à tort aussi)
+                c["phone_refused"].append((p["name"], cc, p["phone"]))
             c["local_base"] += bool(p["name_local"]) and not cr.local_name_allowed(
                 p["name_local"], cc)
             c["market_base"] += market_bad(p, h)
@@ -425,7 +429,8 @@ def content_counts(rows: list[dict]) -> dict:
         for p in shown:
             h = human[id(p)]
             c["phone_shown"] += (p["phone"] is not None and "phone" not in h
-                                 and not cr.plausible_phone(p["phone"], cc))
+                                 and not cr.plausible_phone(p["phone"], cc,
+                                                            p["category_code"]))
             c["local_shown"] += bool(p["name_local"]) and not cr.local_name_allowed(
                 p["name_local"], cc)
             if market_bad(p, h):
@@ -450,6 +455,10 @@ def check_content(ctx: Context) -> Section:
     s.lines.append(f"marchés hors critères affichés {c['market_shown']}"
                    + (f" — {c['market_pending']} en attente du propriétaire"
                       if c["market_pending"] else ""))
+    # V2-98b : la liste des numéros refusés (nom, pays, numéro) à chaque recette — un
+    # vrai numéro refusé à tort (constat 3/12 : la Police cantonale vaudoise) se voit.
+    for name, cc, phone in sorted(c["phone_refused"], key=lambda t: (t[1] or "", t[0] or "")):
+        s.lines.append(f"  téléphone refusé : « {name} » ({cc or '?'}) {phone}")
     if c["phone_base"]:
         s.lines.append("  → rattrapage : ops/fix_implausible_phones.py --apply")
     for key, label in (("phone_shown", "téléphone(s) invraisemblable(s)"),

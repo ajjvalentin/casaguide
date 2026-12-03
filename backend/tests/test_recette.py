@@ -383,6 +383,12 @@ def _seed_content(dsn: str) -> None:
         poi(owner_guide, "Coffe del mar", "cafe", phone="+34966123456")
         poi(owner_guide, "Saisi à la main", "cafe", phone="+34966123456", human=["phone"])
         poi(owner_guide, "Farmacia Campoamor", "pharmacy", phone="+34 965 320 584")
+        # V2-98b : vrais numéros refusés à tort par V2-98 — ni comptés, ni listés.
+        poi(owner_guide, "Police Cantonale Vaudoise", "police", phone="+41 21 644 44 44")
+        poi(owner_guide, "La Poste", "post_office", phone="0848 888 888")
+        poi(owner_guide, "Museu de les Arts Escèniques", "sight",
+            phone="+34932273900 x9648")
+        poi(owner_guide, "Police (numéro douteux)", "police", phone="+34966123456")
         poi(owner_guide, "Museo del Mar y de la Sal", "sight",
             meta={"_name_local": "Музей моря и соли"})
         stall = poi(owner_guide, "Aceitunas, salazones y encurtidos Adelaida. puesto nº 12",
@@ -406,6 +412,9 @@ def test_content_check_counts_what_guests_would_see(world):
     assert "── Contenu" in text
     assert "téléphones invraisemblables affichés 0 (en base 1)" in text
     assert "ops/fix_implausible_phones.py --apply" in text
+    # V2-98b : chaque numéro refusé est LISTÉ (nom, pays, numéro) — seulement lui.
+    refused = [ln.strip() for ln in text.splitlines() if "téléphone refusé" in ln]
+    assert refused == ["téléphone refusé : « Coffe del mar » (ES) +34966123456"]
     assert "noms locaux hors de propos affichés 0 (en base 1" in text
     assert "marchés hors critères affichés 1 — 1 en attente du propriétaire" in text
     assert alerts == ["contenu : 1 marché(s) hors critères affiché(s)"]

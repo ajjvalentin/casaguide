@@ -685,6 +685,15 @@ REGARDER » sans arrêter les autres. Ajouter un test dans `backend/tests/test_r
   un marché d'un guide de logement avec une demande ouverte est « en attente du
   propriétaire ». Attendu : zéro affiché. Téléphones en base : `ops/fix_implausible_phones.py`
   (compte ; `--apply` écrit, journal `system`, un lot annulable).
+- **V2-98b — chaque téléphone refusé est LISTÉ** (« téléphone refusé : « nom » (pays)
+  numéro ») sous la ligne de compte : un vrai numéro refusé à tort se voit à chaque
+  déploiement (constat 3/12 : V2-98 refusait la Police cantonale vaudoise, La Poste, un
+  numéro avec poste). Règle corrigée : seulement une suite croissante/décroissante d'au
+  moins 6 chiffres, ou un seul chiffre répété, dans le numéro national ; jamais en
+  urgence/santé (`content_rules.PHONE_UNFILTERED_CATEGORIES`). Le rattrapage restaure
+  aussi les numéros que V2-98 a vidés sur des fiches « suggested » remoissonnées
+  (`_phone_rejected`, à défaut `source_tags` pour une fiche touchée depuis `--since`) —
+  deux sections dans sa sortie : « retrait » et « restauration ».
 
 ### Watchdog : historique persistant
 

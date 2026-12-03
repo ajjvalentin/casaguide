@@ -11,8 +11,9 @@ recette (`ops/recette.py`, contrôle « Contenu ») :
    un pays d'écriture NON latine, et seulement dans l'écriture de la langue du pays (au
    Japon : japonais, jamais un `name:ru`). En Espagne : jamais (constat La Zenia 2/12 :
    « Музей моря и соли » sous le Museo del Mar y de la Sal).
-2. TÉLÉPHONE — `plausible_phone` : refuse l'invraisemblable (suite 123456/654321, six
-   fois le même chiffre, longueur impossible pour le pays). Dans le doute : GARDÉ.
+2. TÉLÉPHONE — `plausible_phone` : ne refuse QUE l'invraisemblable (V2-98b : suite
+   123456/654321, ou un seul chiffre répété) ; jamais en urgence/santé. Dans le doute :
+   GARDÉ.
 3. MARCHÉS — `market_name_rule` : une fiche `amenity=marketplace` dont le NOM désigne un
    étal ou une supérette n'est pas un marché (choix d'André, 03/12 : les étiquettes OSM
    ne les distinguent pas — cf. `MARKET_NAME_WORDS`).
@@ -95,91 +96,103 @@ def local_name_allowed(local: str | None, country_code: str | None) -> bool:
 
 # ── 2. Téléphones ────────────────────────────────────────────────────────────
 
-# Indicatif → (pays, longueurs admises du NUMÉRO NATIONAL SIGNIFICATIF, `trunk` : le
-# « 0 » national se retire). Pas de bibliothèque : `phonenumbers` n'est pas dans le
-# projet et pèse plusieurs Mo de métadonnées pour une règle qui ne vise que
-# l'invraisemblable. Un indicatif absent d'ici n'est jugé que sur la longueur E.164.
-_CALLING: dict[str, tuple[str, frozenset[int], bool]] = {
-    "34": ("ES", frozenset({9}), False),
-    "33": ("FR", frozenset({9}), True),
-    "41": ("CH", frozenset({9}), True),
-    "81": ("JP", frozenset({9, 10}), True),
-    "39": ("IT", frozenset(range(6, 12)), False),
-    "351": ("PT", frozenset({9}), False),
-    "44": ("GB", frozenset({9, 10}), True),
-    "49": ("DE", frozenset(range(5, 14)), True),
-    "43": ("AT", frozenset(range(4, 14)), True),
-    "32": ("BE", frozenset({8, 9}), True),
-    "31": ("NL", frozenset({9}), True),
-    "352": ("LU", frozenset(range(4, 12)), False),
-    "30": ("GR", frozenset({10}), False),
-    "385": ("HR", frozenset({8, 9}), True),
-    "212": ("MA", frozenset({9}), True),
-    "66": ("TH", frozenset({8, 9}), True),
-    "82": ("KR", frozenset(range(8, 11)), True),
-    "86": ("CN", frozenset(range(7, 12)), True),
-    "1": ("US", frozenset({10}), False),
+# V2-98b — la règle ne refuse QUE deux formes, jugées sur le NUMÉRO NATIONAL (poste,
+# préfixe international, indicatif et « 0 » national retirés) :
+#   1. une suite croissante ou décroissante d'au moins 6 chiffres (123456, 654321) ;
+#   2. un seul chiffre répété du début à la fin (000000000), à partir de 6 chiffres —
+#      « 112 », « 999 », « 000 » (urgences GB/AU) sont des numéros courts, acceptés.
+# Plus AUCUN critère de longueur ni de « six fois le même chiffre » : V2-98 refusait la
+# Police cantonale vaudoise (+41 21 644 44 44), La Poste (0848 888 888), un poste
+# (« x9648 ») et un numéro indonésien (constat production 3/12). Dans le doute : GARDÉ.
+
+# Indicatifs E.164 (sans chevauchement : le plus long préfixe connu l'emporte) → pays.
+# Ne sert qu'à RETIRER l'indicatif. Indicatif inconnu : on retire 3 chiffres (le plus
+# long possible) — ne peut que raccourcir le numéro jugé, donc refuser MOINS.
+_CALLING: dict[str, str] = {
+    "1": "US", "7": "RU", "20": "EG", "27": "ZA", "30": "GR", "31": "NL", "32": "BE",
+    "33": "FR", "34": "ES", "36": "HU", "39": "IT", "40": "RO", "41": "CH", "43": "AT",
+    "44": "GB", "45": "DK", "46": "SE", "47": "NO", "48": "PL", "49": "DE", "51": "PE",
+    "52": "MX", "54": "AR", "55": "BR", "56": "CL", "57": "CO", "60": "MY", "61": "AU",
+    "62": "ID", "63": "PH", "64": "NZ", "65": "SG", "66": "TH", "81": "JP", "82": "KR",
+    "84": "VN", "86": "CN", "90": "TR", "91": "IN", "92": "PK", "94": "LK", "95": "MM",
+    "98": "IR", "212": "MA", "213": "DZ", "216": "TN", "351": "PT", "352": "LU",
+    "353": "IE", "354": "IS", "355": "AL", "356": "MT", "357": "CY", "358": "FI",
+    "359": "BG", "370": "LT", "371": "LV", "372": "EE", "380": "UA", "381": "RS",
+    "382": "ME", "385": "HR", "386": "SI", "387": "BA", "389": "MK", "420": "CZ",
+    "421": "SK", "852": "HK", "855": "KH", "856": "LA", "880": "BD", "886": "TW",
+    "961": "LB", "962": "JO", "966": "SA", "971": "AE", "972": "IL", "974": "QA",
+    "977": "NP",
 }
-_BY_COUNTRY = {cc: (code, lens, trunk) for code, (cc, lens, trunk) in _CALLING.items()}
-_BY_COUNTRY["CA"] = ("1", frozenset({10}), False)
+_CODE_OF: dict[str, str] = {cc: code for code, cc in _CALLING.items()}
+_CODE_OF["CA"] = "1"
 _SPLIT_RE = re.compile(r"[;,]|\s/\s")
-_RUN = 6          # suite ou répétition de 6 chiffres : invraisemblable
+# Poste : « x9648 », « ext. 12 », « poste 3 », « extension 4 », « anexo 2 », « # 5 ».
+_EXT_RE = re.compile(r"(?:\b(?:ext|extn|extension|poste|post|anexo|durchwahl|dw)\b\.?"
+                     r"|(?<![a-z])x|#)\s*[:.]?\s*\d+\s*$", re.IGNORECASE)
+_RUN = 6          # suite d'au moins 6 chiffres consécutifs : invraisemblable
+
+# V2-98b — catégories d'URGENCE et de SANTÉ : aucun filtrage (un faux numéro y est
+# moins grave qu'un vrai numéro masqué). Liste vitale V2-80 (`pipeline._VITAL_CATEGORIES`
+# : hôpital, pharmacie, police — un test garde l'inclusion) + médecin et vétérinaire
+# (chapitre D « Urgences & santé » du seed). Il n'existe pas de catégorie « pompiers ».
+PHONE_UNFILTERED_CATEGORIES: frozenset[str] = frozenset(
+    {"hospital", "pharmacy", "police", "doctor", "veterinary"})
 
 
-def _has_run(d: str) -> bool:
-    """Six chiffres identiques, ou six chiffres consécutifs croissants/décroissants."""
-    same = up = down = 1
+def _has_sequence(d: str) -> bool:
+    """Au moins `_RUN` chiffres consécutifs croissants (1234567) ou décroissants."""
+    up = down = 1
     for a, b in zip(d, d[1:]):
         x, y = int(a), int(b)
-        same = same + 1 if y == x else 1
         up = up + 1 if y == x + 1 else 1
         down = down + 1 if y == x - 1 else 1
-        if max(same, up, down) >= _RUN:
+        if up >= _RUN or down >= _RUN:
             return True
     return False
 
 
-def _plausible_one(raw: str, country_code: str | None) -> bool:
-    digits = re.sub(r"\D", "", raw)
-    if not digits:
-        return True                       # rien à juger (texte libre) : gardé
-    intl = raw.strip().startswith("+") or digits.startswith("00")
-    if intl:
-        digits = digits[2:] if digits.startswith("00") else digits
+def national_number(raw: str, country_code: str | None = None) -> str:
+    """Chiffres du NUMÉRO NATIONAL : poste retiré, préfixe international (« + »/« 00 »)
+    et indicatif retirés, indicatif du pays du lieu écrit sans « + » retiré, puis un
+    « 0 » national retiré. PURE. Chaque retrait ne fait que raccourcir le numéro jugé."""
+    s = _EXT_RE.sub("", raw.strip())
+    digits = re.sub(r"\D", "", s)
+    if s.startswith("+") or digits.startswith("00"):
+        digits = digits[2:] if not s.startswith("+") else digits
         code = next((c for c in (digits[:3], digits[:2], digits[:1]) if c in _CALLING),
                     None)
-        if code is None:
-            return 7 <= len(digits) <= 15 and not _has_run(digits)
-        _cc, lens, trunk = _CALLING[code]
-        nsn = digits[len(code):]
-        if trunk and nsn.startswith("0"):  # « +41 (0)27 … »
-            nsn = nsn[1:]
-        return len(nsn) in lens and not _has_run(nsn)
-    if len(digits) <= 6:                   # numéro court national (« 3631 », « 010 »)
-        return not _has_run(digits)
-    known = _BY_COUNTRY.get((country_code or "").upper())
-    if known is None:
-        return len(digits) <= 15 and not _has_run(digits)
-    code, lens, trunk = known
-    if digits.startswith(code) and len(digits) - len(code) in lens:
-        nsn = digits[len(code):]          # indicatif sans « + » (« 34966… »)
-    elif trunk:
-        if not digits.startswith("0"):
-            return False
-        nsn = digits[1:]
+        digits = digits[len(code):] if code else digits[3:]
     else:
-        nsn = digits
-    return len(nsn) in lens and not _has_run(nsn)
+        own = _CODE_OF.get((country_code or "").upper())
+        if own and digits.startswith(own) and len(digits) - len(own) >= 8:
+            digits = digits[len(own):]       # « 34966… » : indicatif sans « + »
+    return digits[1:] if digits.startswith("0") else digits
 
 
-def plausible_phone(number: str | None, country_code: str | None = None) -> bool:
+def _plausible_one(raw: str, country_code: str | None) -> bool:
+    nsn = national_number(raw, country_code)
+    if not nsn:
+        return True                          # rien à juger (texte libre) : gardé
+    # Un seul chiffre répété (000000000, 999999999) — jugé aussi sur tous les chiffres :
+    # « 000000000 » commence par « 00 », qui n'est pas ici un préfixe international.
+    whole = re.sub(r"\D", "", _EXT_RE.sub("", raw.strip()))
+    if any(len(d) >= _RUN and len(set(d)) == 1 for d in (nsn, whole)):
+        return False
+    return not _has_sequence(nsn)
+
+
+def plausible_phone(number: str | None, country_code: str | None = None,
+                    category_code: str | None = None) -> bool:
     """Vrai si le numéro n'est pas MANIFESTEMENT faux. PURE.
 
-    Refusé : une suite évidente (« 123456 », « 654321 ») ou six fois le même chiffre
-    dans le numéro national, ou une longueur impossible pour le pays (indicatif connu ;
-    à défaut, le pays du lieu ; à défaut, les bornes E.164). Plusieurs numéros (« ; »)
-    : refusé si l'un d'eux l'est. Vide ou sans chiffre : rien à juger → vrai. Dans le
-    doute, le numéro est GARDÉ : la règle ne vise que l'invraisemblable."""
+    Refusé seulement (V2-98b) : une suite croissante/décroissante d'au moins 6 chiffres
+    dans le numéro national (« +34 966 123 456 »), ou un numéro national fait d'un seul
+    chiffre répété (« 000 000 000 »). Un poste (« x9648 ») est ignoré pour le test ; les
+    numéros courts et de service sont acceptés ; aucune contrainte de longueur.
+    Catégorie d'urgence ou de santé (`PHONE_UNFILTERED_CATEGORIES`) : toujours vrai.
+    Plusieurs numéros (« ; ») : refusé si l'un d'eux l'est. Vide : vrai."""
+    if category_code in PHONE_UNFILTERED_CATEGORIES:
+        return True
     if not number or not str(number).strip():
         return True
     parts = [p for p in _SPLIT_RE.split(str(number)) if p.strip()]
@@ -187,12 +200,13 @@ def plausible_phone(number: str | None, country_code: str | None = None) -> bool
 
 
 def shown_phone(phone: str | None, human_fields: Iterable[str] | None,
-                country_code: str | None) -> str | None:
+                country_code: str | None, category_code: str | None = None) -> str | None:
     """Le téléphone à MONTRER : tel quel s'il est saisi par un humain (`phone` dans
-    `human_fields` — jamais filtré), sinon None s'il est invraisemblable."""
+    `human_fields` — jamais filtré) ou d'une catégorie d'urgence/santé, sinon None s'il
+    est invraisemblable."""
     if not phone or "phone" in (human_fields or ()):
         return phone
-    return phone if plausible_phone(phone, country_code) else None
+    return phone if plausible_phone(phone, country_code, category_code) else None
 
 
 # ── 3. Marchés venus d'OSM ───────────────────────────────────────────────────
@@ -360,7 +374,8 @@ def prepare_guide_pois(pois: list[dict], *, country_code: str | None,
             p["name_local"] = None
         if latin_country:
             p["no_local_row"] = True
-        p["phone"] = shown_phone(p.get("phone"), human, country_code)
+        p["phone"] = shown_phone(p.get("phone"), human, country_code,
+                                 p.get("category_code"))
         base = (p.get("name_latin") or p.get("name") or "").strip()
         p["clear_kind"] = clear_kind(base, p.get("category_code"), places)
         if label_for:

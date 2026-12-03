@@ -1589,18 +1589,12 @@ def _element_to_poi(el: dict, lat0: float, lon0: float,
     # V2-93 : ce que OSM dit LUI-MÊME des trois champs reportables, avant tout
     # comblement (Overture, mémoire éditoriale, fusion de doublons) — en mémoire, jamais
     # stocké ; `locks.source_values_of` le lit à l'upsert d'une fiche retenue.
-    # V2-98 : un téléphone MANIFESTEMENT faux (« +34966123456 ») n'entre ni dans
-    # `phone` ni dans `source_values` (la revérification ne le réintroduit donc pas) ;
-    # la valeur brute reste dans les étiquettes (`_tags` → `pois.source_tags` au contrôle)
-    # et est notée en `completion_meta._phone_rejected`.
-    rejected_phone = None
-    if poi["phone"] and not content_rules.plausible_phone(poi["phone"], country_code):
-        rejected_phone, poi["phone"] = poi["phone"], None
+    # V2-98b : le téléphone n'est PAS jugé ici — la catégorie (urgence/santé jamais
+    # filtrée) n'est connue qu'après la ventilation. `db.upsert_pois` (écriture) et
+    # `locks.plan_refresh` (revérification) appliquent `content_rules.plausible_phone`.
     poi["source_values"] = {f: poi[f] for f in ("phone", "website", "opening_hours")}
     # Nom/adresse locaux (V2-66) + accès (V2-71b) : stockés en completion_meta.
     meta = dict(_local_name_meta(tags, name, country_lang))
-    if rejected_phone:
-        meta["_phone_rejected"] = rejected_phone
     acc = _access_from(tags)
     if acc:
         meta["_access"] = acc

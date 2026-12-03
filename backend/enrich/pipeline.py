@@ -2380,7 +2380,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                     continue
                                 if db.apply_poi_completion(
                                         conn, p["id"], res["fields"],
-                                        res["source_url"], res["verified_on"], today):
+                                        res["source_url"], res["verified_on"], today,
+                                        category_code=cat):
                                     filled.add(p["id"])
                                     completed += 1
                             # Fiches restées introuvables → marquées revérifiées

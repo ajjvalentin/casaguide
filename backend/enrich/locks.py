@@ -98,13 +98,15 @@ def plan_refresh(poi: Mapping[str, Any], source_values: Mapping[str, Any],
     Le statut n'est pas vérifié ici (l'appelant ne passe que des fiches retenues).
 
     V2-98 : un téléphone source INVRAISEMBLABLE (`content_rules.plausible_phone`, pays
-    `country_code`) compte comme une source muette — il n'est jamais (ré)introduit."""
+    `country_code`, catégorie de la fiche — V2-98b : jamais filtré en urgence/santé)
+    compte comme une source muette — il n'est jamais (ré)introduit."""
     from enrich import content_rules   # noqa: PLC0415 — module pur, import local
     human = poi.get("human_fields") or ()
     out: list[FieldChange] = []
     for f in REFRESH_FIELDS:
         cur, new = poi.get(f), source_values.get(f)
-        if f == "phone" and not content_rules.plausible_phone(new, country_code):
+        if f == "phone" and not content_rules.plausible_phone(
+                new, country_code, poi.get("category_code")):
             continue
         if system_may_write(f, human, cur, new):
             out.append(FieldChange(f, cur, new))

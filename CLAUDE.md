@@ -1452,8 +1452,8 @@ exposé, peer auth).
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue
   (`local_name_allowed` ; `_pick_non_latin` retenait un `name:ru` en Espagne) — moisson,
   picks éditoriaux (`local_meta_from(…, country_code)`), affichage. (2) Téléphone :
-  `plausible_phone` (suite/répétition de 6 chiffres, longueur impossible ; court ou douteux
-  → gardé) à la moisson, dans `locks.plan_refresh` (source invraisemblable = muette),
+  `plausible_phone` (règle corrigée V2-98b ci-dessous ; court ou douteux → gardé) à
+  l'écriture, dans `locks.plan_refresh` (source invraisemblable = muette),
   `db.upsert_pois`, écrivains web/service et à l'affichage ; saisie humaine jamais filtrée ;
   rattrapage `ops/fix_implausible_phones.py`. **Les tests doivent porter des numéros
   plausibles** (« +34 1 », « +34 NEUF » ne passent plus : leçon mock ≠ réel). (3) Marchés :
@@ -1464,6 +1464,17 @@ exposé, peer auth).
   catégorie de la langue du guide, posé au rendu ; `display_name` dans `/data` et le
   back-office), toponymes = ceux que le GUIDE connaît (aucun réseau). Passe unique
   `guide_page.prepare_display_pois` dans `routers/guide._assemble_guide`.
+  **V2-98b — une règle de REJET se valide sur des données réelles avant déploiement** :
+  au premier comptage en production, V2-98 refusait 20 vrais numéros sur 21 (Police
+  cantonale vaudoise « 644 44 44 », La Poste « 0848 888 888 », poste « x9648 », un numéro
+  indonésien). `plausible_phone` ne refuse plus QUE (a) une suite croissante/décroissante
+  ≥ 6 chiffres ou (b) un seul chiffre répété (≥ 6), jugés sur le numéro NATIONAL (poste,
+  « + »/« 00 », indicatif, « 0 » national retirés : chaque retrait ne fait que refuser
+  moins) ; plus de critère de longueur ni de « six fois le même chiffre » ; numéros courts
+  acceptés. JAMAIS en urgence/santé (`PHONE_UNFILTERED_CATEGORIES` ⊇ liste vitale V2-80 +
+  médecin, vétérinaire). Le téléphone n'est plus jugé à la moisson (catégorie inconnue) mais
+  à l'écriture (`db.upsert_pois`, qui note `_phone_rejected`) et dans `plan_refresh`
+  (catégorie de la fiche). La recette LISTE chaque numéro refusé.
 - **Rubrique chicha suspendue (V2-96)** : `CASAGUIDE_SHISHA_ENABLED` (défaut 0) est la
   SEULE source de vérité ; à 0, passe web coupée, catégorie `shisha` filtrée à la LECTURE
   partout (`api/repo.hidden_categories`, `refresh`, `reviews`), données intouchées, aucune

@@ -158,46 +158,175 @@ def test_stored_russian_name_in_spain_is_not_displayed():
 
 # ── 2. Téléphones ────────────────────────────────────────────────────────────
 
+# V2-98b — numéros RÉELS refusés à tort par V2-98 (constat production 3/12,
+# ops/fix_implausible_phones.py en mode comptage). Tous doivent être ACCEPTÉS.
+WRONGLY_REFUSED_V298 = [
+    ("+41 21 644 44 44", "CH", "police"),     # Police cantonale vaudoise
+    ("0900-8844", "NL", "police"),            # Politiebureau (police néerlandaise)
+    ("+41 848 888 888", "CH", "post_office"),  # La Poste suisse
+    ("0848 888 888", "CH", "post_office"),    # La Poste suisse (format national)
+    ("+34932273900 x9648", "ES", "sight"),    # Museu de les Arts Escèniques (+ poste)
+    ("+628999999123", "ID", "bar"),           # The Iron Fairies (statut inconnu : gardé)
+]
+
+# V2-98b — vrais numéros de formes variées (standards publics connus, numéros courts
+# et de service, numéros verts). Tous ACCEPTÉS, pays connu ou non.
+MORE_REAL_PHONES = [
+    ("0848 44 66 88", "CH"),          # CFF Rail Service (tarif spécial)
+    ("1414", "CH"),                   # Rega (court)
+    ("117", "CH"),                    # police (court)
+    ("+33 1 40 20 50 50", "FR"),      # Musée du Louvre
+    ("0 800 130 000", "FR"),          # numéro vert national
+    ("3635", "FR"),                   # SNCF (court)
+    ("15", "FR"),                     # SAMU (court)
+    ("+34 912 320 320", "ES"),        # Renfe
+    ("+34 913 30 28 00", "ES"),       # Museo del Prado
+    ("060", "ES"),                    # information administrative (court)
+    ("+31 20 674 7000", "NL"),        # Rijksmuseum
+    ("112", "NL"),                    # urgences (court)
+    ("+49 30 2970", "DE"),            # Deutsche Bahn (numéro court d'entreprise)
+    ("+49 30 227-0", "DE"),           # Bundestag (standard « -0 »)
+    ("110", "DE"),                    # Polizei (court)
+    ("+39 06 6988 4676", "IT"),       # Musei Vaticani
+    ("89 20 21", "IT"),               # Trenitalia (court)
+    ("+44 20 7323 8000", "GB"),       # British Museum
+    ("111", "GB"),                    # NHS (court)
+    ("999", "GB"),                    # urgences (court : un seul chiffre répété)
+    ("+81 3-3433-5111", "JP"),        # Tokyo Tower
+    ("110", "JP"),                    # police (court)
+    ("+62 361 9351011", "ID"),        # aéroport Ngurah Rai, Bali
+    ("000", "AU"),                    # urgences australiennes (court)
+    ("+44 20 7323 8000 ext. 12", "GB"),
+    ("+33 1 40 20 50 50 poste 3", "FR"),
+]
+
+
 def test_fake_phone_refused():
-    assert not cr.plausible_phone("+34966123456", "ES")
-    assert not cr.plausible_phone("+34 965 654 321", "ES")      # suite décroissante
-    assert not cr.plausible_phone("+34 966 00 00 00", "ES")     # six fois le même chiffre
-    assert not cr.plausible_phone("+34 96 612", "ES")           # longueur impossible
-    assert not cr.plausible_phone("+41 27 322 13", "CH")
-    assert cr.plausible_phone("010", "ES")                      # numéro court : gardé
+    """Ne sont refusées QUE les deux formes de V2-98b."""
+    assert not cr.plausible_phone("+34966123456", "ES")          # Coffe del mar
+    assert not cr.plausible_phone("+34 966 123 456", None)
+    assert not cr.plausible_phone("34966123456", "ES")           # indicatif sans « + »
+    assert not cr.plausible_phone("+34 965 654 321", "ES")       # suite décroissante
+    assert not cr.plausible_phone("000000000", "FR")             # un seul chiffre
+    assert not cr.plausible_phone("+34 999 999 999", "ES")
+    assert not cr.plausible_phone("+34966123456 x12", "ES")      # le poste n'y change rien
     assert cr.plausible_phone("", "ES") and cr.plausible_phone(None, "ES")
 
 
-@pytest.mark.parametrize("number,cc", REAL_PHONES)
+def test_removed_criteria_no_longer_refuse():
+    """Critères SUPPRIMÉS : six fois le même chiffre, longueur."""
+    assert cr.plausible_phone("+34 966 00 00 00", "ES")          # 6 fois « 0 » : gardé
+    assert cr.plausible_phone("+34 96 612", "ES")                # longueur : plus jugée
+    assert cr.plausible_phone("+41 27 322 13", "CH")
+    assert cr.plausible_phone("12345", "ES")                     # suite de 5 : gardée
+
+
+def test_sequence_is_judged_on_the_national_number():
+    """L'indicatif ne forme jamais une suite avec le numéro (« +34 5678 90… »)."""
+    assert cr.national_number("+34 567 890 123", "ES") == "567890123"
+    assert cr.plausible_phone("+34 567 890 123", "ES")           # « 345678 » chevauche
+    assert cr.national_number("+34932273900 x9648", "ES") == "932273900"
+    assert cr.national_number("0848 888 888", "CH") == "848888888"
+
+
+@pytest.mark.parametrize("number,cc,cat", WRONGLY_REFUSED_V298)
+def test_v298_wrongly_refused_numbers_are_accepted(number, cc, cat):
+    assert cr.plausible_phone(number, cc), number
+    assert cr.plausible_phone(number, cc, cat), number
+    assert cr.plausible_phone(number, None), number
+
+
+@pytest.mark.parametrize("number,cc", REAL_PHONES + MORE_REAL_PHONES)
 def test_real_phones_accepted(number, cc):
     assert cr.plausible_phone(number, cc), number
     assert cr.plausible_phone(number, None), number      # pays inconnu : même verdict
 
 
-def test_harvest_drops_fake_phone_but_keeps_source_tag():
+@pytest.mark.parametrize("cat", sorted(cr.PHONE_UNFILTERED_CATEGORIES))
+def test_emergency_and_health_categories_are_never_filtered(cat):
+    assert cr.plausible_phone("+34966123456", "ES", cat)
+    assert cr.shown_phone("+34966123456", [], "ES", cat) == "+34966123456"
+    assert not cr.plausible_phone("+34966123456", "ES", "cafe")
+
+
+def test_unfiltered_categories_cover_the_vital_list():
+    """La liste vitale V2-80 est incluse, plus médecin et vétérinaire (chapitre D)."""
+    from enrich.pipeline import _VITAL_CATEGORIES
+    assert set(_VITAL_CATEGORIES) <= cr.PHONE_UNFILTERED_CATEGORIES
+    assert {"doctor", "veterinary"} <= cr.PHONE_UNFILTERED_CATEGORIES
+
+
+def test_harvest_keeps_phone_judged_at_write_time():
+    """V2-98b : la moisson ne juge plus (catégorie inconnue à ce stade) ; l'écriture
+    (`db.upsert_pois`) le fait, catégorie connue, et note la valeur écartée."""
     p = overpass._element_to_poi(_el(COFFE_DEL_MAR, "node/5838430286"), 37.9, -0.74,
                                  None, "ES")
-    assert p["phone"] is None and p["source_values"]["phone"] is None
-    assert p["_tags"]["phone"] == "+34966123456"          # la source reste intacte
-    assert p["completion_meta"]["_phone_rejected"] == "+34966123456"
+    assert p["phone"] == "+34966123456"
+    assert "_phone_rejected" not in (p.get("completion_meta") or {})
+
+
+class _CaptureConn:
+    def __init__(self):
+        self.params = []
+
+    def execute(self, sql, params=None):
+        self.params.append(params)
+        return self
+
+
+def _harvested(cat_phone):
+    return {"name": "X", "lat": 37.9, "lon": -0.74, "phone": cat_phone,
+            "source": "osm", "source_ref": "node/1",
+            "source_values": {"phone": cat_phone, "website": None,
+                              "opening_hours": None}}
+
+
+def test_upsert_drops_fake_phone_and_records_it():
+    import json
+    from enrich import db
+    conn = _CaptureConn()
+    db.upsert_pois(conn, "pid", "cafe", [_harvested("+34966123456")], country_code="ES")
+    prm = conn.params[0]
+    assert prm["phone"] is None and prm["sv_phone"] is None
+    assert json.loads(prm["meta"])["_phone_rejected"] == "+34966123456"
+
+
+@pytest.mark.parametrize("cat,number", [("police", "+34966123456"),
+                                        ("post_office", "+41 848 888 888"),
+                                        ("cafe", "+34932273900 x9648")])
+def test_upsert_keeps_real_or_vital_phone(cat, number):
+    from enrich import db
+    conn = _CaptureConn()
+    db.upsert_pois(conn, "pid", cat, [_harvested(number)], country_code="ES")
+    prm = conn.params[0]
+    assert prm["phone"] == number and prm["sv_phone"] == number
+    assert prm["meta"] is None
 
 
 def test_human_phone_never_filtered():
     assert cr.shown_phone("+34966123456", ["phone"], "ES") == "+34966123456"
     pois = [_gp("Coffe del mar", "cafe", phone="+34966123456", human=["phone"]),
-            _gp("Coffe del mar bis", "cafe", phone="+34966123456")]
+            _gp("Coffe del mar bis", "cafe", phone="+34966123456"),
+            _gp("Police cantonale", "police", phone="+34966123456"),
+            _gp("La Poste", "post_office", phone="0848 888 888")]
     shown = guide_page.prepare_display_pois(pois, _prop(), "fr")
-    assert [p["phone"] for p in shown] == ["+34966123456", None]
+    assert [p["phone"] for p in shown] == ["+34966123456", None, "+34966123456",
+                                           "0848 888 888"]
 
 
 def test_refresh_never_reintroduces_fake_phone():
     """Revérification : la source qui dit « +34966123456 » est une source MUETTE pour
-    le téléphone ; le relevé d'un élément réel ne le propose même pas."""
-    poi = {"phone": None, "website": None, "opening_hours": None, "human_fields": []}
+    le téléphone — sauf en urgence/santé ; un vrai numéro est (ré)introduit."""
+    poi = {"phone": None, "website": None, "opening_hours": None, "human_fields": [],
+           "category_code": "cafe"}
     assert locks.plan_refresh(poi, {"phone": "+34966123456"}, "ES") == []
     ok = locks.plan_refresh(poi, {"phone": "+34 965 320 584"}, "ES")
     assert [c.field for c in ok] == ["phone"]
-    assert overpass._source_entry(_el(COFFE_DEL_MAR))["phone"] is None
+    ok = locks.plan_refresh(poi, {"phone": "+41 21 644 44 44"}, "CH")
+    assert [c.field for c in ok] == ["phone"]
+    vital = {**poi, "category_code": "police"}
+    assert [c.field for c in locks.plan_refresh(vital, {"phone": "+34966123456"}, "ES")] \
+        == ["phone"]
 
 
 # ── 3. Marchés ───────────────────────────────────────────────────────────────
