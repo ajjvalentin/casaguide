@@ -411,6 +411,59 @@ def check_guest_generation(ctx: Context) -> Section:
     return s
 
 
+@check("Mémoire par lieu")
+def check_place_memory(ctx: Context) -> Section:
+    """V2-99b — ce que la mémoire par lieu contient, et ce qu'elle a apporté au dernier
+    guide voyageur généré. Informatif : aucune alerte."""
+    s = Section()
+    if not ctx.db.execute("SELECT to_regclass('place_memory') IS NOT NULL AS ok"
+                          ).fetchone()["ok"]:
+        s.lines.append("table absente (migration 052 non appliquée)")
+        return s
+    backend = str(ctx.app_dir / "backend")
+    if backend not in sys.path:
+        sys.path.insert(0, backend)
+    from enrich import place_memory   # noqa: PLC0415
+    st = place_memory.stats(ctx.db)
+    oldest = st.get("oldest_days")
+    s.lines.append(f"lieux en mémoire {st['places']} (commerce {st['commerce']}, "
+                   f"stable {st['stable']}) — dont « rien à dire » {st['empty']}, "
+                   f"invalidés {st['invalidated']} ; traductions {st['translations']}")
+    s.lines.append("plus ancien : " + (f"{float(oldest):.0f} j" if oldest is not None
+                                       else "—")
+                   + f" ; périmés par l'âge {st['stale_age']}, par la version "
+                     f"{st['stale_version']}")
+    job = ctx.db.execute(
+        """SELECT property_id, steps FROM enrichment_jobs WHERE trigger = 'guest'
+            ORDER BY started_at DESC NULLS LAST LIMIT 1""").fetchone()
+    if not job:
+        s.lines.append("dernier guide voyageur : aucun")
+        return s
+    pm = ((job["steps"] or {}).get("describe_pois") or {}).get("place_memory")
+    if pm:
+        reused = int(pm.get("reused", 0)) + int(pm.get("reused_empty", 0))
+        s.lines.append(f"dernier guide voyageur : descriptions reprises {reused} "
+                       f"(dont « rien à dire » {pm.get('reused_empty', 0)}) / demandées "
+                       f"{pm.get('asked', 0)}, écrites {pm.get('written', 0)}")
+    else:
+        s.lines.append("dernier guide voyageur : descriptions — pas de trace mémoire "
+                       "(généré avant V2-99b ou interrupteur à 0)")
+    tr = ctx.db.execute(
+        """SELECT steps FROM enrichment_jobs WHERE trigger = 'translate'
+              AND property_id = %s ORDER BY started_at DESC NULLS LAST LIMIT 1""",
+        (job["property_id"],)).fetchone()
+    t = ((tr or {}).get("steps") or {}).get("translate") or {}
+    if t.get("segments") is not None:
+        tpm = t.get("place_memory") or {}
+        s.lines.append(f"  traductions de lieux reprises {tpm.get('reused', 0)} / "
+                       f"segments envoyés : lieux {t['segments'].get('pois', 0)}, "
+                       f"sections {t['segments'].get('sections', 0)} ; mémorisées "
+                       f"{tpm.get('written', 0)}")
+    else:
+        s.lines.append("  traductions : pas de trace mémoire")
+    return s
+
+
 # V2-98 — fiches que les guides publiés MONTRERAIENT avec un défaut de contenu. La
 # recette rejoue la passe d'affichage réelle (`content_rules.prepare_guide_pois`) sur la
 # base : un défaut qui survit à cette passe est un défaut que le voyageur voit.

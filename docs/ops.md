@@ -703,3 +703,51 @@ aussi ajouté à `/var/lib/casaguide/watchdog-restarts.jsonl`
 (`CASAGUIDE_WATCHDOG_HISTORY`, une ligne JSON, lisible par `casaguide`), que la recette
 lit pour « redémarrage automatique dans les 7 jours ». L'historique commence avec
 OPS-8 : les redémarrages antérieurs n'y figurent pas.
+
+
+## 9. Mémoire par lieu : lire, purger (V2-99b)
+
+La mémoire par lieu (`enrich/place_memory.py`, migration 052) garde la description courte
+d'un lieu et ses traductions pour les guides voyageur suivants du quartier. Réglages et
+règles de fraîcheur : `docs/deploiement.md` § 1.17. Seule la **sortie des appels de
+génération** (réponse de `describe_pois`, réponse du traducteur) y entre — jamais une
+relecture de `pois`, `poi_translations` ou d'une section, donc jamais un texte humain.
+
+### Lire
+
+- **Recette**, section « Mémoire par lieu » : lieux en mémoire (commerce / stable), dont
+  « rien à dire » (le modèle n'avait rien de propre à dire : mémorisé pour ne pas reposer
+  la question), invalidés, traductions, âge du plus ancien, périmés par l'âge ou la
+  version ; puis, pour le dernier guide voyageur : descriptions reprises / demandées,
+  traductions de lieux reprises / segments envoyés au traducteur (lieux et sections).
+- **Journal du job** : `steps.describe_pois.place_memory` = `{asked, reused,
+  reused_empty, fresh, why_fresh: {absent, age, version, input, invalidated, refresh},
+  outside, written}` ; `steps.translate.segments` = `{sections, pois}` et
+  `steps.translate.place_memory` = `{reused, written}`.
+- **Fiche** : `pois.completion_meta._place_memory = {id, how, v}` — `how` = `reused`
+  (texte repris de la mémoire) ou `written` (la fiche l'a alimentée). Recopiée par une
+  copie de guide.
+- **Revérification nocturne** : `steps.refresh.place_memory_invalidated` et une ligne
+  « Mémoire par lieu : N ligne(s) invalidée(s) » en fin de passage (« à invalider » en
+  `--dry-run`, où rien n'est écrit).
+
+### Purger une erreur mémorisée — `ops/purge_place_memory.py`
+
+Une description fausse se propage à chaque guide voyageur suivant. À blanc par défaut :
+
+```bash
+# lieu OSM/Overture (toutes catégories)
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/purge_place_memory.py \
+    --ref osm node/123456
+# lieu trouvé sur le web : nom + position (rayon de la mémoire, ou --radius)
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/purge_place_memory.py \
+    --name "Bar Manolo" --lat 37.9256 --lon -0.7217
+```
+
+La sortie liste les lignes trouvées (catégorie, description, langues traduites, âge,
+version, état) et **les guides dont une fiche a reçu ce contenu**. Ajouter `--apply` pour
+agir : la ligne est marquée invalidée (`invalidated_why = 'purge'`), **jamais supprimée** ;
+le guide suivant redemandera la description (et la réécrira). **Aucune fiche de guide
+n'est modifiée** : un guide voyageur vendu reste tel qu'il a été livré ; corriger une
+fiche déjà servie reste un geste manuel, au cas par cas, à partir de la liste affichée.
+

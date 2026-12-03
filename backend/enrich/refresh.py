@@ -41,7 +41,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import db, journal, locks, overpass, overture, rematch, reviews
+from . import db, journal, locks, overpass, overture, place_memory, rematch, reviews
 from .settings import settings
 
 log = logging.getLogger("casaguide.refresh")
@@ -202,6 +202,9 @@ class PropertyReport:
     rematch_searches: int = 0                           # recherches de remplaçant lancées
     reviews_opened_by_reason: dict[str, int] = field(default_factory=dict)
     review_cost_cts: float = 0.0
+    # V2-99b — lignes de mémoire par lieu invalidées (fermé/disparu/requalifié) ; en
+    # passage à blanc : celles qui le SERAIENT.
+    place_memory_invalidated: int = 0
     changes: list[dict] = field(default_factory=list)   # détail (rapport, dry-run)
     problems: list[dict] = field(default_factory=list)  # V2-94 : détail des fiches à problème
     # V2-93b : échec dû au COMPTE Overpass (quota, 401, 403) → le passage s'arrête.
@@ -223,6 +226,7 @@ class PropertyReport:
                 "reviews_obsolete": self.reviews_obsolete,
                 "reviews_kept": self.reviews_kept,
                 "criteria": self.criteria, "rematch_searches": self.rematch_searches,
+                "place_memory_invalidated": self.place_memory_invalidated,
                 "reviews_opened_by_reason": dict(sorted(
                     self.reviews_opened_by_reason.items()))}
 
@@ -388,6 +392,7 @@ def refresh_property(conn, property_id: str, *, osm_fetch: OsmFetch | None = Non
                             if e["checked"] and "rematch_error" not in e]
         else:
             observations = [o for o in (_write(conn, e) for e in entries) if o is not None]
+        rep.place_memory_invalidated = _invalidate_memory(conn, entries, dry_run)
 
         # ── File de validation : ouverture / clôture
         rplan = reviews.plan_reviews(conn, property_id, observations, now)
@@ -549,6 +554,28 @@ def _write(conn, e: dict) -> "reviews.Observation | None":
         duplicate_of=e.get("duplicate_of"),
         replacement_existing=e.get("replacement_existing"),
         criteria=_criteria_obs(e), criteria_seen=bool(e.get("criteria")))
+
+
+def _invalidate_memory(conn, entries: list[dict], dry_run: bool) -> int:
+    """V2-99b : la mémoire par lieu d'une référence mondiale CONSTATÉE fermée, disparue
+    ou requalifiée est invalidée (toutes catégories, motif + date). Constat = état vu à
+    la source (`state_seen`), même si un remplaçant a été rattaché ensuite (l'ancienne
+    référence reste morte). Rien d'autre n'est écrit en mémoire, aucun texte de fiche n'y
+    est lu. Passage à blanc : annoncé (compté), pas fait. Best-effort (SAVEPOINT)."""
+    total = 0
+    try:
+        with conn.transaction():
+            for e in entries:
+                if not e.get("checked") or e.get("state_seen") not in \
+                        place_memory.INVALIDATING_STATES:
+                    continue
+                p = e["poi"]
+                total += place_memory.invalidate_ref(conn, p["source"], p["source_ref"],
+                                                     e["state_seen"], dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001 — jamais bloquant pour la revérification
+        log.warning("Mémoire par lieu : invalidation impossible (%s)", exc)
+        return 0
+    return total
 
 
 def _dry_judge_list(conn, property_id: str, prop: dict, rplan: "reviews.ReviewPlan",

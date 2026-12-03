@@ -464,3 +464,54 @@ def test_offsite_copy_within_the_hour_is_not_flagged(world):
     _seed(world.db)
     _, alerts = world.report()
     assert not any("plus récente que la dernière copie hors site" in a for a in alerts)
+
+
+# ── V2-99b : mémoire par lieu ────────────────────────────────────────────────
+
+def test_place_memory_check_absent_table_is_not_an_alert(world):
+    _seed(world.db)
+    text, alerts = world.report()
+    assert "── Mémoire par lieu" in text
+    assert "table absente (migration 052 non appliquée)" in text
+    assert not any("mémoire par lieu" in a.lower() for a in alerts)
+
+
+def test_place_memory_check_counts_and_last_guest_guide(world):
+    """Lieux par nature, « rien à dire », invalidés, traductions, âge du plus ancien,
+    périmés par l'âge ou la version ; dernier guide voyageur : descriptions reprises /
+    demandées, traductions de lieux reprises / envoyées. Aucune alerte."""
+    _seed(world.db)
+    guest = uuid.uuid4()
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("""CREATE TABLE place_memory (id uuid PRIMARY KEY, category_code text,
+                         description_md text, prompt_v int, invalidated_at timestamptz,
+                         described_at timestamptz)""")
+        c.execute("CREATE TABLE place_memory_translations (place_id uuid, prompt_v int)")
+        for cat, desc, days, v, inval in (
+                ("restaurant", "A", 3, 1, False), ("restaurant", None, 30, 1, False),
+                ("beach", "C", 40, 1, False), ("sight", "D", 100, 1, True),
+                ("market", "E", 2, 0, False)):
+            c.execute("INSERT INTO place_memory VALUES (%s, %s, %s, %s, %s, "
+                      "now() - make_interval(days => %s))",
+                      (uuid.uuid4(), cat, desc, v, NOW if inval else None, days))
+        c.execute("INSERT INTO place_memory_translations VALUES (%s, 1), (%s, 1)",
+                  (uuid.uuid4(), uuid.uuid4()))
+        c.execute("INSERT INTO enrichment_jobs VALUES (%s, %s, 'guest', 'done', %s, NULL,"
+                  " now() - interval '10 minutes', now() - interval '5 minutes')",
+                  (uuid.uuid4(), guest, json.dumps({"describe_pois": {"place_memory": {
+                      "asked": 4, "reused": 25, "reused_empty": 3, "written": 4}}})))
+        c.execute("INSERT INTO enrichment_jobs VALUES (%s, %s, 'translate', 'done', %s,"
+                  " NULL, now() - interval '4 minutes', now() - interval '3 minutes')",
+                  (uuid.uuid4(), guest, json.dumps({"translate": {
+                      "segments": {"sections": 40, "pois": 24},
+                      "place_memory": {"reused": 150, "written": 24}}})))
+    text, alerts = world.report()
+    assert ("lieux en mémoire 5 (commerce 3, stable 2) — dont « rien à dire » 1, "
+            "invalidés 1 ; traductions 2") in text
+    # restaurant 30 j (> 21) périmé par l'âge ; marché v0 par la version.
+    assert "plus ancien : 100 j ; périmés par l'âge 1, par la version 1" in text
+    assert ("dernier guide voyageur : descriptions reprises 28 (dont « rien à dire » 3)"
+            " / demandées 4, écrites 4") in text
+    assert ("traductions de lieux reprises 150 / segments envoyés : lieux 24, "
+            "sections 40 ; mémorisées 24") in text
+    assert not any("mémoire" in a.lower() for a in alerts)

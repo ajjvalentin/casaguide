@@ -36,7 +36,7 @@ import time
 
 import anthropic
 
-from . import db, parallel
+from . import db, parallel, place_memory
 from .settings import settings
 
 log = logging.getLogger("casaguide.translate")
@@ -144,6 +144,11 @@ def apply_section_texts(schema: dict, content: dict, body_md: str | None,
 
 _LANG_NAMES = {"en": "anglais", "es": "espagnol", "fr": "français",
                "de": "allemand", "nl": "néerlandais"}
+
+# Version du prompt de traduction (V2-99b) : une traduction mémorisée par lieu n'est
+# reprise que si elle a été écrite par CETTE version. Tout changement du texte de
+# `_PROMPT` DOIT relever ce numéro (test d'empreinte épinglée).
+TRANSLATE_PROMPT_V = 1
 
 _PROMPT = """\
 Tu es un traducteur professionnel pour un guide d'accueil de logement de
@@ -292,7 +297,12 @@ def run(property_id: str, *, target_langs: list[str] | None = None,
             # `ClaudeTranslator`, désormais fait ici) et TOUS les lots de TOUTES les
             # langues partent au plus `ai_parallel` à la fois ; les fils ne font QUE
             # l'appel. (3) Écritures, dans CE fil, langue par langue, dans l'ordre.
-            plans = {lang: _plan_lang(conn, lang, sections, pois) for lang in langs}
+            # V2-99b — mémoire par lieu (guide VOYAGEUR seul, None sinon) : les
+            # traductions mémorisées VALABLES des descriptions ne sont plus planifiées.
+            pmem = place_memory.translation_context(conn, prop, property_id, langs)
+            plans = {lang: _plan_lang(conn, lang, sections, pois,
+                                      memo=(pmem.memo.get(lang) if pmem else None))
+                     for lang in langs}
             tasks, owners = [], []
             for lang in langs:
                 for chunk in _chunked(list(plans[lang]["batch"]),
@@ -319,6 +329,10 @@ def run(property_id: str, *, target_langs: list[str] | None = None,
                 try:
                     n = _write_lang(conn, property_id, job_id, lang, plans[lang],
                                     by_lang[lang], summary)
+                    # V2-99b : mémoriser la SORTIE du traducteur (jamais une relecture
+                    # de `poi_translations`), dans la transaction de la langue.
+                    place_memory.remember_translations(
+                        conn, pmem, lang, plans[lang].get("poi_tr") or {})
                     conn.commit()
                     summary["langs"][lang] = n
                     published.append(lang)
@@ -332,9 +346,24 @@ def run(property_id: str, *, target_langs: list[str] | None = None,
             # plafond utilisé y sont écrits (`steps.translate`, `steps.timing`).
             elapsed = round(time.monotonic() - t0, 2)
             summary["duration_s"] = elapsed
-            db.job_step(conn, job_id, "translate", {
-                "langs": len(langs), "chunks": summary["chunks"],
-                "calls": summary["calls"], "parallel": cap})
+            step = {"langs": len(langs), "chunks": summary["chunks"],
+                    "calls": summary["calls"], "parallel": cap}
+            if prop.get("guest_guide"):
+                # V2-99b (mesure) : segments envoyés au traducteur, SECTIONS et LIEUX
+                # séparés, et traductions de lieux reprises de la mémoire.
+                segs = {"sections": 0, "pois": 0}
+                for lang in langs:
+                    for kind, _oid, _ref in plans[lang]["keymap"].values():
+                        segs["sections" if kind == "section" else "pois"] += 1
+                step["segments"] = segs
+                if pmem is not None:
+                    step["place_memory"] = {
+                        "reused": sum(len(plans[l]["memo"]) for l in langs),
+                        "written": pmem.written,
+                        **({"error": pmem.error} if pmem.error else {})}
+                summary["segments"] = segs
+                summary["place_memory"] = step.get("place_memory")
+            db.job_step(conn, job_id, "translate", step)
             db.job_record_timing(conn, job_id, {
                 "steps": {"translate": elapsed}, "total_s": elapsed,
                 "attributed_s": elapsed, "unattributed_s": 0})
@@ -361,17 +390,23 @@ def run(property_id: str, *, target_langs: list[str] | None = None,
     return summary
 
 
-def _plan_lang(conn, lang, sections, pois) -> dict:
+def _plan_lang(conn, lang, sections, pois, memo: dict[str, str] | None = None) -> dict:
     """Ce qu'il faut (re)traduire vers `lang` : uniquement le manquant/périmé (LECTURES
     seules — V2-97b). Les traductions dont la source n'a plus de texte sont NOTÉES pour
     suppression ; la suppression se fait à l'écriture de la langue (même transaction
-    qu'avant : une langue en échec ne supprime rien)."""
+    qu'avant : une langue en échec ne supprime rien).
+
+    `memo` (V2-99b, guide voyageur) : {poi_id: description traduite reprise de la
+    mémoire par lieu}. Une telle description n'est PAS envoyée au traducteur ; elle est
+    posée à l'écriture de la langue. Le coup de cœur (`owner_comment`) éventuel de la
+    même fiche reste traduit (il n'entre jamais en mémoire)."""
     batch: dict[str, str] = {}
     keymap: dict[str, tuple] = {}     # clé opaque -> ("section"/"poi", id, ref)
     pending_sections: dict[str, dict] = {}   # section_id -> {schema, content, body_md}
     pending_pois: list[str] = []
     drop_sections: list[str] = []
     drop_pois: list[str] = []
+    memo_used: dict[str, str] = {}
     counter = 0
 
     def _add(text: str, target: tuple) -> None:
@@ -409,13 +444,19 @@ def _plan_lang(conn, lang, sections, pois) -> dict:
             if row is not None:
                 drop_pois.append(pid)
             continue
+        if memo and pid in memo and "description_md" in fields:
+            memo_used[pid] = memo[pid]
+            fields.pop("description_md")
+            if not fields:
+                continue                    # tout vient de la mémoire : rien à envoyer
         if pid not in pending_pois:
             pending_pois.append(pid)
         for ref, text in fields.items():
             _add(text, ("poi", pid, ref))
 
     return {"batch": batch, "keymap": keymap, "sections": pending_sections,
-            "pois": pending_pois, "drop_sections": drop_sections, "drop_pois": drop_pois}
+            "pois": pending_pois, "drop_sections": drop_sections, "drop_pois": drop_pois,
+            "memo": memo_used}
 
 
 def _write_lang(conn, property_id, job_id, lang, plan: dict, outcomes: list,
@@ -431,8 +472,14 @@ def _write_lang(conn, property_id, job_id, lang, plan: dict, outcomes: list,
         db.delete_section_translation(conn, sid, lang)
     for pid in plan["drop_pois"]:
         db.delete_poi_translation(conn, pid, lang)
+    memo = plan.get("memo") or {}
+    # V2-99b : fiches dont TOUT le texte vient de la mémoire (aucun segment envoyé).
+    memo_only = [pid for pid in memo if pid not in plan["pois"]]
+    for pid in memo_only:
+        db.upsert_poi_translation(conn, pid, lang, memo[pid], None)
     if not plan["batch"]:
-        return 0
+        summary["translated"] += len(memo_only)
+        return len(memo_only)
 
     translations: dict[str, str] = {}
     units, cost = 0, 0.0
@@ -464,8 +511,10 @@ def _write_lang(conn, property_id, job_id, lang, plan: dict, outcomes: list,
     for pid in plan["pois"]:
         tr = poi_tr[pid]
         db.upsert_poi_translation(conn, pid, lang,
-                                  tr.get("description_md"), tr.get("owner_comment"))
+                                  tr.get("description_md") or memo.get(pid),
+                                  tr.get("owner_comment"))
+    plan["poi_tr"] = poi_tr          # SORTIE du traducteur (mémoire par lieu, V2-99b)
 
-    n = len(plan["sections"]) + len(plan["pois"])
+    n = len(plan["sections"]) + len(plan["pois"]) + len(memo_only)
     summary["translated"] += n
     return n

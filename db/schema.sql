@@ -927,3 +927,54 @@ CREATE INDEX IF NOT EXISTS idx_poi_reviews_poi      ON poi_reviews(poi_id);
 -- Une seule demande en attente par (fiche, nature) — garantie en base.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_poi_reviews_pending
     ON poi_reviews(poi_id, kind) WHERE state = 'pending';
+
+-- ============================================================================
+-- MÉMOIRE PAR LIEU (V2-99b, migration 052) — description courte d'un lieu et ses
+-- traductions, rangées PAR LIEU (jamais par type de guide). Alimentée UNIQUEMENT par la
+-- sortie des appels de génération (describe_pois, traducteur) : aucun texte humain.
+-- Identité : (ref_source, ref, category_code) pour une référence mondiale (osm,
+-- overture) ; pays + catégorie + nom normalisé + proximité pour un lieu web (ref NULL).
+-- Jamais supprimée par le pipeline : périmée ou invalidée, une ligne n'est plus lue.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS place_memory (
+    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    country_code    CHAR(2) NOT NULL,
+    category_code   TEXT NOT NULL,
+    ref_source      TEXT,
+    ref             TEXT,
+    name            TEXT NOT NULL,
+    name_norm       TEXT NOT NULL,
+    geom            GEOMETRY(Point, 4326),
+    description_md  TEXT,                          -- NULL = rien à dire
+    input_hash      TEXT NOT NULL,
+    prompt_v        INT NOT NULL,
+    model           TEXT,
+    described_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    invalidated_at  TIMESTAMPTZ,
+    invalidated_why TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT place_memory_ref_pair CHECK ((ref_source IS NULL) = (ref IS NULL)),
+    CONSTRAINT place_memory_invalidated_why_check CHECK (
+        invalidated_why IS NULL
+        OR invalidated_why IN ('closed', 'missing', 'requalified', 'purge'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_place_memory_ref
+    ON place_memory (ref_source, ref, category_code) WHERE ref IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_place_memory_geog
+    ON place_memory USING gist ((geom::geography)) WHERE geom IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_place_memory_name
+    ON place_memory (country_code, category_code, name_norm) WHERE ref IS NULL;
+
+CREATE TABLE IF NOT EXISTS place_memory_translations (
+    place_id        UUID NOT NULL REFERENCES place_memory(id),
+    lang            TEXT NOT NULL,
+    description_md  TEXT NOT NULL,
+    source_hash     TEXT NOT NULL,
+    prompt_v        INT NOT NULL,
+    translated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (place_id, lang)
+);
+CREATE INDEX IF NOT EXISTS idx_pois_place_memory
+    ON pois ((completion_meta->'_place_memory'->>'id'))
+ WHERE completion_meta ? '_place_memory';

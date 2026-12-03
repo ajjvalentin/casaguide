@@ -469,5 +469,22 @@ class Settings:
     describe_categories: tuple = ("restaurant", "beach", "sight", "family_activity",
                                   "market", "sport")
 
+    # V2-99b — MÉMOIRE PAR LIEU (`enrich/place_memory.py`, migration 052) : la
+    # description d'un lieu et ses traductions, reprises d'un guide voyageur au suivant.
+    # Interrupteur : à 0, chemin d'avant la mission à l'identique (ni lecture ni écriture).
+    place_memory_enabled: bool = os.getenv("CASAGUIDE_PLACE_MEMORY", "1").strip().lower() in (
+        "1", "true", "yes", "on")
+    # Lieu web (référence fabriquée depuis le nom) : même lieu si même pays, catégorie,
+    # nom normalisé et à moins de ce rayon (comptage prod du 3/12 : 98,6 % à < 25 m).
+    place_memory_name_radius_m: int = int(os.getenv("CASAGUIDE_PLACE_MEMORY_NAME_RADIUS_M",
+                                                    "100"))
+    # Fraîcheur selon la NATURE de l'information, jamais le type de guide. Une catégorie
+    # absente des deux listes prend le délai « commerce ».
+    place_memory_commerce_days: int = int(os.getenv("CASAGUIDE_PLACE_MEMORY_COMMERCE_DAYS",
+                                                    "21"))
+    place_memory_stable_days: int = int(os.getenv("CASAGUIDE_PLACE_MEMORY_STABLE_DAYS", "90"))
+    place_memory_commerce_categories: tuple = ("restaurant", "market")
+    place_memory_stable_categories: tuple = ("beach", "sight", "family_activity", "sport")
+
 
 settings = Settings()

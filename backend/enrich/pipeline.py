@@ -30,7 +30,7 @@ import httpx
 
 from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
                overpass, overture)
-from . import content_rules, journal, parallel, sector, steptime
+from . import content_rules, journal, parallel, place_memory, sector, steptime
 from .sector_store import SectorMemory
 from .settings import settings
 
@@ -2314,24 +2314,32 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 if all_editorial:
                     try:
                         with conn.transaction():
-                            descs, meta = claude_enrich.describe_pois(
-                                all_editorial, _label(prop), prop["country_code"], ai)
-                            for p in all_editorial:
-                                if p["source_ref"] in descs:
-                                    p["description_md"] = descs[p["source_ref"]]
+                            # V2-99b : mémoire par lieu (chemin voyageur seul) — les
+                            # lieux repris ne sont pas redemandés ; la SORTIE de l'appel
+                            # est mémorisée (vides compris). Hors voyageur : inchangé.
+                            n_desc, meta, pm = place_memory.describe(
+                                conn, prop, all_editorial,
+                                lambda lst: claude_enrich.describe_pois(
+                                    lst, _label(prop), prop["country_code"], ai),
+                                refresh=refresh_sector)
                             for code in {p["category"] for p in all_editorial}:
                                 db.upsert_pois(conn, property_id, code,
                                                [p for p in all_editorial
                                                 if p["category"] == code],
                                                country_code=prop.get("country_code"))
-                            db.record_costs(conn, property_id, job_id, "anthropic",
-                                            "describe_pois", meta["attempts"])
+                            if meta.get("attempts") or pm is None:
+                                db.record_costs(conn, property_id, job_id, "anthropic",
+                                                "describe_pois", meta["attempts"])
                             summary["cost_cts"] += meta["cost_cts"]
                             db.job_step(conn, job_id, "describe_pois",
-                                        {"ok": True, "described": len(descs),
-                                         "cost_cts": round(meta["cost_cts"], 2)})
-                        _progress(f"  ✓ descriptions : {len(descs)} POI — "
-                                  f"{meta['cost_cts']:.2f} ct")
+                                        {"ok": True, "described": n_desc,
+                                         "cost_cts": round(meta["cost_cts"], 2),
+                                         **({} if pm is None else {"place_memory": pm})})
+                        _progress(f"  ✓ descriptions : {n_desc} POI — "
+                                  f"{meta['cost_cts']:.2f} ct"
+                                  + ("" if pm is None else
+                                     f" (mémoire : {pm['reused'] + pm['reused_empty']} "
+                                     f"repris, {pm['asked']} demandés)"))
                     except Exception as de_exc:  # noqa: BLE001 — best-effort
                         log.warning("Descriptions (%s) non résolues : %s",
                                     prop["city"], de_exc)
@@ -2885,33 +2893,36 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
                 conn.commit()
 
             # Descriptions IA pour les catégories éditoriales récupérées au retry.
+            pm = None
             if use_claude and editorial:
                 owns_ai = anthropic_client is None  # fermer si créé ici (Pièce 4)
                 ai = anthropic_client or anthropic.Anthropic(
                     api_key=os.environ["ANTHROPIC_API_KEY"])
                 try:
-                    descs, meta = claude_enrich.describe_pois(
-                        editorial, _label(prop), prop["country_code"], ai)
+                    # V2-99b : même fonction commune que l'étape 4b (mémoire par lieu).
+                    _n, meta, pm = place_memory.describe(
+                        conn, prop, editorial,
+                        lambda lst: claude_enrich.describe_pois(
+                            lst, _label(prop), prop["country_code"], ai))
                 finally:
                     if owns_ai:
                         try:
                             ai.close()
                         except Exception:  # noqa: BLE001
                             log.warning("Fermeture du client Anthropic ignorée")
-                for p in editorial:
-                    if p["source_ref"] in descs:
-                        p["description_md"] = descs[p["source_ref"]]
                 for code in {p["category"] for p in editorial}:
                     db.upsert_pois(conn, property_id, code,
                                    [p for p in editorial if p["category"] == code],
                                    country_code=prop.get("country_code"))
-                db.record_costs(conn, property_id, job_id, "anthropic",
-                                "describe_pois", meta["attempts"])
+                if meta.get("attempts") or pm is None:
+                    db.record_costs(conn, property_id, job_id, "anthropic",
+                                    "describe_pois", meta["attempts"])
 
             db.job_step(conn, job_id, f"retry_{attempt}",
                         {"ok": not failed, "pois": got,
                          "duplicates_merged": merged_dups,
-                         "resolved": resolved, "failed": failed})
+                         "resolved": resolved, "failed": failed,
+                         **({} if pm is None else {"place_memory": pm})})
             steptime.end(f"retry_{attempt}")
             _record_timing(conn, job_id)       # V2-97 : la reprise s'ajoute au total
             conn.commit()

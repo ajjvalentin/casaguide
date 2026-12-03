@@ -394,6 +394,8 @@ def test_dry_run_writes_nothing_same_report(conn, prop):
                            "reviews_kept": 0,   # V2-95
                            # V2-94b : hors critères, recherches de remplaçant, motifs.
                            "criteria": 0, "rematch_searches": 1,
+                           # V2-99b : aucune mémoire par lieu à invalider ici.
+                           "place_memory_invalidated": 0,
                            "reviews_opened_by_reason": {}}
     assert dry.changes == real.changes
 

@@ -129,6 +129,12 @@ def is_filler_description(text: str) -> bool:
     return any(p.search(norm) for p in _FILLER_PATTERNS)
 
 
+# Version du prompt des descriptions (V2-99b, modèle des `*_SCHEMA_V`) : la mémoire par
+# lieu ne reprend une description que si elle a été écrite par CETTE version. Tout
+# changement du texte de `_POI_PROMPT` DOIT relever ce numéro (test d'empreinte épinglée,
+# `tests/test_place_memory.py`).
+DESCRIBE_PROMPT_V = 1
+
 _POI_PROMPT = """\
 Voici des points d'intérêt proches d'un logement de vacances à {city}
 ({country_code}). Pour chacun, écris une description d'UNE phrase (max 25 mots),

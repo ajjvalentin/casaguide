@@ -138,6 +138,10 @@ def main(argv: list[str] | None = None, *, osm_fetch=None, overture_fetch=None,
              sum(r.requalified for r in reports), sum(r.criteria for r in reports),
              sum(r.rematch_searches for r in reports),
              json.dumps(dict(sorted(by_reason.items())), ensure_ascii=False))
+    # V2-99b : mémoire par lieu des lieux fermés / disparus / requalifiés.
+    log.info("%sMémoire par lieu : %d ligne(s) %s.", tag,
+             sum(r.place_memory_invalidated for r in reports),
+             "à invalider (rien n'est écrit)" if args.dry_run else "invalidée(s)")
     if not args.dry_run:
         record_passage(len(reports), failed, skipped)
     return 1 if (failed or skipped) else 0

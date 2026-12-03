@@ -377,6 +377,41 @@ une clé refusée : `--check-auth` — voir `docs/ops.md` § 5.
 
 ---
 
+### 1.17 Mémoire par lieu (V2-99b)
+
+**Migration 052** (`db/migrations/052_place_memory.sql`, idempotente, rejouée par
+`deploy.sh` comme les autres) : tables `place_memory` (une ligne par lieu : description
+courte française, empreinte de l'entrée du prompt, version du prompt, modèle, date,
+invalidation) et `place_memory_translations` (une ligne par lieu et par langue), plus un
+index sur `pois.completion_meta->'_place_memory'->>'id'` (trace sur la fiche). Aucune
+donnée existante n'est modifiée ; la mémoire se remplit au premier guide voyageur généré.
+
+Ce qu'elle fait : un guide **voyageur** reprend la description (et ses traductions) d'un
+lieu déjà décrit par un guide précédent — même lieu = même référence OSM/Overture et même
+catégorie, ou, pour un lieu trouvé sur le web, même pays, catégorie, nom normalisé et
+position à moins de 100 m. Les guides de **logement** ne la lisent ni ne l'alimentent ; la
+revérification nocturne **invalide** la mémoire d'un lieu constaté fermé, disparu ou
+requalifié. Seule la sortie des appels de génération y entre, jamais un texte humain.
+
+Réglages (`backend/.env`, tous facultatifs) :
+
+| Variable | Défaut | Rôle |
+| --- | --- | --- |
+| `CASAGUIDE_PLACE_MEMORY` | `1` | Interrupteur. `0` = chemin d'avant V2-99b, à l'identique (ni lecture ni écriture de la mémoire) |
+| `CASAGUIDE_PLACE_MEMORY_COMMERCE_DAYS` | `21` | Âge maximal d'une description de commerce (`restaurant`, `market`, et toute catégorie non classée) |
+| `CASAGUIDE_PLACE_MEMORY_STABLE_DAYS` | `90` | Âge maximal d'une description de lieu stable (`beach`, `sight`, `family_activity`, `sport`) |
+| `CASAGUIDE_PLACE_MEMORY_NAME_RADIUS_M` | `100` | Rayon « même lieu » pour un lieu web (comptage prod du 3/12) |
+
+Une description est aussi redemandée si le prompt change de version
+(`claude_enrich.DESCRIBE_PROMPT_V`), si le nom, la catégorie, le sous-type ou la localité
+du lieu ont changé à la source, ou au lancement avec `--refresh-sector`. Une traduction
+est reprise si elle porte sur le texte exact de la description de la fiche et sur la
+version du jour du prompt de traduction (`translate.TRANSLATE_PROMPT_V`).
+
+Lecture : la recette affiche la section « Mémoire par lieu » (lieux, âge, périmés, et ce
+que le dernier guide voyageur a repris). Purge d'une erreur mémorisée :
+`ops/purge_place_memory.py` (`docs/ops.md` § 9).
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

@@ -269,3 +269,52 @@ def test_050_marks_online_services_unlocated_and_is_idempotent(scratch_db):
     assert s[real][0] is True and s[real][3] == 0
     r = _psql(scratch_db, mig)
     assert r.returncode == 0 and state() == s
+
+
+def test_052_place_memory_replays_three_times_without_change(scratch_db):
+    """V2-99b (migration 052) : tables de la mémoire par lieu présentes sur une base neuve
+    (schema.sql), rejeu complet sans erreur, puis 052 rejouée TROIS fois sur une base qui
+    porte des lignes : contenu, index et contraintes identiques."""
+    for f in (ROOT / "db" / "schema.sql", ROOT / "db" / "seed.sql", *MIGRATIONS):
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    with psycopg.connect(scratch_db) as conn:
+        pid = conn.execute(
+            """INSERT INTO place_memory (country_code, category_code, ref_source, ref, name,
+                   name_norm, geom, description_md, input_hash, prompt_v)
+               VALUES ('ES', 'restaurant', 'osm', 'node/1', 'A', 'a',
+                       ST_SetSRID(ST_MakePoint(-0.7, 37.9), 4326), 'Texte.', 'h', 1)
+               RETURNING id""").fetchone()[0]
+        conn.execute(
+            """INSERT INTO place_memory (country_code, category_code, name, name_norm, geom,
+                   description_md, input_hash, prompt_v, invalidated_at, invalidated_why)
+               VALUES ('ES', 'restaurant', 'Bar B', 'bar b',
+                       ST_SetSRID(ST_MakePoint(-0.7, 37.9), 4326), NULL, 'h', 1, now(),
+                       'purge')""")
+        conn.execute("""INSERT INTO place_memory_translations
+                            (place_id, lang, description_md, source_hash, prompt_v)
+                        VALUES (%s, 'en', 'Text.', 'h', 1)""", (pid,))
+        conn.commit()
+    mig = ROOT / "db" / "migrations" / "052_place_memory.sql"
+
+    def snapshot():
+        with psycopg.connect(scratch_db) as conn:
+            return (
+                conn.execute("SELECT id, ref, description_md, invalidated_why, updated_at "
+                             "FROM place_memory ORDER BY id").fetchall(),
+                conn.execute("SELECT * FROM place_memory_translations").fetchall(),
+                conn.execute("SELECT indexname, indexdef FROM pg_indexes WHERE tablename "
+                             "IN ('place_memory', 'place_memory_translations') OR "
+                             "indexname = 'idx_pois_place_memory' ORDER BY 1").fetchall(),
+                conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                             "WHERE conrelid = 'place_memory'::regclass ORDER BY 1"
+                             ).fetchall())
+
+    first = snapshot()
+    assert len(first[0]) == 2 and len(first[1]) == 1
+    assert {n for n, _ in first[2]} >= {"ux_place_memory_ref", "idx_place_memory_geog",
+                                        "idx_place_memory_name", "idx_pois_place_memory"}
+    for _ in range(3):
+        r = _psql(scratch_db, mig)
+        assert r.returncode == 0, r.stderr[-800:]
+        assert snapshot() == first
