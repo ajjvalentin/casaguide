@@ -541,11 +541,12 @@ def upsert_editorial_pick(conn, *, sector_fact_id: str, country_code: str, city:
 def sector_editorial_picks(conn, sector_fact_id: str | None, category: str,
                            max_age_days: int) -> list[dict]:
     """Picks éditoriaux mémorisés du SECTEUR (marqueur) pour une catégorie, récents
-    (< max_age) — l'UNION que la fusion consomme (V2-56c). Déjà positionnés."""
+    (< max_age) — l'UNION que la fusion consomme (V2-56c). Déjà positionnés. `id` : la
+    fiche porte celui de son pick (`completion_meta._editorial.pick_id`, V2-99c)."""
     if not sector_fact_id:
         return []
     return conn.execute(
-        """SELECT name, category, reason, source_url, verified_on,
+        """SELECT id, name, category, reason, source_url, verified_on,
                   ST_Y(geom) AS lat, ST_X(geom) AS lon, phone, website, locality,
                   name_local
            FROM editorial_picks

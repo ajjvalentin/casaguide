@@ -978,3 +978,18 @@ CREATE TABLE IF NOT EXISTS place_memory_translations (
 CREATE INDEX IF NOT EXISTS idx_pois_place_memory
     ON pois ((completion_meta->'_place_memory'->>'id'))
  WHERE completion_meta ? '_place_memory';
+
+-- V2-99c (migration 053) : traductions mémorisées du coup de cœur d'un pick éditorial
+-- (`editorial_picks.reason`), par pick et par langue. Détail : la migration.
+CREATE TABLE IF NOT EXISTS editorial_pick_translations (
+    pick_id         UUID NOT NULL REFERENCES editorial_picks(id) ON DELETE CASCADE,
+    lang            TEXT NOT NULL,
+    reason          TEXT NOT NULL,
+    source_hash     TEXT NOT NULL,
+    prompt_v        INT NOT NULL,
+    translated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (pick_id, lang)
+);
+CREATE INDEX IF NOT EXISTS idx_pois_editorial_pick
+    ON pois ((completion_meta->'_editorial'->>'pick_id'))
+ WHERE completion_meta->'_editorial' ? 'pick_id';

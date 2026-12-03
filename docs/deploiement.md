@@ -412,6 +412,28 @@ Lecture : la recette affiche la section « Mémoire par lieu » (lieux, âge, p�
 que le dernier guide voyageur a repris). Purge d'une erreur mémorisée :
 `ops/purge_place_memory.py` (`docs/ops.md` § 9).
 
+### 1.18 Coups de cœur traduits (V2-99c)
+
+**Migration 053** (`db/migrations/053_editorial_pick_translations.sql`, idempotente,
+rejouée par `deploy.sh`) : table `editorial_pick_translations` (une ligne par pick
+éditorial et par langue : phrase traduite, empreinte de la phrase source, version du
+prompt de traduction), plus un index sur `pois.completion_meta->'_editorial'->>'pick_id'`.
+Aucune donnée existante n'est modifiée. Les traductions d'un pick sont supprimées avec lui
+(cascade) ; aucun code ne supprime de pick aujourd'hui.
+
+Ce qu'elle fait : dans un guide **voyageur**, le coup de cœur d'une fiche est la phrase de
+réputation d'un pick éditorial du secteur ; sa traduction est reprise d'un guide voisin si
+la phrase de la fiche et celle du pick sont exactement celles qui ont été traduites, avec
+la version du jour du prompt. Une phrase réécrite par la collecte est retraduite. Un coup
+de cœur retouché par un humain n'entre jamais et ne reçoit rien. Même interrupteur que
+§ 1.17 (`CASAGUIDE_PLACE_MEMORY=0` coupe aussi cette mémoire) ; aucun réglage propre.
+
+Démarrage : les fiches des guides générés avant V2-99c ne portent pas l'identifiant de leur
+pick ; la mémoire se remplit au premier guide voyageur généré après le déploiement.
+
+Lecture : recette, section « Mémoire par lieu » (traductions de coups de cœur en mémoire ;
+pour le dernier guide voyageur, coups de cœur repris / envoyés).
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

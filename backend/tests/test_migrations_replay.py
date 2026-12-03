@@ -318,3 +318,52 @@ def test_052_place_memory_replays_three_times_without_change(scratch_db):
         r = _psql(scratch_db, mig)
         assert r.returncode == 0, r.stderr[-800:]
         assert snapshot() == first
+
+
+def test_053_pick_translations_replays_three_times_without_change(scratch_db):
+    """V2-99c (migration 053) : table présente sur une base neuve (schema.sql), rejeu
+    complet sans erreur, puis 053 rejouée TROIS fois sur une base qui porte des lignes :
+    contenu, index et contraintes identiques. Suppression d'un pick → ses traductions
+    suivent (cascade)."""
+    for f in (ROOT / "db" / "schema.sql", ROOT / "db" / "seed.sql", *MIGRATIONS):
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    with psycopg.connect(scratch_db) as conn:
+        pick = conn.execute(
+            """INSERT INTO editorial_picks (country_code, city, city_norm, name, name_norm,
+                   category, reason, geom)
+               VALUES ('ES', 'Orihuela', 'orihuela', 'Casa Manolo', 'casa manolo',
+                       'restaurant', 'Arroces.', ST_SetSRID(ST_MakePoint(-0.7, 37.9), 4326))
+               RETURNING id""").fetchone()[0]
+        conn.execute("""INSERT INTO editorial_pick_translations
+                            (pick_id, lang, reason, source_hash, prompt_v)
+                        VALUES (%s, 'en', 'Rice.', 'h', 1), (%s, 'es', 'Arroces.', 'h', 1)""",
+                     (pick, pick))
+        conn.commit()
+    mig = ROOT / "db" / "migrations" / "053_editorial_pick_translations.sql"
+
+    def snapshot():
+        with psycopg.connect(scratch_db) as conn:
+            return (
+                conn.execute("SELECT * FROM editorial_pick_translations ORDER BY lang"
+                             ).fetchall(),
+                conn.execute("SELECT indexname, indexdef FROM pg_indexes WHERE tablename "
+                             "= 'editorial_pick_translations' OR indexname = "
+                             "'idx_pois_editorial_pick' ORDER BY 1").fetchall(),
+                conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                             "WHERE conrelid = 'editorial_pick_translations'::regclass "
+                             "ORDER BY 1").fetchall())
+
+    first = snapshot()
+    assert len(first[0]) == 2
+    assert {n for n, _ in first[1]} >= {"editorial_pick_translations_pkey",
+                                        "idx_pois_editorial_pick"}
+    assert any("ON DELETE CASCADE" in d for _n, d in first[2])
+    for _ in range(3):
+        r = _psql(scratch_db, mig)
+        assert r.returncode == 0, r.stderr[-800:]
+        assert snapshot() == first
+    with psycopg.connect(scratch_db) as conn:
+        conn.execute("DELETE FROM editorial_picks WHERE id = %s", (pick,))
+        assert conn.execute("SELECT count(*) FROM editorial_pick_translations"
+                            ).fetchone()[0] == 0

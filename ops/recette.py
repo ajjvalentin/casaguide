@@ -433,6 +433,19 @@ def check_place_memory(ctx: Context) -> Section:
                                        else "—")
                    + f" ; périmés par l'âge {st['stale_age']}, par la version "
                      f"{st['stale_version']}")
+    # V2-99c : traductions de coups de cœur (picks éditoriaux) en mémoire.
+    has_picks = ctx.db.execute(
+        "SELECT to_regclass('editorial_pick_translations') IS NOT NULL AS ok"
+    ).fetchone()["ok"]
+    if has_picks:
+        from enrich import pick_memory   # noqa: PLC0415
+        kst = pick_memory.stats(ctx.db)
+        s.lines.append(f"coups de cœur traduits en mémoire {kst['translations']} "
+                       f"({kst['picks']} picks ; ancienne version "
+                       f"{kst['translations_old_version']})")
+    else:
+        s.lines.append("coups de cœur traduits : table absente (migration 053 non "
+                       "appliquée)")
     job = ctx.db.execute(
         """SELECT property_id, steps FROM enrichment_jobs WHERE trigger = 'guest'
             ORDER BY started_at DESC NULLS LAST LIMIT 1""").fetchone()
@@ -459,6 +472,15 @@ def check_place_memory(ctx: Context) -> Section:
                        f"segments envoyés : lieux {t['segments'].get('pois', 0)}, "
                        f"sections {t['segments'].get('sections', 0)} ; mémorisées "
                        f"{tpm.get('written', 0)}")
+        kpm = t.get("pick_memory")
+        if kpm is not None and "comments" in t["segments"]:
+            s.lines.append(f"  coups de cœur repris {kpm.get('reused', 0)} / envoyés "
+                           f"{t['segments'].get('comments', 0)} ; mémorisés "
+                           f"{kpm.get('written', 0)}"
+                           + (f" ; erreur {kpm['error']}" if kpm.get("error") else ""))
+        else:
+            s.lines.append("  coups de cœur : pas de trace mémoire (traduit avant "
+                           "V2-99c ou interrupteur à 0)")
     else:
         s.lines.append("  traductions : pas de trace mémoire")
     return s

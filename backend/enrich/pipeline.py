@@ -714,6 +714,17 @@ def _fill_editorial_contacts(target: dict, src: dict) -> None:
             target[f] = src[f]
 
 
+def _editorial_meta(pk: dict, origin_tag: str) -> dict:
+    """Trace `_editorial` d'une fiche issue d'un pick. V2-99c : `pick_id` = l'identifiant
+    du pick mémorisé (`editorial_picks.id`) d'où vient le coup de cœur — la clé de la
+    mémoire de ses traductions (`enrich/pick_memory`). Absent pour un pick sans id."""
+    meta = {"source_url": pk.get("source_url"), "verified_on": pk.get("verified_on"),
+            "origin": origin_tag}
+    if pk.get("id") is not None:
+        meta["pick_id"] = str(pk["id"])
+    return meta
+
+
 def _mark_editorial(poi: dict, pk: dict, origin_tag: str,
                     country_code: str | None = None) -> None:
     """Marque un POI comme pick éditorial (badge « réputé » + raison), sans écraser un
@@ -721,8 +732,7 @@ def _mark_editorial(poi: dict, pk: dict, origin_tag: str,
     if not poi.get("owner_comment") and pk.get("reason"):
         poi["owner_comment"] = pk["reason"]
     meta = dict(poi.get("completion_meta") or {})
-    meta["_editorial"] = {"source_url": pk.get("source_url"),
-                          "verified_on": pk.get("verified_on"), "origin": origin_tag}
+    meta["_editorial"] = _editorial_meta(pk, origin_tag)
     # V2-66b cas (a) : si la fiche OSM appariée n'a pas de nom local (OSM sans name:<lang>)
     # mais que la mémoire de secteur en connaît un, le compléter (jamais l'écraser).
     if not meta.get("_name_local"):
@@ -742,8 +752,7 @@ def _build_editorial_poi(pk: dict, code: str, lat: float, lon: float,
     V2-66b cas (a) : reporte le nom LOCAL (`pk['name_local']`, écriture d'origine) en
     `completion_meta._name_local` — le nom affiché (web) est latin, l'original passe donc
     en 2e ligne copiable/prononçable (V2-66 cas A)."""
-    meta = {"_editorial": {"source_url": pk.get("source_url"),
-                           "verified_on": pk.get("verified_on"), "origin": origin_tag}}
+    meta = {"_editorial": _editorial_meta(pk, origin_tag)}
     meta.update(overpass.local_meta_from(pk["name"], pk.get("name_local"), country_code))
     return {
         "name": pk["name"], "lat": lat, "lon": lon,

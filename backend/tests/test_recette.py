@@ -515,3 +515,39 @@ def test_place_memory_check_counts_and_last_guest_guide(world):
     assert ("traductions de lieux reprises 150 / segments envoyés : lieux 24, "
             "sections 40 ; mémorisées 24") in text
     assert not any("mémoire" in a.lower() for a in alerts)
+
+
+# ── V2-99c : coups de cœur traduits ──────────────────────────────────────────
+
+def test_place_memory_check_reports_pick_translations(world):
+    """Nombre de traductions de coups de cœur en mémoire ; dernier guide voyageur :
+    coups de cœur repris / envoyés. Table absente → dit, jamais une alerte."""
+    _seed(world.db)
+    guest = uuid.uuid4()
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("""CREATE TABLE place_memory (id uuid PRIMARY KEY, category_code text,
+                         description_md text, prompt_v int, invalidated_at timestamptz,
+                         described_at timestamptz)""")
+        c.execute("CREATE TABLE place_memory_translations (place_id uuid, prompt_v int)")
+    text, alerts = world.report()
+    assert "coups de cœur traduits : table absente (migration 053 non appliquée)" in text
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("CREATE TABLE editorial_pick_translations (pick_id uuid, lang text, "
+                  "prompt_v int)")
+        p1, p2 = uuid.uuid4(), uuid.uuid4()
+        c.execute("INSERT INTO editorial_pick_translations VALUES (%s, 'en', 1), "
+                  "(%s, 'es', 1), (%s, 'en', 0)", (p1, p1, p2))
+        c.execute("INSERT INTO enrichment_jobs VALUES (%s, %s, 'guest', 'done', %s, NULL,"
+                  " now() - interval '10 minutes', now() - interval '5 minutes')",
+                  (uuid.uuid4(), guest, json.dumps({"describe_pois": {}})))
+        c.execute("INSERT INTO enrichment_jobs VALUES (%s, %s, 'translate', 'done', %s,"
+                  " NULL, now() - interval '4 minutes', now() - interval '3 minutes')",
+                  (uuid.uuid4(), guest, json.dumps({"translate": {
+                      "segments": {"sections": 0, "pois": 36, "descriptions": 36,
+                                   "comments": 0},
+                      "place_memory": {"reused": 144, "written": 36},
+                      "pick_memory": {"reused": 264, "written": 0}}})))
+    text, alerts = world.report()
+    assert "coups de cœur traduits en mémoire 3 (2 picks ; ancienne version 1)" in text
+    assert "coups de cœur repris 264 / envoyés 0 ; mémorisés 0" in text
+    assert not any("mémoire" in a.lower() or "cœur" in a.lower() for a in alerts)

@@ -389,7 +389,9 @@ def test_two_neighbour_guest_guides_reuse_descriptions_and_translations(
     assert (pm_b["asked"], pm_b["reused"], pm_b["written"]) == (1, 1, 1)
     tpm = tsteps_b["translate"]["place_memory"]
     assert tpm["reused"] == 2                       # node/333 en en + es
-    assert set(tsteps_b["translate"]["segments"]) == {"sections", "pois"}
+    # V2-99c : `pois` détaillé en descriptions / coups de cœur.
+    assert set(tsteps_b["translate"]["segments"]) == {"sections", "pois", "descriptions",
+                                                      "comments"}
 
     # Test 6 : node/334 n'a rien reçu (« rien à dire ») — un troisième guide ne repose
     # pas la question, ni pour l'un ni pour l'autre.

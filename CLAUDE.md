@@ -1439,7 +1439,7 @@ exposé, peer auth).
   passed_over` nomme les faits plus proches écartés. `ops/sector_memory.py` appelle la même
   décision (`pipeline.reputed_decision` pour la sélection éditoriale). Réglementaires
   (clé commune) inchangés. `memory_decision(schema_v=None)` = sans version (activités).
-- **Mémoire par lieu (V2-99b, migration 052, `enrich/place_memory.py`)** : elle ne se nourrit QUE de la sortie des appels de génération (réponse de `describe_pois`, réponse du traducteur), JAMAIS d'une relecture de `pois`/`poi_translations`/sections — c'est ce qui garantit qu'aucun texte humain n'y entre ; chemin voyageur seul, purge `ops/purge_place_memory.py` (`docs/ops.md` § 9).
+- **Mémoire par lieu (V2-99b, migration 052, `enrich/place_memory.py`)** : elle ne se nourrit QUE de la sortie des appels de génération (réponse de `describe_pois`, réponse du traducteur), JAMAIS d'une relecture de `pois`/`poi_translations`/sections — c'est ce qui garantit qu'aucun texte humain n'y entre ; chemin voyageur seul, purge `ops/purge_place_memory.py` (`docs/ops.md` § 9) ; V2-99c (migration 053, `enrich/pick_memory.py`) y ajoute la traduction du coup de cœur PAR PICK éditorial (`completion_meta._editorial.pick_id`), reprise seulement si `owner_comment` = `editorial_picks.reason` à l'empreinte près.
 - **Juge et traduction en parallèle (V2-97b)** : `enrich/parallel.run_all` lance les appels
   IA indépendants (lots du juge, lots langue × `translate_batch_size` de la traduction) au
   plus `CASAGUIDE_AI_PARALLEL` (4) à la fois et rend les résultats DANS L'ORDRE DES TÂCHES
