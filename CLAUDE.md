@@ -707,6 +707,21 @@ exposé, peer auth).
 - **Sauvegardes** : timer systemd nocturne (`ops/casaguide-backup.*`, `pg_dump -Fc`
   + médias, rotation 14 j) ; restauration `ops/casaguide-restore.sh` **avec sudo**
   (postgis non « trusted » → extension recréée par `postgres`), testée en base témoin.
+  **Copie hors site (OPS-8)** : second `ExecStart` de `casaguide-backup.service` →
+  `ops/offsite_copy.py` (`rclone copy`, **jamais** `sync`, vers Swiss Backup ;
+  vérification taille + MD5 ; rétention distante 60 j après copie vérifiée seulement,
+  jamais le dernier ; échec → code 1 + e-mail ; `CASAGUIDE_OFFSITE_REMOTE` absent →
+  sauté). La config rclone `/etc/casaguide/rclone.conf` est un SECRET : désignée par son
+  chemin, jamais ouverte, jamais journalisée ; la sortie brute de rclone non plus (classe
+  d'erreur seulement). Restauration depuis le distant : `casaguide-restore.sh
+  --remote-list | --remote-fetch`, cible par défaut = base NEUVE temporaire ; base
+  existante seulement avec `--replace` ; production = `--replace` + « OUI » tapé.
+  Serveur perdu : `docs/deploiement.md` § 5.2.
+- **Recette en une commande (OPS-8)** : `sudo -u casaguide /opt/casaguide/ops/recette.sh`,
+  appelée en fin de `deploy.sh` (son échec s'affiche, n'annule pas le déploiement).
+  LECTURE SEULE (transaction READ ONLY), bloc « À REGARDER ». Une mission qui ajoute une
+  vérification écrit une fonction `@check("Titre")` dans `ops/recette.py` (+ test dans
+  `tests/test_recette.py`) — `docs/ops.md` § 8.
 - **Bascule domaine + Let's Encrypt** : documentée (un bloc du `Caddyfile` +
   décommenter HSTS + `CASAGUIDE_PUBLIC_BASE_URL`), cf. `ops/Caddyfile` et le runbook.
 

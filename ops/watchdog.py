@@ -52,6 +52,11 @@ PROBE_TIMEOUT_S = float(os.getenv("CASAGUIDE_WATCHDOG_TIMEOUT_S", "8"))
 HEALTH_URL = os.getenv("CASAGUIDE_WATCHDOG_URL", "https://holaguia.com/health")
 CADDY_LOCAL_URL = os.getenv("CASAGUIDE_WATCHDOG_CADDY_URL", "http://127.0.0.1:80/")
 STATE_FILE = os.getenv("CASAGUIDE_WATCHDOG_STATE", "/run/casaguide-watchdog.json")
+# OPS-8 : historique PERSISTANT des redémarrages automatiques (l'état ci-dessus vit en
+# tmpfs et disparaît au reboot — celui du 03/12 l'aurait effacé). Une ligne JSON par
+# redémarrage, lue par ops/recette.py (« redémarrage automatique dans les 7 jours »).
+HISTORY_FILE = os.getenv("CASAGUIDE_WATCHDOG_HISTORY",
+                         "/var/lib/casaguide/watchdog-restarts.jsonl")
 
 
 # ── Cœur PUR ─────────────────────────────────────────────────────────────────
@@ -105,7 +110,8 @@ def decide(state: dict, *, public: Probe, caddy_ok: bool, now: float,
 def run_once(state: dict, *, probe_public: Callable[[], Probe],
              probe_caddy: Callable[[], Probe], restart: Callable[[str], None],
              notify: Callable[[str, float], None], now: float,
-             threshold: int = THRESHOLD, cooldown_s: int = COOLDOWN_S) -> dict:
+             threshold: int = THRESHOLD, cooldown_s: int = COOLDOWN_S,
+             record: Callable[[str, str, float], None] | None = None) -> dict:
     """Un tick complet, sonde et actions INJECTÉES (testable sans réseau ni systemd).
     Renvoie le nouvel état à persister. Ne sonde Caddy localement que si le public
     échoue (économie). Sur décision de redémarrage : journal humain → restart → email.
@@ -117,6 +123,11 @@ def run_once(state: dict, *, probe_public: Callable[[], Probe],
     if decision.restart:
         log.warning("watchdog : %s", decision.reason)
         restart(decision.restart)
+        if record is not None:
+            try:
+                record(decision.restart, decision.reason, now)
+            except Exception as exc:  # noqa: BLE001 — l'historique ne bloque rien
+                log.warning("watchdog : historique non écrit (%s)", exc)
         try:
             notify(decision.reason, now)
         except Exception as exc:  # noqa: BLE001 — l'alerte ne doit jamais bloquer la guérison
@@ -143,6 +154,21 @@ def save_state(path: str, state: dict) -> None:
         p.write_text(json.dumps(state), encoding="utf-8")
     except OSError as exc:
         log.warning("watchdog : état non persisté (%s) — compteur repartira de zéro", exc)
+
+
+def append_history(path: str, service: str, reason: str, now: float) -> None:
+    """Ajoute une ligne à l'historique persistant (OPS-8). Lisible par `casaguide`
+    (0644) : la recette, lancée sans droits root, le lit."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps({"at": now, "service": service, "reason": reason},
+                      ensure_ascii=False)
+    with p.open("a", encoding="utf-8") as fh:
+        fh.write(line + "\n")
+    try:
+        os.chmod(p, 0o644)
+    except OSError:
+        pass
 
 
 # ── Sondes réelles (httpx) ───────────────────────────────────────────────────
@@ -227,7 +253,8 @@ def main(argv: list[str] | None = None) -> int:
         probe_caddy=lambda: _probe_url_ok_any_response(CADDY_LOCAL_URL, PROBE_TIMEOUT_S),
         restart=_restart_service,
         notify=_default_notify,
-        now=time.time())
+        now=time.time(),
+        record=lambda svc, reason, now: append_history(HISTORY_FILE, svc, reason, now))
     save_state(args.state, new_state)
     return 0
 

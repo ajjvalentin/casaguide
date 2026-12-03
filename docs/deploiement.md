@@ -199,6 +199,10 @@ sudo systemctl start casaguide-backup.service      # test immédiat
 ls -lh /opt/casaguide/backups/
 ```
 
+La même unité enchaîne la **copie hors site** (OPS-8) : voir § 5.1. Sans
+`CASAGUIDE_OFFSITE_REMOTE` dans `backend/.env`, la copie est sautée (« non
+configurée ») et l'unité reste verte.
+
 ### 1.12 Relances de fin d'essai J-7 / J-2 (V2-18a)
 
 Timer systemd quotidien (09:15) qui envoie les emails de relance aux essais
@@ -385,7 +389,34 @@ sudo -u casaguide /opt/casaguide/deploy.sh
 a changé → migrations SQL nouvelles (idempotentes) → `seed.sql` (idempotent) →
 calcule la **version d'assets** (SHA git court) écrite dans `backend/.env.deploy`
 → `systemctl restart casaguide` → **healthcheck** (`/health`, `/docs`, `/` → 200,
-échoue bruyamment sinon).
+échoue bruyamment sinon) → unités systemd (installées si sudo, sinon commandes
+EXACTES imprimées) → **recette** (OPS-8, § 2sexies).
+
+### 2sexies. Recette en une commande (OPS-8)
+
+À la fin de chaque `deploy.sh`, et à la demande :
+
+```bash
+sudo -u casaguide /opt/casaguide/ops/recette.sh
+```
+
+Rapport court, **lecture seule** (base ouverte en transaction READ ONLY, aucun
+fichier écrit, aucun appel payant, aucun secret, quelques secondes), à coller tel quel
+à l'architecte : version (commit + migrations rejouées), services `casaguide` /
+`caddy` / `postgresql` + timers sauvegarde et watchdog, `/health` (code + version
+servie), disque, mémoire, démarrage système, dernière sauvegarde locale, dernière copie
+hors site, dernière revérification nocturne, dernière génération de guide voyageur
+(durée, coût, étapes > 5 s, collectes fraîches et leur raison, lots du juge), watchdog
+(redémarrages automatiques sur 7 jours). Le bloc final **« À REGARDER »** ne liste que
+l'anormal (service arrêté, `/health` ≠ 200 ou autre version que le dépôt, sauvegarde
+ou copie hors site > 26 h ou absente, disque > 80 %, mémoire > 90 %, lot du juge en
+échec, logement en échec à la revérification, redémarrage automatique récent), sinon
+« rien à signaler ».
+
+Code de sortie : 0 rien à signaler, 1 anomalie(s), 2 erreur de la recette. Dans
+`deploy.sh`, le déploiement est déjà fait : la recette ne l'annule jamais (code 0),
+mais la dernière ligne dit « déploiement OK — version … — RECETTE : anomalie(s) » ou
+« RECETTE EN ÉCHEC ». Ajouter une vérification : `docs/ops.md` § 8.
 
 ### 2bis. Rattrapages post-migration (une fois par migration concernée)
 
@@ -633,29 +664,139 @@ Aucune autre modif : `.es` n'est qu'une redirection de plus, pas de changement d
 ## 5. Sauvegarde & restauration
 
 - **Quoi** : `pg_dump -Fc` (base) + `tar` des médias, dans `/opt/casaguide/backups`,
-  **rotation 14 jours** (`ops/casaguide-backup.sh`, timer 03:30).
-- **Restauration testée** dans une base témoin (ne touche pas la production). Le
-  script s'exécute **avec `sudo`** : postgis n'étant pas une extension « trusted »,
-  seul le superutilisateur `postgres` peut la (re)créer ; la restauration elle-même
-  se fait ensuite en tant que `casaguide` (propriétaire des objets).
+  **rotation 14 jours** (`ops/casaguide-backup.sh`, timer 03:30), puis **copie hors
+  site** vers Swiss Backup (§ 5.1).
+- **Restauration testée** dans une base **neuve et temporaire** (ne touche aucune base
+  existante). Le script s'exécute **avec `sudo`** : postgis n'étant pas une extension
+  « trusted », seul le superutilisateur `postgres` peut la (re)créer ; la restauration
+  elle-même se fait ensuite en tant que `casaguide` (propriétaire des objets).
 
 ```bash
 sudo /opt/casaguide/ops/casaguide-restore.sh \
      /opt/casaguide/backups/casaguide-AAAAMMJJ-HHMMSS.dump
-# → recrée la base « casaguide_restore_test », restaure, et affiche les compteurs
-#   (section_templates, poi_categories, plans, properties, owners) pour vérification.
+# → demande « OUI », crée la base NEUVE « casaguide_restore_AAAAMMJJHHMMSS », restaure,
+#   affiche les compteurs (section_templates, poi_categories, plans, properties, owners).
 # Le seul avertissement attendu (COMMENT ON EXTENSION postgis / spatial_ref_sys)
 # est cosmétique : l'extension pré-créée fournit déjà ces objets.
+# Ensuite : sudo -u postgres dropdb casaguide_restore_AAAAMMJJHHMMSS
 ```
+
+Garde-fous (OPS-8) : une base **existante** n'est remplacée qu'avec `--replace` ; la
+**production** `casaguide` exige `--replace` **et** « OUI » tapé au clavier (`--yes`
+ne suffit pas) ; toute autre restauration demande « OUI » (ou `--yes`).
 
 - **Restauration en production** (sinistre) — arrêter l'API, restaurer, redémarrer :
 
 ```bash
 sudo systemctl stop casaguide
-sudo /opt/casaguide/ops/casaguide-restore.sh <fichier.dump> casaguide   # demande « OUI »
+sudo /opt/casaguide/ops/casaguide-restore.sh <fichier.dump> casaguide --replace   # tapez « OUI »
 # Médias : tar -xzf backups/media-AAAAMMJJ-HHMMSS.tar.gz -C /opt/casaguide/backend/
 sudo systemctl start casaguide
 ```
+
+### 5.1 Copie hors site (OPS-8)
+
+**Pourquoi** : incident du 03/12 (réseau public du VPS perdu ~1 h 30, redémarrage non
+demandé, cause chez Infomaniak, aucune donnée touchée). Les sauvegardes étaient sur le
+disque du serveur : machine perdue = base **et** sauvegardes perdues ensemble.
+
+**Où** : espace Swiss Backup « SAUVEGARDE CASAGUIDE » (200 Go, OpenStack Swift), par
+`rclone`. Remote rclone : `sb_project_SBI-AV275104`.
+
+**Comment** : `casaguide-backup.service` a deux `ExecStart` (oneshot) — la sauvegarde
+locale, puis `ops/offsite_copy.py`, qui ne tourne que si la première a réussi :
+
+1. `rclone copy` (**jamais** `sync`) du dossier de sauvegarde vers
+   `CASAGUIDE_OFFSITE_REMOTE` — seuls `casaguide-*.dump` et `media-*.tar.gz`. Une copie
+   ne supprime rien à distance : un dossier local vidé laisse le distant intact.
+2. **Vérification** : la sauvegarde du jour (dump + médias du même horodatage) existe à
+   distance avec la même taille, et la même empreinte MD5 quand Swift la fournit (pas
+   pour un objet segmenté > 5 Go). Sinon : échec.
+3. Trace de la dernière copie réussie (date, nom, taille) dans
+   `backend/var/ops/offsite.json`, lue par la recette.
+4. **Rétention distante** `CASAGUIDE_OFFSITE_KEEP_DAYS` (60 j), seulement après une
+   copie vérifiée, jamais le dernier fichier de chaque sorte, jamais un fichier au nom
+   inconnu.
+
+**Échec** (rclone absent, configuration illisible, réseau, authentification, quota,
+vérification) : code de sortie 1 → unité `failed`, journal en clair **sans** la sortie
+brute de rclone (seulement la classe d'erreur et son code), **e-mail** à
+`CASAGUIDE_OPS_EMAIL` (mailer existant, patron watchdog). La sauvegarde locale reste
+valable.
+
+**Secret** : `/etc/casaguide/rclone.conf` (root:casaguide, 640) n'est jamais dans le
+dépôt ; nos scripts le désignent par son chemin (`--config`) et ne l'ouvrent pas.
+
+Réglages (`backend/.env`) : `CASAGUIDE_OFFSITE_REMOTE` (absent → copie sautée),
+`CASAGUIDE_OFFSITE_RCLONE_CONFIG` (`/etc/casaguide/rclone.conf`),
+`CASAGUIDE_OFFSITE_KEEP_DAYS` (60).
+
+**Mise en service** (une fois, après le déploiement d'OPS-8 ; rclone installé et
+configuration déposée au préalable) :
+
+```bash
+# 1. La configuration est lisible par casaguide (sans l'afficher) :
+sudo -u casaguide test -r /etc/casaguide/rclone.conf && echo "configuration lisible"
+# 2. Destination dans le .env de l'app (ajouter la ligne) :
+#      CASAGUIDE_OFFSITE_REMOTE=sb_project_SBI-AV275104:casaguide-backups
+sudo -u casaguide nano /opt/casaguide/backend/.env
+# 3. Unité de sauvegarde mise à jour (deploy.sh imprime aussi ces commandes) :
+sudo cp /opt/casaguide/ops/casaguide-backup.service /etc/systemd/system/
+sudo systemctl daemon-reload
+# 4. Passage à blanc (lit le distant, n'écrit rien) :
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/offsite_copy.py --dry-run
+# 5. Premier passage réel (sauvegarde + copie), puis son journal :
+sudo systemctl start casaguide-backup.service
+sudo journalctl -u casaguide-backup -n 30 --no-pager
+# 6. Contrôle :
+sudo -u casaguide /opt/casaguide/ops/recette.sh
+```
+
+Lister / rapatrier à la main :
+
+```bash
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/offsite_copy.py --list
+sudo /opt/casaguide/ops/casaguide-restore.sh --remote-list
+sudo /opt/casaguide/ops/casaguide-restore.sh --remote-fetch casaguide-AAAAMMJJ-HHMMSS.dump
+#   → rapatrie dans /opt/casaguide/backups, vérifie taille + MD5, puis restaure dans une
+#     base NEUVE temporaire (confirmation « OUI »).
+```
+
+### 5.2 Le serveur est perdu — repartir d'une machine neuve
+
+**À conserver HORS du serveur, dès aujourd'hui** (gestionnaire de mots de passe
+d'André) : le contenu de `/etc/casaguide/rclone.conf` (ou les identifiants Swiss
+Backup permettant de le refaire), le fichier `/opt/casaguide/backend/.env` complet
+(surtout `CASAGUIDE_SECRET_KEY` : sans elle, les codes de boîte à clés, wifi et URL
+iCal chiffrés de la base restaurée sont **illisibles** ; `CASAGUIDE_JWT_SECRET`,
+SMTP, Stripe, Anthropic, Overpass), la clé SSH du serveur, l'accès au compte GitHub
+(nouvelle deploy key), l'accès au DNS de `holaguia.com`.
+
+1. **Nouvelle machine** (Ubuntu 24.04) : § 1.1 à 1.6 (système, utilisateur
+   `casaguide`, PostgreSQL + PostGIS, deploy key, clone, venv). Créer la base vide
+   (§ 1.3) mais **ne pas** jouer schéma/seed/migrations.
+2. **Secrets** : redéposer `/opt/casaguide/backend/.env` (casaguide, 600) depuis la
+   copie conservée ; `sudo apt-get install rclone` ; redéposer
+   `/etc/casaguide/rclone.conf` (`sudo install -d -m 750 -o root -g casaguide
+   /etc/casaguide`, puis fichier root:casaguide 640).
+3. **Lister** les sauvegardes distantes :
+   `sudo /opt/casaguide/ops/casaguide-restore.sh --remote-list`.
+4. **Rapatrier + restaurer en base de contrôle** (base neuve temporaire), regarder les
+   compteurs : `sudo /opt/casaguide/ops/casaguide-restore.sh --remote-fetch
+   casaguide-AAAAMMJJ-HHMMSS.dump`.
+5. **Restaurer en production** : `sudo /opt/casaguide/ops/casaguide-restore.sh
+   /opt/casaguide/backups/casaguide-AAAAMMJJ-HHMMSS.dump casaguide --replace` (« OUI »).
+6. **Médias** : `sudo -u casaguide /opt/casaguide/.venv/bin/python
+   /opt/casaguide/ops/offsite_copy.py --fetch media-AAAAMMJJ-HHMMSS.tar.gz` puis
+   `sudo -u casaguide tar -xzf /opt/casaguide/backups/media-AAAAMMJJ-HHMMSS.tar.gz -C
+   /opt/casaguide/backend/`.
+7. **Service, Caddy, unités** : § 1.9 à 1.11 et suivants (sudoers, `casaguide.service`,
+   Caddyfile, timers), puis `sudo -u casaguide /opt/casaguide/deploy.sh` (rejoue les
+   migrations sur la base restaurée — idempotent) qui finit par la recette.
+8. **DNS** : pointer `holaguia.com` (et redirections) vers la nouvelle IP ; Caddy
+   obtient le certificat. Mettre à jour la supervision externe (UptimeRobot) si elle
+   vise l'IP.
+9. Vérifier un guide `/g/…` (secrets lisibles = bonne `CASAGUIDE_SECRET_KEY`).
 
 ---
 
@@ -669,7 +810,9 @@ sudo systemctl start casaguide
 | Redémarrer l'API | `sudo systemctl restart casaguide` |
 | Recharger Caddy | `sudo systemctl reload caddy` |
 | Déployer | `sudo -u casaguide /opt/casaguide/deploy.sh` |
-| Sauvegarde manuelle | `sudo systemctl start casaguide-backup.service` |
+| Sauvegarde manuelle (+ copie hors site) | `sudo systemctl start casaguide-backup.service` |
+| Copie hors site à blanc | `sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/offsite_copy.py --dry-run` |
+| Recette (lecture seule) | `sudo -u casaguide /opt/casaguide/ops/recette.sh` |
 | Bannissements fail2ban | `sudo fail2ban-client status sshd` |
 | MàJ auto en attente | `sudo unattended-upgrade --dry-run` |
 

@@ -637,3 +637,44 @@ suffit à l'en sortir tant que la rubrique est suspendue) ; un bar MIXTE par ses
 (`cuisine=cocktail;shisha`) reste un bar. Le filtre est appliqué à la LECTURE
 (`api/repo.hidden_categories`, `enrich/refresh`, `enrich/reviews`) : passer le réglage à
 1 rétablit tout, sans migration. `tobacco_shop` (V2-89) n'est pas concerné.
+
+
+## 8. Recette en une commande et copie hors site (OPS-8)
+
+`sudo -u casaguide /opt/casaguide/ops/recette.sh` — rapport en **lecture seule**,
+appelé aussi à la fin de `deploy.sh` (détail du contenu : `docs/deploiement.md`
+§ 2sexies). Copie hors site des sauvegardes et restauration depuis Swiss Backup :
+`docs/deploiement.md` § 5.1 et § 5.2.
+
+### Ajouter une vérification (missions futures)
+
+Dans `ops/recette.py`, écrire une fonction décorée `@check("Titre")`. Elle reçoit le
+contexte `ctx` (`ctx.db` : connexion **lecture seule** ouverte à la demande ;
+`ctx.run([...])` : commande avec délai ; `ctx.http_get(url)` ; `ctx.get("VAR")` :
+environnement ; `ctx.now`, `ctx.app_dir`) et renvoie un `Section(lines, alerts)` :
+`lines` s'affichent sous le titre, `alerts` rejoignent le bloc « À REGARDER ».
+
+```python
+@check("Traductions")
+def check_translations(ctx):
+    n = ctx.db.execute("SELECT count(*) AS n FROM section_translations "
+                       "WHERE is_stale").fetchone()["n"]
+    s = Section([f"périmées : {n}"])
+    if n > 100:
+        s.alerts.append(f"{n} traductions périmées")
+    return s
+```
+
+Règles : aucune écriture (la base la refuserait de toute façon), aucun appel réseau
+sortant ni payant, rien de secret dans `lines`/`alerts`, quelques dixièmes de seconde.
+Une vérification qui lève une exception s'affiche « indisponible » et rejoint « À
+REGARDER » sans arrêter les autres. Ajouter un test dans `backend/tests/test_recette.py`.
+
+### Watchdog : historique persistant
+
+`/run/casaguide-watchdog.json` (compteur) vit en mémoire et disparaît au redémarrage de
+la machine — celui du 03/12 l'aurait effacé. Chaque redémarrage automatique est donc
+aussi ajouté à `/var/lib/casaguide/watchdog-restarts.jsonl`
+(`CASAGUIDE_WATCHDOG_HISTORY`, une ligne JSON, lisible par `casaguide`), que la recette
+lit pour « redémarrage automatique dans les 7 jours ». L'historique commence avec
+OPS-8 : les redémarrages antérieurs n'y figurent pas.

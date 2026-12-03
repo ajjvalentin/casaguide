@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""Recette en UNE commande — état du serveur après un déploiement (OPS-8).
+
+POURQUOI. Après chaque déploiement, André lançait une dizaine de commandes une par une
+pour que l'architecte puisse vérifier. Ce script les remplace : un rapport court, à
+coller tel quel, terminé par un bloc « À REGARDER » qui ne liste QUE l'anormal.
+
+RÈGLES
+  · LECTURE SEULE : aucune écriture (fichier, base, service). La base est ouverte en
+    transaction READ ONLY (`default_transaction_read_only=on`) avec un délai court.
+  · Aucun appel payant, aucun appel réseau sortant (seul `/health` en local).
+  · Aucun secret affiché : ni `.env`, ni configuration rclone, ni DSN.
+  · Quelques secondes : chaque commande a un délai court ; une vérification qui casse
+    s'affiche « indisponible » et rejoint « À REGARDER », sans arrêter les autres.
+
+Lancement (sur le serveur) :
+
+    sudo -u casaguide /opt/casaguide/ops/recette.sh
+
+Appelé automatiquement à la fin de `deploy.sh` : un échec de la recette n'annule pas
+le déploiement, il s'affiche.
+
+AJOUTER UNE VÉRIFICATION (missions futures) : écrire une fonction décorée
+`@check("Titre")` qui reçoit le contexte `ctx` et renvoie un `Section` (lignes à
+afficher + anomalies). Elle s'ajoute au rapport dans l'ordre du fichier. Rien
+d'autre à toucher. Voir les exemples ci-dessous et `docs/ops.md` § 8.
+
+Code de sortie : 0 rien à signaler, 1 au moins une anomalie, 2 erreur de la recette.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE))
+import opsenv  # noqa: E402
+import offsite_copy  # noqa: E402  (noms de fichiers de sauvegarde, état de copie)
+
+STALE_BACKUP_H = 26          # sauvegarde / copie hors site plus vieille → à regarder
+DISK_ALERT_PCT = 80
+MEM_ALERT_PCT = 90
+SLOW_STEP_S = 5.0
+WATCHDOG_WINDOW_D = 7
+
+
+# ── Contexte (tout ce qui touche le système est injectable) ──────────────────
+
+def _run(cmd: list[str], timeout: float = 5) -> tuple[int, str]:
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout or "").strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 127, type(exc).__name__
+
+
+def _http_get(url: str, timeout: float = 3) -> tuple[int, str]:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:   # noqa: S310 — local
+            return r.status, r.read(4096).decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, ""
+    except Exception as exc:  # noqa: BLE001
+        return 0, type(exc).__name__
+
+
+def _connect_ro(dsn: str):
+    """Connexion PostgreSQL en LECTURE SEULE : toute écriture lèverait
+    `ReadOnlySqlTransaction`. Délai de requête 5 s."""
+    import psycopg
+    from psycopg.rows import dict_row
+    conn = psycopg.connect(
+        dsn, row_factory=dict_row, connect_timeout=5,
+        options="-c default_transaction_read_only=on -c statement_timeout=5000")
+    conn.read_only = True
+    return conn
+
+
+@dataclass
+class Context:
+    app_dir: Path
+    env: dict
+    now: _dt.datetime
+    run: Callable[[list[str]], tuple[int, str]] = _run
+    http_get: Callable[[str], tuple[int, str]] = _http_get
+    connect: Callable[[str], object] = _connect_ro
+    proc_dir: Path = Path("/proc")
+    disk_usage: Callable[[Path], object] = shutil.disk_usage
+    _conn: object = None
+
+    def get(self, key: str, default: str = "") -> str:
+        return self.env.get(key) or default
+
+    @property
+    def db(self):
+        if self._conn is None:
+            self._conn = self.connect(self.get("CASAGUIDE_DB", "postgresql:///casaguide"))
+        return self._conn
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.rollback()
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+@dataclass
+class Section:
+    lines: list[str] = field(default_factory=list)
+    alerts: list[str] = field(default_factory=list)
+
+
+CHECKS: list[tuple[str, Callable[[Context], Section]]] = []
+
+
+def check(title: str):
+    """Enregistre une vérification (dans l'ordre de déclaration du fichier)."""
+    def deco(fn):
+        CHECKS.append((title, fn))
+        return fn
+    return deco
+
+
+# ── Utilitaires d'affichage ──────────────────────────────────────────────────
+
+def human_age(delta: _dt.timedelta) -> str:
+    s = max(0, int(delta.total_seconds()))
+    if s < 3600:
+        return f"{s // 60} min"
+    if s < 48 * 3600:
+        return f"{s // 3600} h {s % 3600 // 60:02d}"
+    return f"{s // 86400} j {s % 86400 // 3600} h"
+
+
+def human_size(n: float) -> str:
+    for unit in ("o", "Ko", "Mo", "Go"):
+        if n < 1024 or unit == "Go":
+            return f"{n:.0f} {unit}" if unit == "o" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} Go"
+
+
+def _fmt_dt(d: _dt.datetime) -> str:
+    return d.astimezone().strftime("%d/%m %H:%M")
+
+
+# ── Vérifications ────────────────────────────────────────────────────────────
+
+@check("Version")
+def check_version(ctx: Context) -> Section:
+    s = Section()
+    rc, out = ctx.run(["git", "-C", str(ctx.app_dir), "log", "-1", "--format=%h %s"])
+    head = out.split(" ", 1)[0] if rc == 0 and out else ""
+    s.lines.append(f"commit     {out}" if rc == 0 and out else "commit     indisponible")
+    if not head:
+        s.alerts.append("version : commit déployé illisible (git)")
+    migrations = sorted((ctx.app_dir / "db" / "migrations").glob("*.sql"))
+    last = migrations[-1].name if migrations else "—"
+    line = f"migrations {len(migrations)} jouées (toutes rejouées à chaque déploiement ; dernière {last})"
+    state = _read_json(ctx.app_dir / "backend" / "var" / "ops" / "deploy.json")
+    if state.get("at"):
+        line += f" — déploiement du {state['at']}"
+        if state.get("migrations") not in (None, len(migrations)):
+            s.alerts.append(f"migrations : {state['migrations']} rejouées au déploiement, "
+                            f"{len(migrations)} dans le dépôt")
+    s.lines.append(line)
+    return s
+
+
+@check("Services")
+def check_services(ctx: Context) -> Section:
+    s = Section()
+    units = ["casaguide", "caddy", "postgresql",
+             "casaguide-backup.timer", "casaguide-watchdog.timer"]
+    states = []
+    for u in units:
+        _, out = ctx.run(["systemctl", "is-active", u])
+        st = (out or "inconnu").splitlines()[0] if out else "inconnu"
+        states.append(f"{u} {st}")
+        if st != "active":
+            s.alerts.append(f"service {u} : {st}")
+    s.lines.append("   ".join(states[:3]))
+    s.lines.append("   ".join(states[3:]))
+    port = ctx.get("CASAGUIDE_PORT", "8000")
+    code, body = ctx.http_get(f"http://127.0.0.1:{port}/health")
+    ver = ""
+    try:
+        ver = json.loads(body).get("version") or ""
+    except (ValueError, AttributeError):
+        pass
+    s.lines.append(f"/health    {code or 'injoignable'}" + (f" (version {ver})" if ver else ""))
+    if code != 200:
+        s.alerts.append(f"/health : {code or 'injoignable'}")
+    rc, head = ctx.run(["git", "-C", str(ctx.app_dir), "rev-parse", "--short", "HEAD"])
+    if ver and ver != "dev" and rc == 0 and head and not head.startswith(ver) \
+            and not ver.startswith(head):
+        s.alerts.append(f"/health sert la version {ver}, le dépôt est à {head} "
+                        "(service non redémarré ?)")
+    up = _read_text(ctx.proc_dir / "uptime")
+    if up:
+        secs = float(up.split()[0])
+        s.lines.append(f"système    démarré il y a {human_age(_dt.timedelta(seconds=secs))}")
+    return s
+
+
+@check("Disque et mémoire")
+def check_resources(ctx: Context) -> Section:
+    s = Section()
+    du = ctx.disk_usage(ctx.app_dir)
+    pct = du.used / du.total * 100 if du.total else 0
+    s.lines.append(f"disque     {pct:.0f} % utilisé ({human_size(du.free)} libres "
+                   f"sur {human_size(du.total)})")
+    if pct > DISK_ALERT_PCT:
+        s.alerts.append(f"disque à {pct:.0f} % (> {DISK_ALERT_PCT} %)")
+    mem = _meminfo(ctx.proc_dir / "meminfo")
+    if mem:
+        total, avail = mem
+        used = (total - avail) / total * 100
+        s.lines.append(f"mémoire    {used:.0f} % utilisée ({human_size(avail * 1024)} "
+                       f"disponibles sur {human_size(total * 1024)})")
+        if used > MEM_ALERT_PCT:
+            s.alerts.append(f"mémoire à {used:.0f} % (> {MEM_ALERT_PCT} %)")
+    else:
+        s.lines.append("mémoire    indisponible (hors Linux)")
+    return s
+
+
+@check("Sauvegardes")
+def check_backups(ctx: Context) -> Section:
+    s = Section()
+    bdir = ctx.get("CASAGUIDE_BACKUP_DIR", offsite_copy.DEFAULT_BACKUP_DIR)
+    today = offsite_copy.latest_set(offsite_copy.local_backups(bdir))
+    if not today:
+        s.lines.append(f"locale     AUCUNE dans {bdir}")
+        s.alerts.append("aucune sauvegarde locale")
+    else:
+        p = Path(bdir) / today[0]
+        st = p.stat()
+        age = ctx.now - _dt.datetime.fromtimestamp(st.st_mtime).astimezone()
+        extra = ""
+        if len(today) > 1:
+            extra = f" + médias {human_size((Path(bdir) / today[1]).stat().st_size)}"
+        s.lines.append(f"locale     {today[0]} — il y a {human_age(age)}, "
+                       f"{human_size(st.st_size)}{extra}")
+        if age > _dt.timedelta(hours=STALE_BACKUP_H):
+            s.alerts.append(f"sauvegarde locale vieille de {human_age(age)} "
+                            f"(> {STALE_BACKUP_H} h)")
+    if not ctx.get("CASAGUIDE_OFFSITE_REMOTE"):
+        s.lines.append("hors site  non configurée (CASAGUIDE_OFFSITE_REMOTE absent)")
+        s.alerts.append("copie hors site non configurée")
+        return s
+    state = _read_json(Path(ctx.get("CASAGUIDE_OFFSITE_STATE", offsite_copy.DEFAULT_STATE)))
+    ok = state.get("last_success") or {}
+    if not ok.get("at"):
+        s.lines.append("hors site  aucune copie réussie enregistrée")
+        s.alerts.append("copie hors site absente")
+    else:
+        when = _dt.datetime.fromisoformat(ok["at"])
+        age = ctx.now - when
+        s.lines.append(f"hors site  {ok.get('file')} — il y a {human_age(age)}, "
+                       f"{human_size(ok.get('size') or 0)}"
+                       + (", MD5 vérifié" if ok.get("md5_checked") else ", taille vérifiée"))
+        if age > _dt.timedelta(hours=STALE_BACKUP_H):
+            s.alerts.append(f"copie hors site vieille de {human_age(age)} "
+                            f"(> {STALE_BACKUP_H} h)")
+    last = state.get("last_attempt") or {}
+    if last and not last.get("ok"):
+        s.lines.append(f"           dernier essai EN ÉCHEC ({last.get('at')}) : "
+                       f"{last.get('error')}")
+        s.alerts.append(f"dernière copie hors site en échec : {last.get('error')}")
+    return s
+
+
+@check("Revérification nocturne")
+def check_refresh(ctx: Context) -> Section:
+    s = Section()
+    row = ctx.db.execute(
+        """WITH last AS (SELECT max(started_at) AS t FROM enrichment_jobs
+                          WHERE trigger = 'refresh')
+           SELECT (SELECT t FROM last) AS last_at,
+                  count(DISTINCT j.property_id) AS properties,
+                  coalesce(sum((j.steps->'refresh'->>'modified')::int), 0) AS modified,
+                  count(*) FILTER (WHERE j.status = 'failed') AS failed
+             FROM enrichment_jobs j, last
+            WHERE j.trigger = 'refresh' AND j.started_at > last.t - interval '12 hours'"""
+    ).fetchone()
+    pending = ctx.db.execute(
+        "SELECT count(*) AS n FROM poi_reviews WHERE state = 'pending'").fetchone()["n"]
+    if not row or not row["last_at"]:
+        s.lines.append(f"aucun passage enregistré — demandes ouvertes {pending}")
+        return s
+    s.lines.append(f"{_fmt_dt(row['last_at'])} — {row['properties']} logement(s), "
+                   f"{row['modified']} modification(s), {pending} demande(s) ouverte(s)"
+                   + (f", {row['failed']} en échec" if row["failed"] else ""))
+    if row["failed"]:
+        s.alerts.append(f"revérification : {row['failed']} logement(s) en échec "
+                        "au dernier passage")
+    return s
+
+
+@check("Dernière génération de guide voyageur")
+def check_guest_generation(ctx: Context) -> Section:
+    s = Section()
+    job = ctx.db.execute(
+        """SELECT j.id, j.status, j.steps, j.started_at, j.finished_at, j.error,
+                  (SELECT round(coalesce(sum(c.cost_cts), 0)::numeric, 2)
+                     FROM api_costs c WHERE c.job_id = j.id) AS cost_cts
+             FROM enrichment_jobs j WHERE j.trigger = 'guest'
+            ORDER BY j.started_at DESC NULLS LAST LIMIT 1""").fetchone()
+    if not job:
+        s.lines.append("aucune")
+        return s
+    steps = job["steps"] or {}
+    total = (steps.get("timing") or {}).get("total_s")
+    if total is None and job["started_at"] and job["finished_at"]:
+        total = (job["finished_at"] - job["started_at"]).total_seconds()
+    when = _fmt_dt(job["started_at"]) if job["started_at"] else "?"
+    s.lines.append(f"{when} — {job['status']}, "
+                   + (f"{float(total) / 60:.1f} min" if total is not None else "durée ?")
+                   + f", {float(job['cost_cts'] or 0):.2f} ct")
+    slow = sorted(((k, float(v.get("duration_s") or 0)) for k, v in steps.items()
+                   if isinstance(v, dict) and float(v.get("duration_s") or 0) > SLOW_STEP_S),
+                  key=lambda t: -t[1])
+    s.lines.append("étapes > 5 s : " + (", ".join(f"{k} {d:.0f} s" for k, d in slow)
+                                         if slow else "aucune"))
+    fresh = [f"{k} ({v.get('why') or '?'})" for k, v in sorted(steps.items())
+             if isinstance(v, dict) and v.get("source") == "fresh"]
+    s.lines.append("collecte fraîche : " + (", ".join(fresh) if fresh else "aucune"))
+    judge = steps.get("judge") if isinstance(steps.get("judge"), dict) else {}
+    if judge:
+        s.lines.append(f"juge : {judge.get('batches', 0)} lot(s), "
+                       f"{judge.get('failed_batches', 0)} en échec, "
+                       f"{judge.get('approved_by_default', 0)} approuvé(s) par défaut")
+        if int(judge.get("failed_batches") or 0) > 0:
+            s.alerts.append(f"juge : {judge['failed_batches']} lot(s) en échec à la "
+                            "dernière génération")
+    if job["status"] == "failed":
+        s.alerts.append("dernière génération de guide voyageur en échec")
+    return s
+
+
+@check("Watchdog")
+def check_watchdog(ctx: Context) -> Section:
+    s = Section()
+    path = Path(ctx.get("CASAGUIDE_WATCHDOG_HISTORY",
+                        "/var/lib/casaguide/watchdog-restarts.jsonl"))
+    events = []
+    for line in (_read_text(path) or "").splitlines():
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            continue
+    if not path.exists():
+        s.lines.append("historique absent (aucun redémarrage automatique enregistré "
+                       "depuis OPS-8)")
+        return s
+    cutoff = ctx.now.timestamp() - WATCHDOG_WINDOW_D * 86400
+    recent = [e for e in events if float(e.get("at") or 0) >= cutoff]
+    if not events:
+        s.lines.append("aucun redémarrage automatique enregistré")
+        return s
+    last = events[-1]
+    when = _dt.datetime.fromtimestamp(float(last["at"])).astimezone()
+    s.lines.append(f"dernier redémarrage automatique : {_fmt_dt(when)} "
+                   f"({last.get('service')}) — {len(recent)} sur "
+                   f"{WATCHDOG_WINDOW_D} jours")
+    if recent:
+        s.alerts.append(f"watchdog : {len(recent)} redémarrage(s) automatique(s) en "
+                        f"{WATCHDOG_WINDOW_D} jours, dernier le {_fmt_dt(when)}")
+    return s
+
+
+# ── Lecture de fichiers (jamais d'écriture) ──────────────────────────────────
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(_read_text(path) or "{}")
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _meminfo(path: Path) -> tuple[int, int] | None:
+    txt = _read_text(path)
+    if not txt:
+        return None
+    vals = {}
+    for line in txt.splitlines():
+        k, _, v = line.partition(":")
+        if v.strip():
+            vals[k] = int(v.split()[0])
+    if "MemTotal" in vals and "MemAvailable" in vals:
+        return vals["MemTotal"], vals["MemAvailable"]
+    return None
+
+
+# ── Rapport ──────────────────────────────────────────────────────────────────
+
+def report(ctx: Context, checks=None) -> tuple[str, list[str]]:
+    out = [f"══ RECETTE Holaguia — {ctx.now.astimezone():%d/%m/%Y %H:%M} ══"]
+    alerts: list[str] = []
+    for title, fn in (checks or CHECKS):
+        try:
+            sec = fn(ctx)
+        except Exception as exc:  # noqa: BLE001 — une vérification ne casse pas les autres
+            sec = Section([f"indisponible ({type(exc).__name__})"],
+                          [f"{title.lower()} : vérification indisponible "
+                           f"({type(exc).__name__})"])
+            if ctx._conn is not None:
+                try:
+                    ctx._conn.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+        out.append(f"── {title}")
+        out.extend(f"  {line}" for line in sec.lines)
+        alerts.extend(sec.alerts)
+    out.append("── À REGARDER")
+    out.extend(f"  ⚠ {a}" for a in alerts) if alerts else out.append("  rien à signaler")
+    return "\n".join(out), alerts
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Recette en lecture seule (OPS-8).")
+    ap.add_argument("--env-file", help="chemin d'un .env (défaut backend/.env)")
+    args = ap.parse_args(argv)
+    opsenv.load_env(args.env_file)
+    ctx = Context(app_dir=Path(os.environ.get("CASAGUIDE_APP_DIR") or _HERE.parent),
+                  env=dict(os.environ), now=_dt.datetime.now().astimezone())
+    try:
+        text, alerts = report(ctx)
+    except Exception as exc:  # noqa: BLE001
+        print(f"recette : erreur ({type(exc).__name__})", file=sys.stderr)
+        return 2
+    finally:
+        ctx.close()
+    print(text)
+    return 1 if alerts else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

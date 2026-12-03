@@ -1,15 +1,25 @@
-# Sauvegarde nocturne CasaGuide (déclenchée par casaguide-backup.timer) — M-11
-# Installation :
+# Sauvegarde nocturne CasaGuide (déclenchée par casaguide-backup.timer) — M-11, OPS-8
+# Installation (ou après toute modification de ce fichier) :
 #   sudo cp /opt/casaguide/ops/casaguide-backup.{service,timer} /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now casaguide-backup.timer
+#
+# OPS-8 : deux ExecStart exécutés DANS L'ORDRE (Type=oneshot). Le second — la copie
+# HORS SITE (rclone copy vers Swiss Backup, vérification, rétention distante) — ne
+# tourne que si la sauvegarde locale a réussi. Sans CASAGUIDE_OFFSITE_REMOTE dans
+# backend/.env, il se contente d'écrire « non configurée » et sort en 0. En cas
+# d'échec de la copie : unité en « failed », e-mail au propriétaire, sauvegarde
+# locale intacte. La configuration rclone (/etc/casaguide/rclone.conf, root:casaguide
+# 640) est lue par rclone seul, jamais par nos scripts.
 [Unit]
-Description=Sauvegarde CasaGuide (pg_dump + médias)
-After=postgresql.service
-Wants=postgresql.service
+Description=Sauvegarde CasaGuide (pg_dump + médias, puis copie hors site)
+After=postgresql.service network-online.target
+Wants=postgresql.service network-online.target
 
 [Service]
 Type=oneshot
 User=casaguide
 Group=casaguide
 EnvironmentFile=-/opt/casaguide/backend/.env
+WorkingDirectory=/opt/casaguide/backend
 ExecStart=/opt/casaguide/ops/casaguide-backup.sh
+ExecStart=/opt/casaguide/.venv/bin/python /opt/casaguide/ops/offsite_copy.py

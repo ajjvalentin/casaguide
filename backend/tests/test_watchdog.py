@@ -130,7 +130,11 @@ def test_watchdog_units_present():
 def test_deploy_installs_units():
     deploy = (ROOT / "deploy.sh").read_text(encoding="utf-8")
     assert "sync_systemd_units" in deploy               # fonction d'installation
-    assert "casaguide-watchdog.timer" in deploy         # activée par deploy.sh
+    # OPS-8 : plus de nom en dur — deploy.sh active TOUT ops/*.timer (sudo) ou
+    # imprime, unité par unité, les commandes exactes (sans sudo) ; le watchdog en est.
+    assert 'for f in "$APP_DIR"/ops/*.timer' in deploy
+    assert "systemctl enable --now %s" in deploy
+    assert (ROOT / "ops" / "casaguide-watchdog.timer").is_file()
 
 
 def test_watchdog_timer_runs_every_minute():
@@ -148,3 +152,33 @@ def test_units_syntax_when_systemd_analyze_available():
         r = subprocess.run([sa, "verify", str(ROOT / "ops" / unit)],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
+
+
+# ── Historique persistant (OPS-8) ────────────────────────────────────────────
+
+def test_restart_is_recorded_in_persistent_history(tmp_path):
+    """L'état /run disparaît au reboot (03/12) : chaque redémarrage automatique est
+    aussi écrit dans un historique persistant, lu par la recette."""
+    import json
+    hist = tmp_path / "lib" / "watchdog-restarts.jsonl"
+    wd.run_once(
+        {"failures": 2, "last_restart": None}, probe_public=_fail("503 x"),
+        probe_caddy=lambda: _ok(), restart=lambda s: None,
+        notify=lambda r, n: None, now=1234.0, threshold=3, cooldown_s=600,
+        record=lambda svc, reason, now: wd.append_history(str(hist), svc, reason, now))
+    rows = [json.loads(l) for l in hist.read_text().splitlines()]
+    assert rows == [{"at": 1234.0, "service": "casaguide",
+                     "reason": rows[0]["reason"]}]
+    assert "casaguide redémarré" in rows[0]["reason"]
+
+
+def test_history_failure_never_blocks_the_restart():
+    restarts = []
+
+    def broken(*_a):
+        raise OSError("disque plein")
+    wd.run_once(
+        {"failures": 2, "last_restart": None}, probe_public=_fail(),
+        probe_caddy=lambda: _ok(), restart=restarts.append,
+        notify=lambda r, n: None, now=1.0, threshold=3, cooldown_s=600, record=broken)
+    assert restarts == ["casaguide"]

@@ -7,11 +7,12 @@
 #
 # Étapes : git pull → pip (si requirements changé) → migrations SQL (idempotentes)
 # → seed (idempotent) → version d'assets (SHA git, cache-busting) → restart du
-# service systemd → healthcheck (/health, /docs, / → 200). Voir docs/deploiement.md.
+# service systemd → healthcheck (/health, /docs, / → 200) → unités systemd
+# → RECETTE (OPS-8, ops/recette.sh, lecture seule). Voir docs/deploiement.md.
 # ============================================================================
 set -euo pipefail
 
-APP_DIR="/opt/casaguide"
+APP_DIR="${CASAGUIDE_APP_DIR:-/opt/casaguide}"   # surchargé par les tests seulement
 BACKEND="$APP_DIR/backend"
 VENV="$APP_DIR/.venv"
 BRANCH="${CASAGUIDE_BRANCH:-main}"
@@ -50,9 +51,16 @@ sync_systemd_units() {
     log "unités systemd installées + timers activés"
   else
     printf '\033[1;33m➤ Unités systemd à (ré)installer — droits sudo requis, à faire UNE fois :\n' >&2
-    printf '    sudo cp %s/ops/*.service %s/ops/*.timer %s/\n' "$APP_DIR" "$APP_DIR" "$unit_dir" >&2
+    for base in "${changed[@]}"; do
+      printf '    sudo cp %s/ops/%s %s/\n' "$APP_DIR" "$base" "$unit_dir" >&2
+    done
     printf '    sudo systemctl daemon-reload\n' >&2
-    printf '    sudo systemctl enable --now casaguide-watchdog.timer\033[0m\n' >&2
+    for base in "${changed[@]}"; do
+      case "$base" in
+        *.timer) printf '    sudo systemctl enable --now %s\n' "$base" >&2 ;;
+      esac
+    done
+    printf '\033[0m' >&2
   fi
 }
 
@@ -99,6 +107,11 @@ for f in "$APP_DIR"/db/migrations/*.sql; do
   psql "$DB" -v ON_ERROR_STOP=1 -q -f "$f"
 done
 psql "$DB" -v ON_ERROR_STOP=1 -q -f "$APP_DIR/db/seed.sql"
+#    Trace lue par la recette (OPS-8) : combien de migrations ce déploiement a rejouées.
+n_migrations="$(find "$APP_DIR/db/migrations" -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')"
+mkdir -p "$BACKEND/var/ops"
+printf '{"at": "%s", "migrations": %s}\n' "$(date '+%d/%m/%Y %H:%M')" "$n_migrations" \
+  > "$BACKEND/var/ops/deploy.json"
 
 # 4. Version des assets (cache-busting) : SHA git court → EnvironmentFile du service.
 #    L'API l'expose en ?v=<sha> sur les balises JS/CSS et l'injecte dans le nom des
@@ -154,3 +167,16 @@ log "unités systemd (watchdog + timers)"
 sync_systemd_units
 
 log "déploiement OK — version $SHA"
+
+# 8. Recette (OPS-8) : rapport en LECTURE SEULE, à coller tel quel. Le déploiement
+#    est FAIT à ce stade : un échec ou une anomalie de la recette ne l'annule pas
+#    (code de sortie 0) mais s'affiche en clair, après le rapport.
+printf '\n'
+recette_rc=0
+"$APP_DIR/ops/recette.sh" || recette_rc=$?
+printf '\n'
+case "$recette_rc" in
+  0) log "déploiement OK — version $SHA — recette : rien à signaler" ;;
+  1) printf '\033[1;33m⚠ déploiement OK — version %s — RECETTE : anomalie(s), voir « À REGARDER » ci-dessus\033[0m\n' "$SHA" ;;
+  *) printf '\033[1;31m✗ déploiement OK — version %s — RECETTE EN ÉCHEC (code %s) : relancer sudo -u casaguide %s/ops/recette.sh\033[0m\n' "$SHA" "$recette_rc" "$APP_DIR" ;;
+esac

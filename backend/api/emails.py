@@ -479,3 +479,41 @@ def watchdog_restart_email(reason: str, when_utc: str) -> Email:
     )
     return Email(subject=subject, text=text, html=_shell(
         "Redémarrage automatique du serveur", body_html))
+
+
+def offsite_backup_failed_email(reason: str, when_utc: str, local_file: str) -> Email:
+    """Alerte d'exploitation (OPS-8) : la copie HORS SITE de la sauvegarde nocturne a
+    échoué. Même patron que `watchdog_restart_email`. `reason` est un message humain
+    déjà formé par `ops/offsite_copy.py` à partir d'une CLASSE d'erreur (rclone absent,
+    configuration illisible, réseau, quota, vérification…) — jamais la sortie brute de
+    rclone, jamais le contenu de la configuration. `local_file` = la sauvegarde locale,
+    qui reste valable."""
+    subject = f"{_BRAND} — copie hors site de la sauvegarde en échec"
+    text = (
+        "Bonjour,\n\n"
+        f"La copie hors site de la sauvegarde a échoué ({when_utc}) :\n"
+        f"  {reason}\n\n"
+        f"La sauvegarde LOCALE reste valable : {local_file or '(aucune)'}.\n"
+        "Mais tant que la copie n'est pas refaite, une perte du serveur emporterait "
+        "la base ET ses sauvegardes.\n\n"
+        "Diagnostic : journalctl -u casaguide-backup -n 50, puis\n"
+        "  sudo -u casaguide /opt/casaguide/.venv/bin/python "
+        "/opt/casaguide/ops/offsite_copy.py --dry-run\n\n"
+        f"— Supervision {_BRAND}"
+    )
+    body_html = (
+        '<p style="margin:0 0 12px;">Bonjour,</p>'
+        '<p style="margin:0 0 12px;">La copie <strong>hors site</strong> de la '
+        f'sauvegarde a échoué (<strong>{_html.escape(when_utc)}</strong>) :</p>'
+        f'<p style="margin:0 0 16px;padding:12px 14px;background:{_SAND};'
+        f'border-radius:8px;font-size:14px;color:{_INK};">{_html.escape(reason)}</p>'
+        '<p style="margin:0 0 12px;">La sauvegarde locale reste valable : '
+        f'<code>{_html.escape(local_file or "(aucune)")}</code>. Tant que la copie '
+        "n'est pas refaite, une perte du serveur emporterait la base et ses "
+        "sauvegardes.</p>"
+        f'<p style="margin:0;font-size:14px;color:{_MUTED};">Diagnostic : '
+        "<code>journalctl -u casaguide-backup -n 50</code>, puis "
+        "<code>ops/offsite_copy.py --dry-run</code>.</p>"
+    )
+    return Email(subject=subject, text=text, html=_shell(
+        "Copie hors site en échec", body_html))
