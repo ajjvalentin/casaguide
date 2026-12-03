@@ -167,6 +167,25 @@ def _fmt_dt(d: _dt.datetime | str) -> str:
     return d.astimezone(REPORT_TZ).strftime("%d/%m %H:%M")
 
 
+def _deploy_at(raw: str) -> str:
+    """Horodatage du dernier déploiement (`deploy.json`) en heure de Madrid (V2-99a).
+    `deploy.sh` écrit désormais un ISO 8601 en UTC ; l'ancien format « JJ/MM/AAAA HH:MM »
+    était l'horloge du serveur (UTC), lu comme tel. Illisible → rendu tel quel."""
+    try:
+        return _fmt_dt(raw)
+    except ValueError:
+        pass
+    try:
+        return _fmt_dt(_dt.datetime.strptime(raw, "%d/%m/%Y %H:%M"))
+    except ValueError:
+        return raw
+
+
+# Une copie hors site est attendue juste après la sauvegarde locale (même service) :
+# au-delà de ce retard, la dernière sauvegarde locale n'est pas à l'abri (V2-99a).
+OFFSITE_LAG_H = 1
+
+
 # ── Vérifications ────────────────────────────────────────────────────────────
 
 @check("Version")
@@ -182,7 +201,7 @@ def check_version(ctx: Context) -> Section:
     line = f"migrations {len(migrations)} jouées (toutes rejouées à chaque déploiement ; dernière {last})"
     state = _read_json(ctx.app_dir / "backend" / "var" / "ops" / "deploy.json")
     if state.get("at"):
-        line += f" — déploiement du {state['at']}"
+        line += f" — déploiement du {_deploy_at(state['at'])}"
         if state.get("migrations") not in (None, len(migrations)):
             s.alerts.append(f"migrations : {state['migrations']} rejouées au déploiement, "
                             f"{len(migrations)} dans le dépôt")
@@ -253,13 +272,15 @@ def check_backups(ctx: Context) -> Section:
     s = Section()
     bdir = ctx.get("CASAGUIDE_BACKUP_DIR", offsite_copy.DEFAULT_BACKUP_DIR)
     today = offsite_copy.latest_set(offsite_copy.local_backups(bdir))
+    local_at: _dt.datetime | None = None
     if not today:
         s.lines.append(f"locale     AUCUNE dans {bdir}")
         s.alerts.append("aucune sauvegarde locale")
     else:
         p = Path(bdir) / today[0]
         st = p.stat()
-        age = ctx.now - _dt.datetime.fromtimestamp(st.st_mtime).astimezone()
+        local_at = _dt.datetime.fromtimestamp(st.st_mtime).astimezone()
+        age = ctx.now - local_at
         extra = ""
         if len(today) > 1:
             extra = f" + médias {human_size((Path(bdir) / today[1]).stat().st_size)}"
@@ -286,6 +307,14 @@ def check_backups(ctx: Context) -> Section:
         if age > _dt.timedelta(hours=STALE_BACKUP_H):
             s.alerts.append(f"copie hors site vieille de {human_age(age)} "
                             f"(> {STALE_BACKUP_H} h)")
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=_dt.timezone.utc)
+        # V2-99a : la dernière sauvegarde locale n'a pas (encore) sa copie hors site.
+        if local_at is not None and local_at - when > _dt.timedelta(hours=OFFSITE_LAG_H):
+            s.alerts.append(f"dernière sauvegarde locale ({_fmt_dt(local_at)}) plus "
+                            f"récente que la dernière copie hors site "
+                            f"({_fmt_dt(when)}) de {human_age(local_at - when)} "
+                            f"(> {OFFSITE_LAG_H} h)")
     last = state.get("last_attempt") or {}
     if last and not last.get("ok"):
         s.lines.append(f"           dernier essai EN ÉCHEC ({_fmt_dt(last['at']) if last.get('at') else '?'}) : "

@@ -6,6 +6,7 @@ réseau. Un test d'intégration prouve la LECTURE SEULE (aucun POI modifié) et 
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 import uuid
@@ -428,3 +429,152 @@ def test_run_dump_read_only_judges_all_statuses(monkeypatch):
         finally:
             conn.execute("DELETE FROM owners WHERE id=%s", (oid,))
             conn.commit()
+
+
+# ── V2-99a : banc d'essai sur jeu de cas versionné ────────────────────────────
+
+CASES_FILE = Path(__file__).resolve().parents[2] / "ops" / "data" / "poi_judge_cases.json"
+
+
+def test_versioned_case_file_is_valid_and_balanced():
+    prop, cases = J.load_cases(CASES_FILE)
+    assert prop["country_code"] == "ES"
+    bad = [c for c in cases if c["expected"] == "reject"]
+    good = [c for c in cases if c["expected"] == "keep"]
+    # Les quatre intrus de production, avec leurs références et étiquettes OSM réelles.
+    prod = {c["name"]: c for c in bad if c["kind"] == "prod_intruder"}
+    assert set(prod) == {"OL International Estate Agents", "Aguada Minimarket",
+                         "Aceitunas, salazones y encurtidos Adelaida. puesto nº 12",
+                         "Pharmacy"}
+    assert all(c["source_ref"] and c["osm_tags"] for c in prod.values())
+    assert len(bad) - len(prod) >= 10 and len(good) >= 20
+
+
+def test_judge_sees_only_production_fields():
+    """Rien de la vérité terrain (`expected`, `kind`, `note`, étiquettes OSM) n'entre au
+    prompt ; l'ordre est celui de la production (catégorie, nom)."""
+    prop, cases = J.load_cases(CASES_FILE)
+    view = J.judge_view(cases)
+    assert all(set(v) == set(J._JUDGE_FIELDS) for v in view)
+    assert [(v["category_code"], v["name"]) for v in view] == sorted(
+        (c["category_code"], c["name"]) for c in cases)
+    prompt = J.build_prompt(prop, view)
+    for leak in ("prod_intruder", "wrong_category", "expected", "estate_agent",
+                 "exemple littéral"):
+        assert leak not in prompt, leak
+
+
+def test_threshold_table_recomputed_without_ai():
+    cases = [{"id": "a", "expected": "reject", "category_code": "market"},
+             {"id": "b", "expected": "reject", "category_code": "market"},
+             {"id": "c", "expected": "keep", "category_code": "beach"}]
+    vs = {"a": J.Verdict("reject", 0.95, ""), "b": J.Verdict("reject", 0.75, ""),
+          "c": J.Verdict("reject", 0.65, "")}
+    rows = {r["threshold"]: r for r in J.threshold_table(cases, vs)}
+    assert (rows[0.9]["intruders_rejected"], rows[0.9]["good_rejected"]) == (1, 0)
+    assert (rows[0.7]["intruders_rejected"], rows[0.7]["good_rejected"]) == (2, 0)
+    assert (rows[0.6]["intruders_rejected"], rows[0.6]["good_rejected"]) == (2, 1)
+
+
+def test_principal_airport_stays_protected_in_the_bench():
+    case = {"id": "x", "expected": "keep", "category_code": "airport",
+            "completion_meta": {"_airport": {"reason": "principal"}}}
+    assert J.outcome_for(case, J.Verdict("reject", 1.0, ""), 0.6) == "approved"
+
+
+def test_run_cases_two_runs_report_and_replay(tmp_path):
+    """Deux passages avec un `ask` bouchon : rapport par fiche, synthèse par seuil,
+    stabilité ; le JSON brut se rejoue en rapport identique, sans IA."""
+    prop, cases = J.load_cases(CASES_FILE)
+    calls = []
+
+    def ask_factory(conf):
+        def ask(prompt):
+            calls.append(prompt)
+            ids = re.findall(r'- id "([^"]+)"', prompt)
+            return ({"verdicts": [
+                {"id": i, "verdict": "reject" if i.startswith(("prod-", "syn-"))
+                 else "keep", "confidence": conf, "reason": "r"} for i in ids]},
+                {"units": 1, "cost_cts": 0.5})
+        return ask
+    r1 = J.run_cases(prop, cases, ask_factory(0.95))
+    r2 = J.run_cases(prop, cases, ask_factory(0.75))
+    assert len(calls) == 6 and r1["cost_cts"] == 1.5 and not r1["defaulted"]
+    md = J.render_cases_report(prop, cases, [r1, r2], model="m", when="w")
+    assert "## Passage 1" in md and "## Passage 2" in md
+    assert "Verdicts différents : **0/40**" in md
+    assert "| 0.9 | 16 | 0 | 0 |" in md       # passage 1 : tout au-dessus du seuil
+    assert md.count("| 0.7 | 16 | 0 | 0 |") == 2
+    raw = tmp_path / "raw.json"
+    raw.write_text(json.dumps({"model": "m", "when": "w", "threshold": 0.9,
+                               "runs": [r1, r2]}))
+    out = tmp_path / "out.md"
+    assert J.main(["--cases", str(CASES_FILE), "--replay", str(raw),
+                   "--out", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == md
+
+
+def _db_fingerprint() -> tuple:
+    """Empreinte des tables qu'un banc pourrait toucher (nombre + date max)."""
+    with psycopg.connect(settings.db_dsn) as c:
+        return tuple(c.execute(q).fetchone() for q in (
+            "SELECT count(*), max(updated_at) FROM pois",
+            "SELECT count(*), max(created_at) FROM api_costs",
+            "SELECT count(*) FROM content_changes"))
+
+
+def test_server_command_writes_nothing_and_prints_full_report(monkeypatch, capsys):
+    """La commande serveur (`--cases`, sans autre option) : deux passages, rapport
+    complet sur stdout, et AUCUNE connexion à la base — `psycopg.connect` et
+    `record_costs` lèvent s'ils sont appelés ; l'empreinte de la base est inchangée."""
+    import enrich.db as edb
+    before = _db_fingerprint()
+
+    def ask(prompt):
+        ids = re.findall(r'- id "([^"]+)"', prompt)
+        return ({"verdicts": [{"id": i, "verdict": "reject" if i.startswith("prod-")
+                               else "keep", "confidence": 0.92, "reason": "motif"}
+                              for i in ids]}, {"units": 1, "cost_cts": 2.0})
+
+    def forbidden(*_a, **_k):
+        raise AssertionError("le banc sur jeu de cas ne doit pas toucher la base")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setattr(J, "_build_ask", lambda: (ask, type("C", (), {
+        "close": lambda self: None})(), "modele-test"))
+    monkeypatch.setattr(J.psycopg, "connect", forbidden)
+    monkeypatch.setattr(edb, "record_costs", forbidden)
+    monkeypatch.setattr(edb, "record_cost", forbidden)
+    assert J.main(["--cases", str(CASES_FILE)]) == 0
+    out = capsys.readouterr().out
+    monkeypatch.undo()
+    assert _db_fingerprint() == before
+    for needle in ("## Passage 1", "## Passage 2", "## Stabilité",
+                   "Synthèse par seuil — passage 2", "| 0.6 |", "Motif du juge",
+                   "OL International Estate Agents", "= **12.00 ct**",
+                   "non enregistré dans `api_costs`", "Aucune connexion à la base"):
+        assert needle in out, needle
+
+
+def test_cost_cap_stops_before_a_run_that_would_exceed_it(monkeypatch, capsys):
+    """Plafond : après un 1er passage à 30 ct, un 2e (≈ 30 ct) dépasserait 50 ct →
+    non lancé ; le rapport ne contient qu'un passage."""
+    calls = []
+
+    def ask(prompt):
+        calls.append(1)
+        ids = re.findall(r'- id "([^"]+)"', prompt)
+        return ({"verdicts": [{"id": i, "verdict": "keep", "confidence": 0.5,
+                               "reason": ""} for i in ids]}, {"units": 1, "cost_cts": 10.0})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setattr(J, "_build_ask", lambda: (ask, type("C", (), {
+        "close": lambda self: None})(), "m"))
+    assert J.main(["--cases", str(CASES_FILE), "--max-cost-cts", "50"]) == 0
+    out = capsys.readouterr().out
+    assert len(calls) == 3 and "## Passage 1" in out and "## Passage 2" not in out
+
+
+def test_without_api_key_nothing_is_launched(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(J.opsenv, "load_env", lambda *_a, **_k: None)
+    monkeypatch.setattr(J, "_build_ask", lambda: (_ for _ in ()).throw(AssertionError))
+    assert J.main(["--cases", str(CASES_FILE)]) == 5

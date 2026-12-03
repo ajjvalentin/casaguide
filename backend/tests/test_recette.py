@@ -428,3 +428,39 @@ def test_content_check_zero_on_a_clean_base(world):
                  "marchés hors critères affichés 0"):
         assert line in text, line
     assert alerts == []
+
+
+# ── V2-99a : heure du déploiement, retard de la copie hors site ───────────────
+
+def test_deploy_time_is_madrid_time_both_formats():
+    """`deploy.sh` écrit un ISO UTC ; l'ancien format (horloge serveur, UTC) est lu
+    comme tel. Les deux sortent en heure de Madrid ; l'illisible reste tel quel."""
+    utc = dt.datetime(2026, 12, 3, 12, 25, tzinfo=dt.timezone.utc)
+    assert recette._deploy_at(utc.isoformat()) == "03/12 13:25"
+    assert recette._deploy_at("03/12/2026 12:25") == "03/12 13:25"
+    assert recette._deploy_at("n'importe quoi") == "n'importe quoi"
+
+
+def test_deploy_sh_stamps_iso_utc():
+    text = (ROOT / "deploy.sh").read_text(encoding="utf-8")
+    assert "date -u '+%Y-%m-%dT%H:%M:%S+00:00'" in text
+
+
+def test_local_backup_newer_than_offsite_copy_is_flagged(world):
+    """Sauvegarde locale fraîche (maintenant), dernière copie hors site il y a 3 h :
+    la dernière sauvegarde n'est pas à l'abri → à regarder (> 1 h d'écart)."""
+    _seed(world.db)
+    world.state.write_text(json.dumps({
+        "last_success": {"at": (NOW - dt.timedelta(hours=3)).isoformat(),
+                         "file": "casaguide-ancien.dump", "size": 2048},
+        "last_attempt": {"at": (NOW - dt.timedelta(hours=3)).isoformat(), "ok": True}}))
+    _, alerts = world.report()
+    lag = [a for a in alerts if "plus récente que la dernière copie hors site" in a]
+    assert len(lag) == 1 and "(> 1 h)" in lag[0], alerts
+
+
+def test_offsite_copy_within_the_hour_is_not_flagged(world):
+    """Le monde sain : copie hors site 50 min avant la sauvegarde locale → rien."""
+    _seed(world.db)
+    _, alerts = world.report()
+    assert not any("plus récente que la dernière copie hors site" in a for a in alerts)

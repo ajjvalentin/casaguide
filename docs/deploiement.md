@@ -810,7 +810,8 @@ SMTP, Stripe, Anthropic, Overpass), la clé SSH du serveur, l'accès au compte G
 | Redémarrer l'API | `sudo systemctl restart casaguide` |
 | Recharger Caddy | `sudo systemctl reload caddy` |
 | Déployer | `sudo -u casaguide /opt/casaguide/deploy.sh` |
-| Sauvegarde manuelle (+ copie hors site) | `sudo systemctl start casaguide-backup.service` |
+| Sauvegarde manuelle (+ copie hors site) — **aussi la sauvegarde d'avant déploiement** (depuis le 3/12) | `sudo systemctl start casaguide-backup.service` |
+| Banc d'essai du juge de tri (V2-99a, lecture seule, ≤ 1 €) | `sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/poi_judge_benchmark.py --cases /opt/casaguide/ops/data/poi_judge_cases.json` |
 | Copie hors site à blanc | `sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/offsite_copy.py --dry-run` |
 | Recette (lecture seule) | `sudo -u casaguide /opt/casaguide/ops/recette.sh` |
 | Bannissements fail2ban | `sudo fail2ban-client status sshd` |

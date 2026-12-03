@@ -14,6 +14,10 @@ lien/QR code.
 §4, §5, §8… dans les commentaires du code renvoient à ce document. Le lire
 avant toute évolution fonctionnelle.
 
+**Passation de l'architecte : `docs/passation-architecte.md`** — mémoire de
+l'architecte, lue en premier par une nouvelle session de Claude ; tenue à jour par
+l'architecte, Claude Code ne la réécrit pas.
+
 **Partage des gestes (doctrine, 06/08/2026).** `git push`, `ssh` vers le VPS et
 `deploy.sh` sont les gestes d'ANDRÉ, exclusivement — jamais exécutés par Claude
 Code, et jamais PROPOSÉS comme prochaine action (une suggestion « déploie sur

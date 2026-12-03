@@ -24,6 +24,22 @@ Usage (sur le serveur, dans le venv de l'app) :
         --property-id e90bdb88-66d8-4a5e-8234-855fb4d460ee
     …/poi_judge_benchmark.py --property-id <uuid> --dry-run   # plan, aucun appel API
 
+Banc d'essai sur jeu de cas versionné (V2-99a) — sur le serveur, en UNE commande :
+
+    sudo -u casaguide /opt/casaguide/.venv/bin/python \
+        /opt/casaguide/ops/poi_judge_benchmark.py \
+        --cases /opt/casaguide/ops/data/poi_judge_cases.json
+
+Deux passages par défaut, plafond 100 ct (`--max-cost-cts`), rapport complet sur la
+sortie standard (journal sur la sortie d'erreur). Ce mode n'ouvre AUCUNE connexion à
+la base : rien n'est écrit, aucune fiche n'est touchée, et son coût n'est PAS
+enregistré dans `api_costs` (il figure dans le rapport). Autres usages :
+
+    python ops/poi_judge_benchmark.py --cases ops/data/poi_judge_cases.json \
+        --runs 2 --out banc.md --raw-out banc.json     # --dry-run : devis seul
+    python ops/poi_judge_benchmark.py --cases ops/data/poi_judge_cases.json \
+        --replay banc.json --out banc.md               # autres seuils, SANS IA
+
 Connexion : DSN dans `CASAGUIDE_DB` (défaut `postgresql:///casaguide`). Charge
 `backend/.env` lui-même (hors EnvironmentFile systemd, OPS-1). Le rapport est écrit
 en markdown (défaut : à côté, `poi_judge_<propid>_<date>.md`).
@@ -387,6 +403,156 @@ def run_dump(conn, property_id: str, ask: Callable[[str], tuple[dict, dict]], *,
     return report, cost_cts, len(pois), n_removals
 
 
+# ── V2-99a : banc d'essai sur un JEU DE CAS versionné (sans base de données) ──
+#
+# Mesure le juge de tri tel que la PRODUCTION l'appelle (même prompt, mêmes lots, même
+# ordre `category_code, name`, même seuil, même protection) sur des cas dont on connaît
+# la bonne réponse (`expected`). Aucune base : rien n'est lu ni écrit en base, le coût
+# est rapporté depuis les essais facturés. Les verdicts bruts sont sauvés en JSON pour
+# recalculer d'autres seuils SANS rappeler l'IA (`--replay`).
+
+CASE_THRESHOLDS = (0.9, 0.8, 0.7, 0.6)
+# Champs que le juge reçoit en production (`db.load_pois_for_judge`), et RIEN d'autre :
+# `expected`, `kind`, `note`, `osm_tags`, `lat`/`lon` restent invisibles du juge.
+_JUDGE_FIELDS = ("id", "name", "category_code", "address", "locality", "walk_min",
+                 "drive_min", "source", "description_md", "completion_meta")
+
+
+def load_cases(path: str | Path) -> tuple[dict, list[dict]]:
+    """Lit le jeu de cas : `(logement, cas)`. Valide le minimum (id unique, `expected`
+    ∈ keep/reject, nom, catégorie). PUR hors lecture du fichier."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    prop, cases = data["property"], data["cases"]
+    seen: set[str] = set()
+    for c in cases:
+        if c["id"] in seen:
+            raise ValueError(f"id de cas en double : {c['id']}")
+        seen.add(c["id"])
+        if c.get("expected") not in ("keep", "reject"):
+            raise ValueError(f"expected invalide pour {c['id']} : {c.get('expected')!r}")
+        if not c.get("name") or not c.get("category_code"):
+            raise ValueError(f"nom ou catégorie manquant pour {c['id']}")
+    return prop, cases
+
+
+def judge_view(cases: list[dict]) -> list[dict]:
+    """Les cas tels que le juge les voit, dans l'ordre de la production. PUR."""
+    view = [{k: c.get(k) for k in _JUDGE_FIELDS} for c in cases]
+    return sorted(view, key=lambda p: (p["category_code"], p["name"] or ""))
+
+
+def outcome_for(case: dict, verdict: Verdict, threshold: float) -> str:
+    """Résultat final au seuil : 'rejected' | 'approved' — la règle de la production
+    (`enrich.judge.status_for`, protection de l'aéroport principal comprise). PUR."""
+    from enrich.judge import status_for  # noqa: PLC0415
+    return status_for(case, verdict, threshold)
+
+
+def threshold_table(cases: list[dict], verdicts: dict[str, Verdict],
+                    thresholds=CASE_THRESHOLDS) -> list[dict]:
+    """Pour chaque seuil : intrus rejetés / gardés, bons lieux rejetés à tort / gardés.
+    Recalculé depuis les confiances, SANS appel IA. PUR."""
+    rows = []
+    for t in thresholds:
+        r = {"threshold": t, "intruders_rejected": 0, "intruders_kept": 0,
+             "good_rejected": 0, "good_kept": 0}
+        for c in cases:
+            rejected = outcome_for(c, verdicts[c["id"]], t) == "rejected"
+            if c["expected"] == "reject":
+                r["intruders_rejected" if rejected else "intruders_kept"] += 1
+            else:
+                r["good_rejected" if rejected else "good_kept"] += 1
+        rows.append(r)
+    return rows
+
+
+def run_cases(prop: dict, cases: list[dict], ask: Callable[[str], tuple[dict, dict]], *,
+              batch_size: int = 15, limit: int = 1) -> dict:
+    """UN passage du juge sur le jeu de cas (ask injecté). Renvoie un enregistrement
+    sérialisable : verdicts, ids par défaut, coût, statistiques d'appel."""
+    view = judge_view(cases)
+    stats: dict = {}
+    verdicts, attempts = judge_pois(prop, view, ask, batch_size=batch_size,
+                                    limit=limit, stats=stats)
+    verdicts, defaulted = finalize_verdicts(view, verdicts)
+    return {"verdicts": {k: {"verdict": v.verdict, "confidence": v.confidence,
+                             "reason": v.reason} for k, v in verdicts.items()},
+            "defaulted": defaulted,
+            "cost_cts": round(sum(a.get("cost_cts", 0.0) for a in attempts), 4),
+            "attempts": attempts, "stats": stats}
+
+
+def _verdicts_of(run: dict) -> dict[str, Verdict]:
+    return {k: Verdict(v["verdict"], float(v["confidence"]), v.get("reason") or "")
+            for k, v in run["verdicts"].items()}
+
+
+def render_cases_report(prop: dict, cases: list[dict], runs: list[dict], *,
+                        model: str, when: str,
+                        threshold: float = 0.9) -> str:
+    """Rapport markdown des passages : tableau par fiche, synthèse par seuil, stabilité
+    d'un passage à l'autre. PUR."""
+    L: list[str] = []
+    n_bad = sum(1 for c in cases if c["expected"] == "reject")
+    L.append(f"# Banc d'essai du juge de tri — {prop.get('name') or '?'}")
+    L.append("")
+    L.append(f"- Modèle `{model}` · {when} · {len(runs)} passage(s)")
+    L.append(f"- {len(cases)} cas : {n_bad} intrus, {len(cases) - n_bad} bons lieux · "
+             f"seuil de production {threshold}")
+    L.append(f"- Coût : " + " + ".join(f"{r['cost_cts']:.2f} ct" for r in runs)
+             + f" = **{sum(r['cost_cts'] for r in runs):.2f} ct** (essais facturés ; "
+             "non enregistré dans `api_costs`)")
+    L.append("- Aucune connexion à la base : aucune écriture, aucune fiche touchée.")
+    L.append("")
+    order = sorted(cases, key=lambda c: (c["expected"] != "reject", c.get("kind") or "",
+                                         c["id"]))
+    for i, run in enumerate(runs, 1):
+        vs = _verdicts_of(run)
+        L.append(f"## Passage {i}")
+        L.append("")
+        if run.get("defaulted"):
+            L.append(f"> {len(run['defaulted'])} verdict(s) par défaut (non rendus) : "
+                     + ", ".join(run["defaulted"]))
+            L.append("")
+        L.append("| Cas | Attendu | Type | Catégorie | Verdict | Conf. | "
+                 f"Final ({threshold}) | Motif du juge |")
+        L.append("|---|---|---|---|---|--:|---|---|")
+        for c in order:
+            v = vs[c["id"]]
+            final = outcome_for(c, v, threshold)
+            ok = (final == "rejected") == (c["expected"] == "reject")
+            reason = (v.reason or "").replace("|", "/")
+            L.append(f"| {c['name']} | {c['expected']} | {c.get('kind') or ''} | "
+                     f"{c['category_code']} | {v.verdict} | {v.confidence:.2f} | "
+                     f"{'rejeté' if final == 'rejected' else 'gardé'}"
+                     f"{'' if ok else ' ✗'} | {reason} |")
+        L.append("")
+        L.append(f"### Synthèse par seuil — passage {i} (sans nouvel appel IA)")
+        L.append("")
+        L.append(f"| Seuil | Intrus rejetés (/{n_bad}) | Intrus gardés | "
+                 f"Bons lieux rejetés à tort (/{len(cases) - n_bad}) |")
+        L.append("|--:|--:|--:|--:|")
+        for r in threshold_table(cases, vs):
+            L.append(f"| {r['threshold']} | {r['intruders_rejected']} | "
+                     f"{r['intruders_kept']} | {r['good_rejected']} |")
+        L.append("")
+    if len(runs) >= 2:
+        a, b = _verdicts_of(runs[0]), _verdicts_of(runs[1])
+        flips = [c for c in order if a[c["id"]].verdict != b[c["id"]].verdict]
+        drift = [abs(a[c["id"]].confidence - b[c["id"]].confidence) for c in cases]
+        L.append("## Stabilité (passage 1 → passage 2)")
+        L.append("")
+        L.append(f"- Verdicts différents : **{len(flips)}/{len(cases)}**"
+                 + (" — " + ", ".join(f"{c['name']} ({a[c['id']].verdict} "
+                                      f"{a[c['id']].confidence:.2f} → "
+                                      f"{b[c['id']].verdict} {b[c['id']].confidence:.2f})"
+                                      for c in flips) if flips else ""))
+        L.append(f"- Écart de confiance moyen : {sum(drift) / len(drift):.3f} · "
+                 f"maximal : {max(drift):.2f}")
+        L.append("")
+    return "\n".join(L)
+
+
 def _build_ask():
     """Client Claude réel + fonction `ask` (chemin JSON robuste de l'enrichissement).
     Renvoie (ask, client, model). Le client est à fermer par l'appelant."""
@@ -418,10 +584,23 @@ def main(argv: list[str] | None = None) -> int:
                         help="fichier (mode 1 logement) ou RÉPERTOIRE (mode parc).")
     parser.add_argument("--dry-run", action="store_true",
                         help="plan + coût estimé, AUCUN appel API ni fichier.")
+    # V2-99a — banc d'essai sur jeu de cas versionné (aucune base).
+    parser.add_argument("--cases", default=None,
+                        help="V2-99a : jeu de cas JSON (ex. ops/data/poi_judge_cases.json).")
+    parser.add_argument("--runs", type=int, default=2,
+                        help="V2-99a : nombre de passages (stabilité), défaut 2.")
+    parser.add_argument("--max-cost-cts", type=float, default=100.0,
+                        help="V2-99a : plafond cumulé (ct) ; au-delà, plus de passage.")
+    parser.add_argument("--raw-out", default=None,
+                        help="V2-99a : verdicts bruts JSON (rejouables par --replay).")
+    parser.add_argument("--replay", default=None,
+                        help="V2-99a : relit un --raw-out et refait le rapport, SANS IA.")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     opsenv.load_env(args.env_file)
+    if args.cases:
+        return _main_cases(args)
     dsn = args.dsn or _default_dsn()
     if not args.property_id and not args.all_properties:
         log.error("✗ précisez --property-id <uuid> ou --all-properties.")
@@ -511,6 +690,77 @@ def main(argv: list[str] | None = None) -> int:
             except Exception:  # noqa: BLE001
                 pass
     return 0
+
+
+def _main_cases(args) -> int:
+    """Mode banc d'essai (V2-99a) : jeu de cas → N passages → rapport. Aucune base."""
+    prop, cases = load_cases(args.cases)
+    when = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    if args.replay:
+        raw = json.loads(Path(args.replay).read_text(encoding="utf-8"))
+        report = render_cases_report(prop, cases, raw["runs"], model=raw["model"],
+                                     when=raw["when"], threshold=raw["threshold"])
+        _write_or_print(report, args.out)
+        return 0
+    from enrich import parallel  # noqa: PLC0415
+    from enrich.settings import settings  # noqa: PLC0415
+    n_batches = (len(cases) + args.batch_size - 1) // max(1, args.batch_size)
+    est = round(len(cases) * _EST_CT_PER_POI * args.runs, 1)
+    log.info("· %d cas, %d lot(s) par passage, %d passage(s) ; coût ESTIMÉ ~%.1f ct "
+             "(plafond %.0f ct).", len(cases), n_batches, args.runs, est,
+             args.max_cost_cts)
+    if args.dry_run:
+        log.info("· DRY-RUN : aucun appel API, aucun fichier.")
+        return 0
+    if est > args.max_cost_cts:
+        log.error("✗ estimation au-dessus du plafond : rien n'est lancé.")
+        return 4
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        log.error("✗ ANTHROPIC_API_KEY absente (backend/.env ou environnement) : "
+                  "rien n'est lancé.")
+        return 5
+    ask, client, model = _build_ask()
+    runs: list[dict] = []
+    per_run = est / max(1, args.runs)        # avant le 1er passage : l'estimation
+    try:
+        for i in range(args.runs):
+            spent = sum(r["cost_cts"] for r in runs)
+            if runs:
+                per_run = max(r["cost_cts"] for r in runs)   # puis le coût RÉEL constaté
+            if spent + per_run > args.max_cost_cts:
+                log.warning("· plafond : %.2f ct dépensés + ~%.2f ct pour un passage "
+                            "> %.0f ct — passage %d non lancé.", spent, per_run,
+                            args.max_cost_cts, i + 1)
+                break
+            run = run_cases(prop, cases, ask, batch_size=args.batch_size,
+                            limit=parallel.cap())
+            runs.append(run)
+            n_rej = sum(1 for v in run["verdicts"].values() if v["verdict"] == "reject")
+            log.info("· passage %d : %d reject, %d par défaut, %.2f ct", i + 1, n_rej,
+                     len(run["defaulted"]), run["cost_cts"])
+    finally:
+        try:
+            client.close()
+        except Exception:  # noqa: BLE001
+            pass
+    threshold = settings.judge_reject_threshold
+    if args.raw_out:
+        Path(args.raw_out).write_text(json.dumps(
+            {"model": model, "when": when, "threshold": threshold, "runs": runs},
+            ensure_ascii=False, indent=1), encoding="utf-8")
+    report = render_cases_report(prop, cases, runs, model=model, when=when,
+                                 threshold=threshold)
+    _write_or_print(report, args.out)
+    log.info("✔ %d passage(s), coût réel %.2f ct", len(runs),
+             sum(r["cost_cts"] for r in runs))
+    return 0
+
+
+def _write_or_print(report: str, out: str | None) -> None:
+    if out:
+        Path(out).write_text(report, encoding="utf-8")
+    else:
+        print(report)
 
 
 if __name__ == "__main__":

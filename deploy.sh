@@ -110,7 +110,7 @@ psql "$DB" -v ON_ERROR_STOP=1 -q -f "$APP_DIR/db/seed.sql"
 #    Trace lue par la recette (OPS-8) : combien de migrations ce déploiement a rejouées.
 n_migrations="$(find "$APP_DIR/db/migrations" -maxdepth 1 -name '*.sql' | wc -l | tr -d ' ')"
 mkdir -p "$BACKEND/var/ops"
-printf '{"at": "%s", "migrations": %s}\n' "$(date '+%d/%m/%Y %H:%M')" "$n_migrations" \
+printf '{"at": "%s", "migrations": %s}\n' "$(date -u '+%Y-%m-%dT%H:%M:%S+00:00')" "$n_migrations" \
   > "$BACKEND/var/ops/deploy.json"
 
 # 4. Version des assets (cache-busting) : SHA git court → EnvironmentFile du service.
