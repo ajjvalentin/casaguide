@@ -1456,7 +1456,12 @@ exposé, peer auth).
   au plus `CASAGUIDE_WEB_PARALLEL` (4 ; 1 = chemin d'avant), et chaque étape les consomme
   à sa place via `pipeline._web_call` — mêmes décisions de mémoire, écritures dans le fil
   principal, appel non consommé soldé dans `api_costs` (`steps.web_ahead`, `call_s` par
-  collecte) ; couvert par `tests/test_web_ahead.py`.
+  collecte) ; couvert par `tests/test_web_ahead.py`. V2-101 : pendant l'appel des
+  adresses réputées, la moisson avance les catégories sans lieu partagé avec les
+  « sorties » (première génération seulement, `pipeline.harvest_order`,
+  `CASAGUIDE_HARVEST_REORDER`, résultat réassemblé dans l'ordre de `wanted`) et un appel
+  anticipé refusé pour 429/529 est refait une fois sur place ; couvert par
+  `tests/test_harvest_reorder.py`.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

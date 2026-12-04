@@ -62,7 +62,7 @@ def db():
 
 
 def _seed(dsn: str, *, judge_failed: int = 0, refresh_failed: int = 0,
-          web_ahead: bool = False) -> None:
+          web_ahead: bool = False, web_ahead_extra: dict | None = None) -> None:
     guest = uuid.uuid4()
     steps = {
         "timing": {"total_s": 412.5},
@@ -79,6 +79,7 @@ def _seed(dsn: str, *, judge_failed: int = 0, refresh_failed: int = 0,
         steps["activities"]["call_s"] = 40.2
         steps["web_ahead"] = {"parallel": 4, "launched": ["reputed_sorties", "activities"],
                               "waited_s": 31.6, "unconsumed": [], "duration_s": 0.3}
+        steps["web_ahead"].update(web_ahead_extra or {})
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute("INSERT INTO enrichment_jobs VALUES (%s, %s, 'guest', 'done', %s, NULL,"
                   " now() - interval '2 hours', now() - interval '1 hour')",
@@ -567,6 +568,30 @@ def test_guest_generation_shows_web_collect_call_and_step_times(world):
     assert "collectes web : 4 à la fois, 2 lancée(s) d'avance, attente 32 s" in text
     assert ("collecte (appel / étape) : reputed_sorties 58/61 s, activities 40/12 s"
             in text)
+    assert alerts == []
+
+
+def test_guest_generation_shows_reorder_and_redone(world):
+    """V2-101 : la recette dit quelles catégories ont été moissonnées pendant l'attente
+    des adresses réputées, et signale toute collecte refaite après un 429."""
+    _seed(world.db, web_ahead=True, web_ahead_extra={
+        "reordered": {"applied": True, "advanced": ["hospital", "rental"],
+                      "retained": [{"category": "restaurant", "reason": "sorties"},
+                                   {"category": "sight",
+                                    "reason": "partage avec restaurant (osm:node/1)"}]},
+        "redone": [{"step": "markets", "status": 429, "ok": True, "cost_cts": 0}]})
+    text, alerts = world.report()
+    assert ("moisson pendant l'attente des adresses réputées : hospital, rental ; "
+            "retenues : restaurant, sight") in text
+    assert "collectes refaites après « trop de requêtes » : markets (429, aboutie)" in text
+    assert any("1 collecte(s) web refaite(s)" in a for a in alerts)
+
+
+def test_guest_generation_reorder_not_applied_and_no_redo_is_quiet(world):
+    _seed(world.db, web_ahead=True, web_ahead_extra={
+        "reordered": {"applied": False, "reason": "fiches existantes"}, "redone": []})
+    text, alerts = world.report()
+    assert "moisson pendant" not in text and "refaites" not in text
     assert alerts == []
 
 

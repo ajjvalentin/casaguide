@@ -327,6 +327,12 @@ class Settings:
     web_ahead_order: tuple = ("reputed_sorties", "markets", "local_commerces",
                               "activities", "estancos", "shisha_bars", "tobacco_shops",
                               "rental_web", "babysitter", "food_delivery", "area_facts")
+    # V2-101 — occuper l'attente des adresses réputées : tant que leur appel anticipé n'est
+    # pas consommé, la boucle de moisson traite d'abord les catégories qui ne partagent
+    # AUCUN élément avec les « sorties » (première génération seulement). 0 = ordre de
+    # `wanted`, strictement le chemin d'avant V2-101.
+    harvest_reorder: bool = os.getenv("CASAGUIDE_HARVEST_REORDER", "1").strip().lower() in (
+        "1", "true", "yes", "on")
 
     # Offre « Guide Voyageur » (V2-54) — anti-abus & cache. Une même adresse (point
     # géocodé à moins de `guest_cache_radius_m`) demandée à nouveau dans la fenêtre

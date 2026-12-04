@@ -405,6 +405,23 @@ def check_guest_generation(ctx: Context) -> Section:
                        f"{float(wa.get('waited_s') or 0):.0f} s"
                        + (f", {len(wa['unconsumed'])} jamais consommée(s)"
                           if wa.get("unconsumed") else ""))
+        # V2-101 : moisson pendant l'attente des adresses réputées, et filet 429.
+        ro = wa.get("reordered") if isinstance(wa.get("reordered"), dict) else None
+        if ro is not None and ro.get("applied"):
+            s.lines.append("moisson pendant l'attente des adresses réputées : "
+                           + ", ".join(ro.get("advanced") or [])
+                           + (f" ; retenues : " + ", ".join(
+                               r.get("category", "?") for r in ro.get("retained") or [])
+                              if ro.get("retained") else ""))
+        redone = wa.get("redone") or []
+        if redone:
+            names = ", ".join(f"{r.get('step', '?')} ({r.get('status', '?')}"
+                              + (", aboutie)" if r.get("ok") else ", en échec)")
+                              for r in redone)
+            s.lines.append(f"collectes refaites après « trop de requêtes » : {names}")
+            s.alerts.append(f"{len(redone)} collecte(s) web refaite(s) après « trop de "
+                            "requêtes » à la dernière génération : le plafond "
+                            "CASAGUIDE_WEB_PARALLEL est peut-être trop haut pour le compte")
     calls = sorted(((k, float(v["call_s"]), float(v.get("duration_s") or 0))
                     for k, v in steps.items() if isinstance(v, dict) and "call_s" in v),
                    key=lambda t: -t[1])

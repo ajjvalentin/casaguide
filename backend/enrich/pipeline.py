@@ -1921,11 +1921,21 @@ def _settle_web_ahead(conn, prop: dict, job_id: str, summary: dict) -> None:
     if ahead is None:
         return
     unconsumed: list[dict] = []
+    redone: list[dict] = []
     try:
         with steptime.phase("web_ahead"):    # l'attente du solde est du temps de job
             for u in ahead.drain():
                 unconsumed.append(_settle_one(conn, prop, job_id, summary, u))
-            db.job_step(conn, job_id, "web_ahead", ahead.report(unconsumed))
+            # V2-101 : collectes refaites après un 429/529 de leur appel anticipé. L'essai
+            # refusé n'est pas facturé ; s'il portait des essais PAYÉS, ils sont comptés
+            # ICI, une fois (le second appel, lui, est compté par son étape).
+            for r in ahead.redone:
+                db.record_costs(conn, prop["id"], job_id, "anthropic", r.name, r.attempts)
+                cost = round(sum(c["cost_cts"] for c in r.attempts), 4)
+                summary["cost_cts"] += cost
+                redone.append({"step": r.name, "status": r.status, "ok": r.ok,
+                               "cost_cts": round(cost, 2)})
+            db.job_step(conn, job_id, "web_ahead", ahead.report(unconsumed, redone))
             for name, sec in ahead.call_s.items():
                 db.job_step_merge(conn, job_id, name, {"call_s": round(sec, 2)})
             conn.commit()
@@ -1939,6 +1949,105 @@ def _settle_web_ahead(conn, prop: dict, job_id: str, summary: dict) -> None:
         ahead.close()
     if unconsumed:
         summary["web_ahead_unconsumed"] = unconsumed
+
+
+# ── V2-101 : occuper l'attente des adresses réputées ──────────────────────────
+#
+# Tant que l'appel anticipé `reputed_sorties` tourne, la boucle de moisson traite d'abord
+# les catégories INDÉPENDANTES des « sorties », puis le reste dans l'ordre de `wanted`.
+# Le traitement d'une catégorie est le même code ; seul l'ordre change, et le résultat
+# (listes, compteurs, fiches, prompts) est réassemblé dans l'ordre de `wanted`.
+#
+# Deux catégories sont DÉPENDANTES si elles partagent un élément de `grouped` : même objet
+# Python (Overpass met le même dict dans chaque catégorie dont les étiquettes collent) OU
+# même référence (source, source_ref) — l'upsert d'une référence déjà écrite garde la
+# catégorie du PREMIER écrivain et l'objet partagé est modifié par les deux traitements.
+# La dépendance se propage par rebond (composante connexe) : toute catégorie reliée, même
+# indirectement, à une « sorties » garde sa place relative (seconde passe).
+#
+# Seulement à une PREMIÈRE génération (aucune fiche du logement en base au début du job) :
+# une fiche laissée par une génération précédente peut relier deux catégories sans passer
+# par `grouped` (ex. fiche `rental` dont la référence passe dans `bar`) — décision de
+# l'architecte (4/12) : on ne réordonne pas du tout dans ce cas.
+
+def _shared_links(codes: list[str], grouped: dict) -> dict[str, dict[str, str]]:
+    """{code: {code voisin: référence partagée}} — partage d'un élément de `grouped` par
+    identité d'objet OU par (source, source_ref)."""
+    owners: dict[tuple, list[str]] = {}
+    labels: dict[tuple, str] = {}
+    for code in codes:
+        for p in grouped.get(code) or []:
+            keys = [("obj", id(p))]
+            if p.get("source_ref"):
+                keys.append(("ref", p.get("source"), p["source_ref"]))
+            for k in keys:
+                lst = owners.setdefault(k, [])
+                if code not in lst:
+                    lst.append(code)
+                labels.setdefault(k, f"{p.get('source') or '?'}:"
+                                     f"{p.get('source_ref') or p.get('name') or '?'}")
+    links: dict[str, dict[str, str]] = {c: {} for c in codes}
+    for k, cs in owners.items():
+        for a in cs:
+            for b in cs:
+                if a != b:
+                    links[a].setdefault(b, labels[k])
+    return links
+
+
+def harvest_order(wanted: list[dict], grouped: dict, *, reputed_pending: bool,
+                  had_pois: bool) -> tuple[list[dict], dict | None]:
+    """Ordre de traitement de la boucle de moisson et son journal (`reordered`).
+
+    Hors condition (interrupteur à 0, aucun appel réputé en attente, fiches existantes) :
+    `wanted` tel quel. Sinon : d'abord les catégories sans lien (direct ou par rebond)
+    avec une « sorties », puis les autres, chaque groupe dans l'ordre de `wanted`."""
+    if not reputed_pending:
+        return wanted, None
+    if not settings.harvest_reorder:
+        return wanted, {"applied": False, "reason": "interrupteur à 0"}
+    if had_pois:
+        return wanted, {"applied": False, "reason": "fiches existantes"}
+    codes = [c["code"] for c in wanted]
+    links = _shared_links(codes, grouped)
+    sorties = set(claude_enrich.EDITORIAL_SORTIES)
+    retained: dict[str, str] = {}
+    queue: list[str] = []
+    for c in codes:
+        if c in sorties:
+            retained[c] = "sorties"
+            queue.append(c)
+    while queue:                                   # parcours en largeur : rebonds
+        cur = queue.pop(0)
+        for nb, ref in links[cur].items():
+            if nb not in retained:
+                retained[nb] = f"partage avec {cur} ({ref})"
+                queue.append(nb)
+    early = [c for c in wanted if c["code"] not in retained]
+    late = [c for c in wanted if c["code"] in retained]
+    note = {"applied": bool(early), "advanced": [c["code"] for c in early],
+            "retained": [{"category": c["code"], "reason": retained[c["code"]]}
+                         for c in late]}
+    if not early:
+        note["reason"] = "aucune catégorie indépendante"
+    return early + late, note
+
+
+def _restore_key_order(d: dict, before: list, created: list[list]) -> None:
+    """Réinsère les clés de `d` dans l'ordre qu'elles auraient eu dans l'ordre de `wanted`
+    : clés présentes avant la boucle, puis celles créées par chaque catégorie, catégorie
+    après catégorie dans l'ordre de `wanted`. Valeurs inchangées, même objet."""
+    order = list(before)
+    seen = set(order)
+    for keys in created:
+        for k in keys:
+            if k not in seen:
+                order.append(k)
+                seen.add(k)
+    order += [k for k in d if k not in seen]
+    items = [(k, d[k]) for k in order if k in d]
+    d.clear()
+    d.update(items)
 
 
 def _nominatim_job_cache(fn):
@@ -1984,6 +2093,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
 
     with db.connect() as conn:
         prop = db.load_property(conn, property_id)
+        # V2-101 : compté AVANT toute étape qui écrit des fiches — seule une PREMIÈRE
+        # génération (aucune fiche) peut réordonner la boucle de moisson.
+        had_pois = db.property_has_pois(conn, property_id)
         if job_id is None:
             job_id = db.job_start(conn, property_id, trigger)
         else:
@@ -2199,7 +2311,13 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             all_harvested: list[dict] = []
             capped_empty: set[str] = set()   # V2-44 v3 : vidées par le plafond de pertinence
             steptime.begin("harvest")
-            for cat in wanted:
+
+            def _harvest_one(cat: dict) -> tuple[list[dict], list[dict]]:
+                """Une catégorie de la moisson (corps de boucle d'avant V2-101, inchangé) :
+                rend sa part de `all_editorial` et de `all_harvested`, que l'appelant
+                assemble dans l'ordre de `wanted` quel que soit l'ordre de traitement."""
+                editorial: list[dict] = []
+                harvested: list[dict] = []
                 code = cat["code"]
                 pois = grouped.get(code) or []
                 if pois:
@@ -2274,7 +2392,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                     and ai is not None
                                     and code in claude_enrich.EDITORIAL_SORTIES)
                 if not pois and not is_guest_sorties:
-                    continue
+                    return editorial, harvested
                 # ── Dédoublonnage à la suggestion (V2-40) ────────────────────
                 # OSM porte le même lieu en plusieurs éléments (Alicante « (ALC) »
                 # + « Miguel Hernández », gare bilingue…) — et un loueur peut venir
@@ -2308,7 +2426,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                             conn, code, pois, prop, ai, job_id, summary,
                             _dt.date.today().isoformat(), refresh_sector)
                     if not pois:
-                        continue
+                        return editorial, harvested
                 # ── V2-56 : sélection éditoriale « sorties » (GUIDE VOYAGEUR) ──
                 # OSM/Overture pauvres sur le commercial touristique + aucun signal de
                 # notoriété → on ajoute les adresses RÉPUTÉES (blogs/presse/guides),
@@ -2355,11 +2473,11 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 pois, name_merged = dedup.dedupe_name_core(pois)
                 summary["duplicates_merged"] += name_merged
                 if code in settings.describe_categories:
-                    all_editorial.extend(pois)
+                    editorial.extend(pois)
                 # V2-73 : mémorise nom+position (+ catégorie, V2-73g : lien « voir dans le
                 # guide ») pour l'appariement des activités — seules les fiches géolocalisées
                 # servent de cible d'ancrage.
-                all_harvested.extend(
+                harvested.extend(
                     {"name": p.get("name"), "lat": p.get("lat"), "lon": p.get("lon"),
                      "category": code}
                     for p in pois if p.get("lat") is not None and p.get("lon") is not None)
@@ -2372,6 +2490,38 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                             {"ok": False, "in_progress": code,
                              "pois": summary["pois"], "failed": failed_categories})
                 conn.commit()
+                return editorial, harvested
+
+            # V2-101 : pendant l'appel des adresses réputées, d'abord les catégories
+            # indépendantes des « sorties » (`harvest_order`) ; résultat réassemblé dans
+            # l'ordre de `wanted` (listes, clés de `summary`, `categories`, échecs).
+            ahead = prop.get("_web_ahead")
+            order, reorder_note = harvest_order(
+                wanted, grouped, had_pois=had_pois,
+                reputed_pending=ahead is not None and ahead.pending(REPUTED_FACT_TYPE))
+            if ahead is not None:
+                ahead.reordered = reorder_note or {
+                    "applied": False, "reason": "aucun appel réputé en attente"}
+            if reorder_note and reorder_note.get("applied"):
+                _progress("  ✓ moisson pendant l'attente des adresses réputées : "
+                          + ", ".join(reorder_note["advanced"]))
+            tracked = (summary, summary["categories"], failed_categories)
+            keys_before = [list(d) for d in tracked]
+            created: dict[str, list[list]] = {}
+            parts: dict[str, tuple[list[dict], list[dict]]] = {}
+            for cat in order:
+                keys0 = [set(d) for d in tracked]
+                parts[cat["code"]] = _harvest_one(cat)
+                created[cat["code"]] = [[k for k in d if k not in k0]
+                                        for d, k0 in zip(tracked, keys0)]
+            for cat in wanted:
+                ed, hv = parts[cat["code"]]
+                all_editorial.extend(ed)
+                all_harvested.extend(hv)
+            if order is not wanted:
+                for n, d in enumerate(tracked):
+                    _restore_key_order(d, keys_before[n],
+                                       [created[c["code"]][n] for c in wanted])
             steptime.end("harvest")
             summary["failed_categories"] = failed_categories
             # V2-44 : catégories SANS résultat (rien trouvé, mais pas une erreur) —

@@ -457,6 +457,30 @@ web » (plafond, lancées d'avance, attente du fil principal) et, par collecte, 
 l'appel / celle de l'étape (`call_s` / `duration_s`) : l'écart est la part restée
 séquentielle (géocodage, appariement, écritures).
 
+### 1.20 Moisson pendant l'attente des adresses réputées (V2-101)
+
+**Aucune migration.** Réglage `CASAGUIDE_HARVEST_REORDER` (défaut **1**) dans
+`backend/.env`. Pendant que l'appel anticipé des adresses réputées tourne (guide voyageur,
+secteur sans mémoire éditoriale valable), la boucle de moisson traite d'abord les
+catégories qui ne partagent aucun lieu OSM avec restaurant, bar ou café, directement ou
+par rebond (loueurs, laveries et leurs règles de service, santé, commerces…), puis les
+« sorties » et les catégories qui leur sont liées, dans l'ordre habituel. Le guide produit
+est identique : seul l'ordre du travail change. Uniquement à la première génération d'une
+fiche (aucun lieu en base au début du job) ; sinon, ordre habituel.
+
+**`CASAGUIDE_HARVEST_REORDER=0` = l'ordre d'avant V2-101** : modifier la valeur dans
+`.env` puis `sudo systemctl restart casaguide`. `CASAGUIDE_WEB_PARALLEL=1` (§ 1.19) coupe
+aussi le réordre (aucun appel anticipé, donc rien à attendre).
+
+Filet « trop de requêtes » : une collecte lancée d'avance qui finit en 429/529 malgré ses
+nouveaux essais est refaite une fois, seule, dans le fil principal. Aucun réglage.
+
+Lecture : recette, section « Dernière génération de guide voyageur » — ligne « moisson
+pendant l'attente des adresses réputées » (catégories avancées, catégories retenues ; le
+motif de chacune est dans `steps.web_ahead.reordered`) et ligne « collectes refaites après
+« trop de requêtes » ». Une collecte refaite apparaît aussi dans « À REGARDER » : c'est le
+signe que `CASAGUIDE_WEB_PARALLEL` est trop haut pour le compte Anthropic.
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

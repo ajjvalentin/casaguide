@@ -614,6 +614,13 @@ def insert_service_poi(conn, property_id: str, category: str, name: str,
     return cur.rowcount
 
 
+def property_has_pois(conn, property_id: str) -> bool:
+    """Vrai si le logement a au moins une fiche en base, tous statuts et sources
+    confondus (V2-101 : seule une PREMIÈRE génération réordonne la moisson)."""
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM pois WHERE property_id = %s) AS x",
+                        (property_id,)).fetchone()["x"]
+
+
 def existing_pois_for_dedup(conn, property_id: str, category: str) -> list[dict]:
     """POI déjà ARBITRÉS (approved/edited/rejected) d'une catégorie, pour le
     dédoublonnage à la suggestion (V2-40). Les `suggested` sont exclus : ils

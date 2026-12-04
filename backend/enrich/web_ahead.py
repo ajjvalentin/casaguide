@@ -26,6 +26,13 @@ RÈGLE.
 
 PLAFOND 1. Aucun fil, aucun appel anticipé : `launch` ne fait rien et `take` appelle
 dans le fil principal — strictement le chemin d'avant V2-100.
+
+FILET « TROP DE REQUÊTES » (V2-101). Un appel anticipé qui échoue sur 429/529 après ses
+propres essais (`parallel.with_rate_limit_retry`) est REFAIT UNE FOIS dans `take`, dans le
+fil principal, donc seul — comme avant V2-100. Son résultat, ou son erreur, suit le chemin
+normal de l'étape. L'essai refusé n'est pas facturé ; s'il porte des essais payés
+(`attempts`), ils sont rendus par `redone` et comptés une fois, au solde. Toute autre
+erreur garde son traitement d'avant (relevée dans l'étape, sans second appel).
 """
 from __future__ import annotations
 
@@ -35,6 +42,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from . import parallel
 from .settings import settings
 
 log = logging.getLogger("casaguide.web_ahead")
@@ -89,11 +97,23 @@ class Unconsumed:
 
 
 @dataclass
+class Redone:
+    """Collecte refaite sur place après un 429/529 de son appel anticipé (V2-101) :
+    `attempts` = essais PAYÉS que portait l'erreur de l'appel refusé (souvent aucun)."""
+    name: str
+    status: int | None
+    attempts: list[dict] = field(default_factory=list)
+    ok: bool = False
+
+
+@dataclass
 class WebAhead:
     limit: int = field(default_factory=cap)
     launched: list[str] = field(default_factory=list)
     waited_s: float = 0.0
     call_s: dict[str, float] = field(default_factory=dict)
+    redone: list[Redone] = field(default_factory=list)
+    reordered: dict | None = None          # V2-101 : journal du réordre de la moisson
     _tasks: dict[str, _Ahead] = field(default_factory=dict)
     _pool: ThreadPoolExecutor | None = None
 
@@ -118,10 +138,16 @@ class WebAhead:
             out.append(name)
         return out
 
+    def pending(self, name: str) -> bool:
+        """Vrai si l'appel anticipé de `name` a été lancé et n'est pas encore consommé."""
+        t = self._tasks.get(name)
+        return t is not None and not t.consumed
+
     def take(self, name: str, key: Any, fn: Callable[[], Any]) -> Any:
         """Résultat de la collecte `name` : l'appel anticipé s'il a été lancé avec la
         MÊME clé d'arguments (attendu s'il tourne encore ; son exception relevée ici),
-        sinon `fn()` dans le fil appelant, comme avant V2-100. `call_s` noté."""
+        sinon `fn()` dans le fil appelant, comme avant V2-100. `call_s` noté.
+        V2-101 : un appel anticipé refusé pour 429/529 est refait ICI, une fois."""
         t = self._tasks.get(name)
         if t is not None and not t.consumed and t.key == key:
             t0 = _now()
@@ -130,6 +156,8 @@ class WebAhead:
             t.consumed = True
             self.call_s[name] = self.call_s.get(name, 0.0) + res.call_s
             if res.error is not None:
+                if isinstance(res.error, Exception) and parallel.is_rate_limited(res.error):
+                    return self._redo(name, res.error, fn)
                 raise res.error
             return res.value
         if t is not None and not t.consumed:
@@ -140,6 +168,22 @@ class WebAhead:
             return fn()
         finally:
             self.call_s[name] = self.call_s.get(name, 0.0) + (_now() - t0)
+
+    def _redo(self, name: str, error: Exception, fn: Callable[[], Any]) -> Any:
+        """Filet V2-101 : l'appel anticipé a épuisé ses essais sur 429/529 → refait sur
+        place, dans le fil principal (seul, comme avant V2-100), une fois."""
+        r = Redone(name, parallel._status(error),
+                   list(getattr(error, "attempts", None) or []))
+        self.redone.append(r)
+        log.warning("Collecte %s : appel anticipé refusé (%s trop de requêtes) — refait "
+                    "sur place, seul", name, r.status)
+        t0 = _now()
+        try:
+            value = fn()
+        finally:
+            self.call_s[name] = self.call_s.get(name, 0.0) + (_now() - t0)
+        r.ok = True
+        return value
 
     def drain(self) -> list[Unconsumed]:
         """Solde : annule ce qui n'est pas parti, ATTEND ce qui tourne ou a fini sans être
@@ -163,9 +207,16 @@ class WebAhead:
             self._pool.shutdown(wait=True, cancel_futures=True)
             self._pool = None
 
-    def report(self, unconsumed: list[dict] | None = None) -> dict:
-        return {"parallel": self.limit, "launched": list(self.launched),
-                "waited_s": round(self.waited_s, 2), "unconsumed": list(unconsumed or [])}
+    def report(self, unconsumed: list[dict] | None = None,
+               redone: list[dict] | None = None) -> dict:
+        out = {"parallel": self.limit, "launched": list(self.launched),
+               "waited_s": round(self.waited_s, 2), "unconsumed": list(unconsumed or []),
+               "redone": list(redone if redone is not None
+                              else ({"step": r.name, "status": r.status, "ok": r.ok}
+                                    for r in self.redone))}
+        if self.reordered is not None:
+            out["reordered"] = self.reordered
+        return out
 
 
 def take(ahead: WebAhead | None, name: str, key: Any, fn: Callable[[], Any]) -> Any:

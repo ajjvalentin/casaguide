@@ -422,8 +422,9 @@ def test_journal_call_s_web_ahead_and_total(world, http_client, monkeypatch):
     res = _run(_prop(world, True), FakeAI(delay=0.1), http_client)
     steps = _job(res["job_id"])["steps"]
     wa = steps["web_ahead"]
-    assert set(wa) == {"parallel", "launched", "waited_s", "unconsumed", "duration_s"}
-    assert wa["parallel"] == 4 and wa["unconsumed"] == []
+    assert set(wa) == {"parallel", "launched", "waited_s", "unconsumed", "duration_s",
+                       "redone", "reordered"}                   # V2-101
+    assert wa["parallel"] == 4 and wa["unconsumed"] == [] and wa["redone"] == []
     for name in wa["launched"]:
         assert steps[name]["call_s"] >= 0.1, name        # durée de l'appel, dans son fil
         assert "duration_s" in steps[name]                # temps du fil principal
