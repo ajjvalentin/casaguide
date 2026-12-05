@@ -1465,7 +1465,11 @@ exposé, peer auth).
   ÉTAPES, `properties.guest_stage` = `preview` (aperçu publié pendant l'attente de l'appel
   réputé, `no-store`, jamais copié, dépublié si la génération échoue) puis `complete` ;
   `CASAGUIDE_GUEST_PREVIEW` (0 = chemin d'avant) ; chaque fiche décrite, jugée, traduite
-  une fois ; couvert par `tests/test_guest_preview.py`.
+  une fois ; couvert par `tests/test_guest_preview.py`. V2-102a2 : l'aperçu passe avant
+  les catégories de `CASAGUIDE_GUEST_PREVIEW_AFTER` (défaut : règles de service) et celles
+  qui leur sont liées (`pipeline.preview_after`, liens de `harvest_order`), et n'est
+  traduit que dans la langue du client (`CASAGUIDE_GUEST_PREVIEW_TRANSLATE` 0|1|all) ;
+  jamais d'aperçu pour la démo ; couvert par `tests/test_guest_preview_after.py`.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

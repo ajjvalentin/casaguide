@@ -34,7 +34,7 @@ def connect() -> psycopg.Connection:
 def load_property(conn, property_id: str) -> dict:
     row = conn.execute(
         """SELECT id, name, address_line1, address_line2, postal_code, city,
-                  region, country_code, default_lang, guest_guide,
+                  region, country_code, default_lang, guest_guide, demo,
                   official_commune, official_commune_norm, place_label,
                   ST_Y(geom) AS lat, ST_X(geom) AS lon, geocode_source
            FROM properties WHERE id = %s""",

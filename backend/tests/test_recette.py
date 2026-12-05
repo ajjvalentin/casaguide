@@ -629,6 +629,37 @@ def test_guest_generation_preview_not_applied_and_deferred_translation(world):
     assert any("instant du guide complet absent" in a for a in alerts)
 
 
+def test_guest_generation_preview_instants_and_zone_gap(world):
+    """V2-102a2 : instants de la passe de l'aperçu, catégories passées après, et une
+    ligne (sans alerte) quand le signal du juge a changé entre l'aperçu et la fin."""
+    _seed(world.db, preview={"applied": True, "at_s": 78.2, "approved": 90,
+                             "pending": ["laundry", "rental"], "started_s": 31.4,
+                             "area_facts_s": 0.2, "describe_s": 20.6, "judge_s": 14.1,
+                             "translate_s": 8.9, "reputed_done_s": None,
+                             "service_rules_after": ["laundry", "rental", "taxi"],
+                             "zone_hint": "semi-rurale (commerces du quotidien à ~7 min)",
+                             "zone_hint_complete": "urbaine ou périurbaine (commerces "
+                                                   "du quotidien à ~4 min)",
+                             "zone_hint_changed": True,
+                             "complete_at_s": 190.0, "complete_approved": 139})
+    text, alerts = world.report()
+    assert ("passe de l'aperçu commencée à 31 s (faits 0 s, descriptions 21 s, juge "
+            "14 s, traduction 9 s) ; adresses réputées encore en cours à la publication"
+            " ; après l'aperçu : laundry, rental, taxi") in text
+    assert ("signal du juge : « semi-rurale (commerces du quotidien à ~7 min) » à "
+            "l'aperçu, « urbaine ou périurbaine (commerces du quotidien à ~4 min) » au "
+            "guide complet") in text
+    assert not any("aperçu" in a or "signal" in a for a in alerts)
+    _seed(world.db, preview={"applied": True, "at_s": 80, "approved": 40, "pending": [],
+                             "started_s": 50, "reputed_done_s": 75.6,
+                             "zone_hint": "x", "zone_hint_complete": "x",
+                             "zone_hint_changed": False, "complete_at_s": 120,
+                             "complete_approved": 50})
+    text, _alerts = world.report()
+    assert "passe de l'aperçu commencée à 50 s ; adresses réputées rendues à 76 s" in text
+    assert "signal du juge" not in text
+
+
 def test_guest_generation_without_preview_is_unchanged(world):
     _seed(world.db)
     text, _alerts = world.report()

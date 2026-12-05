@@ -498,7 +498,7 @@ Réglages dans `backend/.env` (puis `sudo systemctl restart casaguide`) :
 | `CASAGUIDE_GUEST_PREVIEW_CATEGORIES` | vide | Liste (virgules) des catégories admises dans l'aperçu ; vide = toutes les catégories avancées par V2-101. |
 | `CASAGUIDE_GUEST_PREVIEW_EXCLUDE` | `market` | Catégories jamais dans l'aperçu. |
 | `CASAGUIDE_GUEST_PREVIEW_EXCLUDE_LATER` | 1 | Exclut aussi toute catégorie qu'une étape à venir peut compléter (4d baby-sitting, 4e marchés, 4g commerces de village, 4h estancos / boutiques de tabac / chicha). |
-| `CASAGUIDE_GUEST_PREVIEW_TRANSLATE` | 1 | Traduire l'aperçu avant de le publier (reporté à la fin, et journalisé, si l'appel réputé a déjà rendu). |
+| `CASAGUIDE_GUEST_PREVIEW_TRANSLATE` | 1 | Traduire l'aperçu avant de le publier (reporté à la fin, et journalisé, si l'appel réputé a déjà rendu). Valeurs depuis V2-102a2 : voir ci-dessous. |
 | `CASAGUIDE_GUEST_PREVIEW_AREA_FACTS` | 1 | Consommer les faits réglementaires (urgences, tri, bruit) avant l'aperçu — même appel, même décision de mémoire. |
 
 L'aperçu n'existe que si TOUT est vrai : guide voyageur, interrupteur à 1, réordre V2-101
@@ -524,6 +524,34 @@ Y s (M fiches) ». `steps.judge` et `steps.describe_pois` portent `passes.previe
 `passes.complete` et leurs totaux.
 
 **Retour arrière** : `CASAGUIDE_GUEST_PREVIEW=0` (la colonne reste, sans effet).
+
+**V2-102a2 — l'aperçu plus tôt.** Deux réglages (dans `backend/.env`, puis
+`sudo systemctl restart casaguide`) :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `CASAGUIDE_GUEST_PREVIEW_AFTER` | les catégories de `CASAGUIDE_SERVICE_RULE_CATEGORIES` (`rental,taxi,laundry`) | Catégories qui passent APRÈS l'aperçu, avec toute catégorie qui partage un lieu avec elles : leurs recherches web (~20 s chacune) ne retardent plus l'aperçu ; elles sont « en préparation » (`pending`, motif dans `later`). Variable posée **à vide** = ordre de V2-102a. Pour remettre les laveries avant l'aperçu : `CASAGUIDE_GUEST_PREVIEW_AFTER=rental,taxi`. |
+| `CASAGUIDE_GUEST_PREVIEW_TRANSLATE` | `1` | **Sens changé.** `0` = aucune traduction de l'aperçu ; `1` = la seule langue du client (`guest_guide_orders.lang`), les autres à la fin ; `all` = toutes les langues (comportement V2-102a). Langue inconnue (ligne de commande `ops/make_guest_guide.py`) ou hors registre publié → toutes. Langue du client = langue source → rien avant la fin. |
+
+Pendant l'aperçu, `published_langs` ne contient que la langue du client (`translate.run`
+remplace la liste) ; la traduction de fin la remet au registre complet, comme avant. Le
+guide de démonstration n'a jamais d'aperçu (`reason` : « guide de démonstration »).
+
+Journal (`steps.preview`) : `started_s` (début de la passe), `area_facts_s`,
+`describe_s`, `judge_s`, `translate_s`, `reputed_done_s` (instant où l'appel réputé a
+rendu ; null s'il tournait encore à la publication), `service_rules_after`,
+`translate_langs`, `zone_hint` (signal rural/urbain du juge de l'aperçu) puis, à la fin,
+`zone_hint_complete` et `zone_hint_changed`. `steps.judge.passes.*` et
+`steps.describe_pois.passes.*` portent `duration_s`. Recette : ligne « passe de l'aperçu
+commencée à X s (faits, descriptions, juge, traduction) ; adresses réputées rendues à
+Y s » et, si le signal a changé entre l'aperçu et la fin, une ligne « signal du juge »
+(sans alerte : écart accepté par l'architecte le 5/12 — une laverie, ou une catégorie
+liée, plus proche que tout autre commerce du quotidien n'est plus vue par le juge de
+l'aperçu).
+
+**Rappel (5/12)** : sont posés dans le `backend/.env` de production
+`CASAGUIDE_GUEST_PREVIEW=1` (depuis le déploiement de V2-102a, le 5/12) et
+`CASAGUIDE_AI_PARALLEL=8` (depuis le 4/12).
 
 ## 2. Déploiement courant (à chaque mise à jour)
 

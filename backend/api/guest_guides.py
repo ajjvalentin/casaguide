@@ -117,7 +117,8 @@ def generate_guest_guide(*, city: str, country_code: str,
                          enforce_limits: bool = True, allow_imprecise: bool = False,
                          refresh_sector: bool = False,
                          heartbeat: "Callable[[], None] | None" = None,
-                         on_property: "Callable[[str], None] | None" = None) -> dict:
+                         on_property: "Callable[[str], None] | None" = None,
+                         guest_lang: str | None = None) -> dict:
     """Génère (ou ressert depuis le cache) un guide voyageur. Renvoie
     `{"property": <row publiée>, "cached": bool, "summary": <résumé pipeline|None>}`.
 
@@ -139,6 +140,10 @@ def generate_guest_guide(*, city: str, country_code: str,
 
     `on_property` (V2-102a) : appelé avec l'id de la fiche dès sa création (avant la
     génération) — la commande s'y rattache pour exposer l'aperçu avant la fin.
+
+    `guest_lang` (V2-102a2) : langue du client (`guest_guide_orders.lang`) — l'aperçu
+    est traduit vers elle seule, les autres langues à la fin. None (ligne de commande) :
+    comportement V2-102a.
 
     `anchor_kind` (V2-96b) : comment le tunnel a obtenu le point (`address` | `placed`
     | `neighborhood`), recopié sur la fiche — l'onglet « Arriver » en déduit s'il guide
@@ -221,7 +226,7 @@ def generate_guest_guide(*, city: str, country_code: str,
     # les paliers Overpass échoués (M-18 `run_with_retries`, plancher de qualité V2-57).
     summary = pipeline.run_with_retries(
         property_id, use_claude=use_claude, trigger="guest",
-        translate_preview=do_translate)
+        translate_preview=do_translate, preview_lang=guest_lang)
     beat()  # moisson terminée, avant la traduction (V2-64)
 
     # (5) Traduction 7 langues avec UNE REPRISE avant publication (V2-57) : la
@@ -459,7 +464,7 @@ def fulfill_order_bg(order_id: str, mailer, base_url: str) -> None:
             anchor_kind=order.get("anchor_kind"),
             email=order["email"], ip=order["ip"],
             use_claude=True, do_translate=True, enforce_limits=False,
-            heartbeat=_beat, on_property=_link)
+            heartbeat=_beat, on_property=_link, guest_lang=order.get("lang"))
     except Exception as exc:  # noqa: BLE001 — mismatch/pipeline : jamais de re-paiement
         _fail_and_offer_retry(f"{type(exc).__name__}: {exc}", failure_kind_of(exc))
         return

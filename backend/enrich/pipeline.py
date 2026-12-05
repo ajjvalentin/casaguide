@@ -1790,12 +1790,15 @@ def _sum_passes(a: dict, b: dict) -> dict:
     return out
 
 
-def _two_passes(step1: dict, cost1: float, step2: dict, cost2: float) -> dict:
+def _two_passes(step1: dict, cost1: float, step2: dict, cost2: float,
+                d1: float | None = None, d2: float | None = None) -> dict:
     """Journal d'une étape faite en deux passes (V2-102a) : totaux (coût arrondi sur la
-    somme exacte) + `passes.preview` / `passes.complete`."""
+    somme exacte) + `passes.preview` / `passes.complete`. V2-102a2 : `duration_s` de
+    chaque passe (`d1`, `d2`), dans `passes` seulement."""
     total = _sum_passes(step1, step2)
     total["cost_cts"] = round(cost1 + cost2, 2)
-    total["passes"] = {"preview": step1, "complete": step2}
+    total["passes"] = {"preview": _with_duration(step1, d1),
+                       "complete": _with_duration(step2, d2)}
     return total
 
 
@@ -1814,12 +1817,14 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
     pois = db.load_pois_for_judge(conn, property_id)
     zone = (judge.zone_hint(db.load_pois_for_zone(conn, property_id))
             if first is not None else None)
+    t = steptime._now()
     r = _judge_guest_pois(conn, prop, ai, job_id, summary, use_claude, pois,
                           zone_type=zone)
     if first is None:
         step, jrun = r["step"], r["run"]
     else:
-        step = _two_passes(first["step"], first["cost"], r["step"], r["cost"])
+        step = _two_passes(first["step"], first["cost"], r["step"], r["cost"],
+                           first.get("duration_s"), round(steptime._now() - t, 2))
         jrun = {k: step[k] for k in r["run"]}
     approved, rejected = step["approved"], step["rejected"]
     summary["judge_approved"] = approved
@@ -1830,10 +1835,14 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
     if first is not None:
         # V2-102a (recette) : instant et contenu du guide COMPLET, à côté de l'aperçu.
         clk = steptime.current()
+        # V2-102a2 : écart du signal rural/urbain entre l'aperçu (fiches connues alors)
+        # et la fin (toutes les fiches) — mesuré, jamais une alerte.
         db.job_step_merge(conn, job_id, "preview", {
             "complete_at_s": (round(steptime._now() - clk.t0, 2)
                               if clk is not None else None),
-            "complete_approved": approved})
+            "complete_approved": approved,
+            "zone_hint_complete": zone,
+            "zone_hint_changed": first.get("zone") != zone})
     conn.commit()
     _progress(f"  ✓ juge : {approved} approuvé(s), {rejected} rejeté(s) "
               f"(seuil {step['threshold']}) — {step['cost_cts']:.2f} ct ; "
@@ -2113,6 +2122,36 @@ def harvest_order(wanted: list[dict], grouped: dict, *, reputed_pending: bool,
     return early + late, note
 
 
+def preview_after(wanted: list[dict], grouped: dict, reorder_note: dict | None,
+                  after_codes) -> list[dict]:
+    """V2-102a2 — catégories AVANCÉES (`harvest_order`) qui passent APRÈS l'aperçu : celles
+    de `after_codes` (`settings.guest_preview_after`, défaut : les catégories à règle de
+    service) et, par rebond, toute catégorie avancée qui partage un lieu avec l'une d'elles
+    (mêmes liens que `harvest_order`, `_shared_links`). Rend `[{category, reason}]` dans
+    l'ordre de `wanted`. PURE. Vide si le réordre n'est pas appliqué."""
+    advanced = set((reorder_note or {}).get("advanced") or [])
+    if not advanced or not after_codes:
+        return []
+    codes = [c["code"] for c in wanted]
+    links = _shared_links(codes, grouped)
+    seeds = set(after_codes)
+    after: dict[str, str] = {}
+    queue: list[str] = []
+    for c in codes:
+        if c in advanced and c in seeds:
+            after[c] = "règle de service"
+            queue.append(c)
+    while queue:                                   # parcours en largeur : rebonds
+        cur = queue.pop(0)
+        for nb, ref in links[cur].items():
+            # Les catégories avancées forment des composantes fermées (aucun lien avec
+            # une « sorties ») : le rebond ne sort jamais des avancées ; garde explicite.
+            if nb in advanced and nb not in after:
+                after[nb] = f"partage avec {cur} ({ref})"
+                queue.append(nb)
+    return [{"category": c, "reason": after[c]} for c in codes if c in after]
+
+
 def _restore_key_order(d: dict, before: list, created: list[list]) -> None:
     """Réinsère les clés de `d` dans l'ordre qu'elles auraient eu dans l'ordre de `wanted`
     : clés présentes avant la boucle, puis celles créées par chaque catégorie, catégorie
@@ -2148,6 +2187,10 @@ def _preview_wanted(prop: dict, use_claude: bool, ai, reorder_note: dict | None
     reason}`."""
     if not prop.get("guest_guide") or not settings.guest_preview:
         return {}
+    if prop.get("demo"):
+        # V2-102a2 : la démo de la vitrine est publiée directement `complete` — une
+        # régénération ne la montre jamais à moitié.
+        return {"applied": False, "reason": "guide de démonstration"}
     if not use_claude or ai is None:
         return {"applied": False, "reason": "sans IA"}
     if not (reorder_note or {}).get("applied"):
@@ -2209,31 +2252,71 @@ def guest_preview_plan(prop: dict, wanted_codes: list[str], reorder_note: dict,
             "later": later}
 
 
-def _preview_translate(property_id: str, ai) -> dict:
+def _preview_translate(property_id: str, ai,
+                       target_langs: list[str] | None = None) -> dict:
     """Traduction des fiches de l'aperçu : la même fonction que la fin
     (`translate.run`, qui ne traite que le manquant/périmé — la fin ne retraduit donc
-    pas ce qui l'a été ici). Son propre job `translate`."""
+    pas ce qui l'a été ici). Son propre job `translate`. V2-102a2 : `target_langs` =
+    la langue du client seule ; None = toutes (registre). NB : `translate.run` REMPLACE
+    `published_langs` par les langues livrées — pendant l'aperçu, la langue du client ;
+    la traduction de fin (registre complet) la remet à l'identique de V2-102a."""
     from . import translate          # import différé : module lourd, hors chemin d'avant
-    return translate.run(property_id, anthropic_client=ai)
+    return translate.run(property_id, anthropic_client=ai, target_langs=target_langs)
+
+
+def _preview_translate_plan(prop: dict, preview_lang: str | None, conn
+                            ) -> tuple[list[str] | None, str | None]:
+    """Langues de la traduction de l'aperçu (V2-102a2) : `(cibles, motif d'absence)`.
+    Cibles None = toutes (registre, comportement V2-102a). Réglage `1` + langue du client
+    connue et publiée : elle seule ; égale à la langue source : rien (motif). Langue
+    inconnue (ligne de commande) ou hors registre publié : toutes."""
+    if settings.guest_preview_translate != "1" or not preview_lang:
+        return None, None
+    source = prop.get("default_lang") or "fr"
+    if preview_lang == source:
+        return [], "langue du client = langue source — rien à traduire pour l'aperçu"
+    if preview_lang not in db.published_language_codes(conn):
+        return None, None
+    return [preview_lang], None
 
 
 def _guest_preview_pass(conn, prop: dict, property_id: str, ai, job_id: str,
                         summary: dict, *, wanted: list[dict], reorder_note: dict,
                         parts: dict, harvest: dict, origin: tuple,
-                        refresh_sector: bool, translate_preview: bool) -> dict:
+                        refresh_sector: bool, translate_preview: bool,
+                        service_after: list[dict] | None = None,
+                        preview_lang: str | None = None) -> dict:
     """Passe 1 (aperçu), dans le fil principal, pendant l'attente des adresses réputées.
     Rend l'état que la fin consomme : `area_facts` (4a déjà fait), `described`
-    (identités des fiches décrites), `describe` (journal, coût), `judge` (compte rendu),
-    `ids` (fiches jugées), `published`."""
+    (identités des fiches décrites), `describe` (journal, coût), `describe_s`, `judge`
+    (compte rendu, avec `duration_s` et `zone`), `ids` (fiches jugées), `published`.
+
+    V2-102a2 : `service_after` = catégories avancées qui passent après l'aperçu (règles
+    de service et liées) — en préparation, motif dans `later` ; `preview_lang` = langue
+    du client (traduction de l'aperçu vers elle seule)."""
     clk = steptime.current()
     t0 = steptime._now()
+    started_s = round(t0 - clk.t0, 2) if clk is not None else None
+    service_after = service_after or []
     codes = [c["code"] for c in wanted]
     harvested = [h for c in codes if c in parts for h in parts[c][1]]
     plan = guest_preview_plan(prop, codes, reorder_note, harvested, origin,
                               bool(harvest.get("dense")))
+    later = dict(plan["later"])
+    if service_after:
+        # Jamais moissonnées à ce stade : hors de l'aperçu par construction (absentes de
+        # `parts`) ; le motif dit pourquoi. Il REMPLACE un éventuel « 4g » : pas encore
+        # moissonnée, la catégorie paraît vide au calcul des vides, à tort.
+        after = {a["category"] for a in service_after}
+        plan["categories"] = [c for c in plan["categories"] if c not in after]
+        plan["pending"] = sorted(set(plan["pending"]) | after)
+        for a in service_after:
+            later[a["category"]] = "après l'aperçu (" + a["reason"] + ")"
     cats = set(plan["categories"])
     note = {"categories": plan["categories"], "pending": plan["pending"],
-            "pending_facts": plan["pending_facts"]}
+            "pending_facts": plan["pending_facts"], "started_s": started_s,
+            **({"service_rules_after": [a["category"] for a in service_after]}
+               if service_after else {})}
     if not cats:
         db.job_step(conn, job_id, "preview",
                     {"applied": False, "reason": "aucune catégorie admise", **note})
@@ -2241,12 +2324,15 @@ def _guest_preview_pass(conn, prop: dict, property_id: str, ai, job_id: str,
         return {"applied": False}
     _progress("  ▶ aperçu : " + ", ".join(plan["categories"]))
     state: dict = {"applied": True}
+    timings: dict = {}
 
     # 1. Faits réglementaires (4a) : le même appel (anticipé, même clé) et la même
     # décision de mémoire qu'à leur place — consommés plus tôt seulement.
     if settings.guest_preview_area_facts:
+        t = steptime._now()
         with steptime.phase("area_facts"):
             _area_facts_step(conn, prop, property_id, job_id, summary, ai)
+        timings["area_facts_s"] = round(steptime._now() - t, 2)
         state["area_facts"] = True
 
     # 2. Descriptions des fiches éditoriales de l'aperçu (même fonction que 4b ; liste
@@ -2254,14 +2340,17 @@ def _guest_preview_pass(conn, prop: dict, property_id: str, ai, job_id: str,
     editorial = [p for c in codes if c in cats and c in parts for p in parts[c][0]]
     described = 0
     if editorial:
+        t = steptime._now()
         with steptime.phase("describe_pois"):
             d_step, d_cost = _describe_step(conn, prop, property_id, ai, job_id, summary,
                                             editorial, refresh_sector)
+        timings["describe_s"] = state["describe_s"] = round(steptime._now() - t, 2)
         state["describe"] = (d_step, d_cost)
         state["described"] = {id(p) for p in editorial}
         described = int(d_step.get("described") or 0)
         db.job_step(conn, job_id, "describe_pois",
-                    {**d_step, "passes": {"preview": d_step}})
+                    {**d_step, "passes": {"preview": _with_duration(
+                        d_step, state["describe_s"])}})
     conn.commit()
 
     # 3. Juge : signal rural/urbain calculé sur TOUTES les fiches connues maintenant
@@ -2269,35 +2358,46 @@ def _guest_preview_pass(conn, prop: dict, property_id: str, ai, job_id: str,
     known = db.load_pois_for_judge(conn, property_id)
     zone = judge.zone_hint(known)
     pois = [p for p in known if p["category_code"] in cats]
+    t = steptime._now()
     with steptime.phase("judge"):
         r = _judge_guest_pois(conn, prop, ai, job_id, summary, True, pois,
                               zone_type=zone)
+    timings["judge_s"] = r["duration_s"] = round(steptime._now() - t, 2)
+    r["zone"] = zone
     state["judge"] = r
     state["ids"] = set(r["ids"])
-    db.job_step(conn, job_id, "judge", {**r["step"], "passes": {"preview": r["step"]}})
+    db.job_step(conn, job_id, "judge",
+                {**r["step"], "passes": {"preview": _with_duration(
+                    r["step"], r["duration_s"])}})
     conn.commit()
 
     # 4. Traduction (reportée à la fin si l'appel réputé a déjà rendu : elle retarderait
-    # le guide complet).
+    # le guide complet). V2-102a2 : vers la seule langue du client si elle est connue.
     tr: dict = {}
     ahead = prop.get("_web_ahead")
+    targets, why_not = _preview_translate_plan(prop, preview_lang, conn)
     if not translate_preview:
         tr["translate_deferred"] = "traduction confiée à la fin par l'appelant"
-    elif not settings.guest_preview_translate:
+    elif settings.guest_preview_translate == "0":
         tr["translate_deferred"] = "réglage CASAGUIDE_GUEST_PREVIEW_TRANSLATE=0"
+    elif why_not:
+        tr["translate_deferred"] = why_not
     elif ahead is not None and ahead.finished(REPUTED_FACT_TYPE):
         tr["translate_deferred"] = "appel réputé déjà fini — reportée à la fin"
         _progress("  ⚠ aperçu : traduction reportée à la fin (appel réputé déjà fini)")
     else:
+        t = steptime._now()
         try:
             with steptime.phase("preview_translate"):
-                res = _preview_translate(property_id, ai)
+                res = _preview_translate(property_id, ai, targets)
             tr["translated"] = int(res.get("translated") or 0)
+            tr["translate_langs"] = list((res.get("langs") or {}).keys())
             if res.get("job_id"):
                 tr["translate_job_id"] = str(res["job_id"])
         except Exception as exc:  # noqa: BLE001 — la fin retraduira le manquant
             log.warning("Traduction de l'aperçu (%s) en échec : %s", property_id, exc)
             tr["translate_error"] = overpass._short(f"{type(exc).__name__}: {exc}")
+        timings["translate_s"] = round(steptime._now() - t, 2)
 
     # 5. Publication : faits disponibles maintenant, étape `preview`.
     mem = prop.get("_mem")
@@ -2306,20 +2406,36 @@ def _guest_preview_pass(conn, prop: dict, property_id: str, ai, job_id: str,
     db.publish_property(conn, property_id, "preview")
     state["published"] = True
     jstep = r["step"]
-    at_s = round(steptime._now() - clk.t0, 2) if clk is not None else None
+    now = steptime._now()
+    at_s = round(now - clk.t0, 2) if clk is not None else None
+    done_at = ahead.done_at(REPUTED_FACT_TYPE) if ahead is not None else None
+    reputed_done_s = (round(done_at - clk.t0, 2)
+                      if done_at is not None and clk is not None else None)
     db.job_step(conn, job_id, "preview", {
         "applied": True, "at_s": at_s, **note,
-        **({"later": plan["later"]} if plan["later"] else {}),
+        **({"later": later} if later else {}),
         "described": described, "judged": jstep["judged"],
         "approved": jstep["approved"], "rejected": jstep["rejected"],
         "translated": tr.get("translated", 0),
         **{k: v for k, v in tr.items() if k != "translated"},
         "area_fact_ids": sorted((mem.used if mem is not None else {}).keys()),
-        "duration_s": round(steptime._now() - t0, 2)})
+        "zone_hint": zone,
+        "area_facts_s": timings.get("area_facts_s"),
+        "describe_s": timings.get("describe_s"),
+        "judge_s": timings.get("judge_s"),
+        "translate_s": timings.get("translate_s"),
+        "reputed_done_s": reputed_done_s,
+        "duration_s": round(now - t0, 2)})
     conn.commit()
     _progress(f"  ✓ aperçu publié à {at_s} s : {jstep['approved']} fiche(s), "
               f"{len(plan['pending'])} catégorie(s) en préparation")
     return state
+
+
+def _with_duration(step: dict, duration_s: float | None) -> dict:
+    """Journal d'UNE passe avec sa durée (V2-102a2). Seulement dans `passes` : la durée
+    de l'étape entière est posée par `steptime` (`db.job_record_timing`)."""
+    return step if duration_s is None else {**step, "duration_s": duration_s}
 
 
 def _area_facts_step(conn, prop: dict, property_id: str, job_id: str, summary: dict,
@@ -2426,7 +2542,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
         http_client: httpx.Client | None = None,
         anthropic_client: anthropic.Anthropic | None = None,
         overture_fetch: Callable[[float, float, int], list[dict]] | None = None,
-        refresh_sector: bool = False, translate_preview: bool = False) -> dict:
+        refresh_sector: bool = False, translate_preview: bool = False,
+        preview_lang: str | None = None) -> dict:
     """Exécute le pipeline pour un logement. Retourne un résumé.
 
     Si `job_id` est fourni (job 'pending' pré-créé par l'API pour renvoyer un
@@ -2434,6 +2551,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
 
     V2-102a : `translate_preview` — l'appelant traduira le guide à la fin (orchestrateur
     du guide voyageur) ; l'aperçu peut alors être traduit avant sa publication.
+    V2-102a2 : `preview_lang` — langue du client (commande) ; l'aperçu n'est alors
+    traduit que vers elle (`CASAGUIDE_GUEST_PREVIEW_TRANSLATE=1`). None : toutes.
     """
     summary: dict = {"pois": 0, "categories": {}, "area_facts": False,
                      "cost_cts": 0.0, "services_completed": 0, "babysitters": 0,
@@ -2876,14 +2995,29 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             # V2-102a : l'aperçu se prépare entre la passe anticipée (catégories
             # avancées) et la seconde passe (catégories retenues), pendant l'attente.
             pv_note = _preview_wanted(prop, use_claude, ai, reorder_note)
+            # V2-102a2 : l'aperçu passe AVANT les catégories avancées à règle de service
+            # (et celles qui leur sont liées) — ordre : avancées sans elles, aperçu, elles,
+            # retenues. Chaque groupe dans l'ordre de `wanted` ; tout est réassemblé dans
+            # l'ordre de `wanted` ci-dessous, comme pour V2-101.
+            svc_after = (preview_after(wanted, grouped, reorder_note,
+                                       settings.guest_preview_after)
+                         if pv_note is None else [])
+            after_codes = {a["category"] for a in svc_after}
             advanced = set((reorder_note or {}).get("advanced") or [])
+            if after_codes:
+                early = [c for c in order if c["code"] in advanced]   # ordre de `wanted`
+                order = ([c for c in early if c["code"] not in after_codes]
+                         + [c for c in early if c["code"] in after_codes]
+                         + [c for c in order if c["code"] not in advanced])
+            in_preview = advanced - after_codes
             for cat in order:
-                if pv_note is None and not preview and cat["code"] not in advanced:
+                if pv_note is None and not preview and cat["code"] not in in_preview:
                     preview = _guest_preview_pass(
                         conn, prop, property_id, ai, job_id, summary, wanted=wanted,
                         reorder_note=reorder_note, parts=parts, harvest=harvest,
                         origin=origin, refresh_sector=refresh_sector,
-                        translate_preview=translate_preview)
+                        translate_preview=translate_preview, service_after=svc_after,
+                        preview_lang=preview_lang)
                 keys0 = [set(d) for d in tracked]
                 parts[cat["code"]] = _harvest_one(cat)
                 created[cat["code"]] = [[k for k in d if k not in k0]
@@ -3039,18 +3173,22 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 rest_editorial = [p for p in all_editorial
                                   if id(p) not in preview.get("described", ())]
                 if rest_editorial:
+                    t_d = steptime._now()
                     d_step, d_cost = _describe_step(conn, prop, property_id, ai, job_id,
                                                     summary, rest_editorial,
                                                     refresh_sector)
                     if preview.get("describe"):
                         p_step, p_cost = preview["describe"]
                         db.job_step(conn, job_id, "describe_pois",
-                                    _two_passes(p_step, p_cost, d_step, d_cost))
+                                    _two_passes(p_step, p_cost, d_step, d_cost,
+                                                preview.get("describe_s"),
+                                                round(steptime._now() - t_d, 2)))
                         conn.commit()
                 elif preview.get("describe"):
                     p_step, p_cost = preview["describe"]
                     db.job_step(conn, job_id, "describe_pois",
-                                {**p_step, "passes": {"preview": p_step}})
+                                {**p_step, "passes": {"preview": _with_duration(
+                                    p_step, preview.get("describe_s"))}})
                     conn.commit()
 
                 # 4c. Complétion des fiches de SERVICE (V2-07 volet 2) : tel / site /
@@ -3519,13 +3657,14 @@ def run_with_retries(property_id: str, *, use_claude: bool = True,
                      retry_delay_s: int = RETRY_DELAY_S,
                      sleep: Callable[[float], None] = time.sleep,
                      refresh_sector: bool = False,
-                     translate_preview: bool = False) -> dict:
+                     translate_preview: bool = False,
+                     preview_lang: str | None = None) -> dict:
     """Exécute le pipeline puis, si des catégories ont échoué, les rejoue en
     différé (mêmes réglages, même job). `sleep` est injectable pour les tests."""
     summary = run(property_id, use_claude=use_claude, trigger=trigger, job_id=job_id,
                   only_categories=only_categories, http_client=http_client,
                   anthropic_client=anthropic_client, refresh_sector=refresh_sector,
-                  translate_preview=translate_preview)
+                  translate_preview=translate_preview, preview_lang=preview_lang)
     job_id = summary["job_id"]
     failed = set((summary.get("failed_categories") or {}).keys())
     attempt = 0
@@ -3631,7 +3770,9 @@ def _retry_failed(property_id: str, job_id: str, categories: set[str], attempt: 
                             ai.close()
                         except Exception:  # noqa: BLE001
                             log.warning("Fermeture du client Anthropic ignorée")
-                for code in {p["category"] for p in editorial}:
+                # V2-102a2 : catégories dans l'ordre de la liste (comme `_describe_step`),
+                # jamais celui d'un ensemble — l'ordre dépendait de la graine de hachage.
+                for code in dict.fromkeys(p["category"] for p in editorial):
                     db.upsert_pois(conn, property_id, code,
                                    [p for p in editorial if p["category"] == code],
                                    country_code=prop.get("country_code"))

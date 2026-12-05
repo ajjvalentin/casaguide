@@ -66,15 +66,19 @@ class _Call:
     value: Any = None
     error: BaseException | None = None
     call_s: float = 0.0
+    done_at: float | None = None       # V2-102a2 : instant (horloge `_now`) du rendu
 
 
 def _run(fn: Callable[[], Any]) -> _Call:
     """Exécuté DANS le fil : l'appel seul, chronométré. Ne touche à rien d'autre."""
     t0 = _now()
     try:
-        return _Call(value=fn(), call_s=_now() - t0)
+        value = fn()
+        t1 = _now()
+        return _Call(value=value, call_s=t1 - t0, done_at=t1)
     except BaseException as exc:  # noqa: BLE001 — relevée à la consommation
-        return _Call(error=exc, call_s=_now() - t0)
+        t1 = _now()
+        return _Call(error=exc, call_s=t1 - t0, done_at=t1)
 
 
 @dataclass
@@ -148,6 +152,15 @@ class WebAhead:
         (résultat ou erreur), consommé ou non."""
         t = self._tasks.get(name)
         return t is not None and t.future is not None and t.future.done()
+
+    def done_at(self, name: str) -> float | None:
+        """V2-102a2 (mesure) : instant (horloge monotone `_now`) où l'appel anticipé de
+        `name` a rendu ; None s'il n'a pas été lancé, tourne encore ou a été annulé."""
+        t = self._tasks.get(name)
+        if t is None or t.future is None or not t.future.done() or t.future.cancelled():
+            return None
+        res = t.future.result()
+        return res.done_at if isinstance(res, _Call) else None
 
     def take(self, name: str, key: Any, fn: Callable[[], Any]) -> Any:
         """Résultat de la collecte `name` : l'appel anticipé s'il a été lancé avec la

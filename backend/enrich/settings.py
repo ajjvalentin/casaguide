@@ -26,6 +26,18 @@ def _parse_targets(spec: str) -> dict:
     return out
 
 
+def _preview_translate_mode(spec: str) -> str:
+    """`CASAGUIDE_GUEST_PREVIEW_TRANSLATE` (V2-102a2) → `'0'` | `'1'` | `'all'`. Les
+    valeurs booléennes d'avant restent comprises (« true » = 1, « false » = 0) ; toute
+    autre valeur = 1 (défaut), jamais de crash au démarrage."""
+    v = (spec or "").strip().lower()
+    if v == "all":
+        return "all"
+    if v in ("0", "false", "no", "off"):
+        return "0"
+    return "1"
+
+
 # Overpass à clé (V2-93b). Lu une fois ici : le défaut de `overpass_url` en dépend.
 _OVERPASS_API_KEY = (os.getenv("CASAGUIDE_OVERPASS_API_KEY") or "").strip()
 OVERPASS_KEYED_DEFAULT_URL = "https://api.overpass.ch/v1/interpreter"
@@ -356,11 +368,22 @@ class Settings:
     guest_preview_exclude_later: bool = os.getenv(
         "CASAGUIDE_GUEST_PREVIEW_EXCLUDE_LATER", "1").strip().lower() in (
         "1", "true", "yes", "on")
-    # Traduire les fiches de l'aperçu avant de le publier (reportée à la fin si l'appel
-    # réputé est déjà fini à ce moment-là).
-    guest_preview_translate: bool = os.getenv(
-        "CASAGUIDE_GUEST_PREVIEW_TRANSLATE", "1").strip().lower() in (
-        "1", "true", "yes", "on")
+    # Traduction des fiches de l'aperçu avant de le publier (reportée à la fin si l'appel
+    # réputé est déjà fini à ce moment-là). V2-102a2 : `0` = aucune ; `1` (défaut) = la
+    # seule langue du CLIENT (commande), les autres à la fin ; `all` = toutes les langues
+    # (comportement V2-102a). Langue du client inconnue (ligne de commande) → `all`.
+    guest_preview_translate: str = _preview_translate_mode(
+        os.getenv("CASAGUIDE_GUEST_PREVIEW_TRANSLATE", "1"))
+    # V2-102a2 — catégories qui passent APRÈS l'aperçu (avec les catégories qui leur sont
+    # liées par un lieu partagé) : ses recherches web (~20 s chacune) ne retardent plus
+    # l'aperçu. Défaut : toutes les catégories à règle de service. Liste vide (variable
+    # posée à vide) = ordre V2-102a.
+    guest_preview_after: tuple = tuple(
+        c.strip() for c in (os.getenv("CASAGUIDE_GUEST_PREVIEW_AFTER")
+                            if os.getenv("CASAGUIDE_GUEST_PREVIEW_AFTER") is not None
+                            else os.getenv("CASAGUIDE_SERVICE_RULE_CATEGORIES",
+                                           "rental,taxi,laundry")).split(",")
+        if c.strip())
     # Consommer les faits réglementaires (4a : urgences, tri, bruit) AVANT l'aperçu, pour
     # qu'il les affiche. 0 : 4a reste à sa place et l'aperçu sort sans eux.
     guest_preview_area_facts: bool = os.getenv(

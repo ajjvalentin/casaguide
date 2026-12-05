@@ -435,6 +435,24 @@ def check_guest_generation(ctx: Context) -> Section:
                 f"fiche(s))"
                 + (f" ; traduction de l'aperçu : {pv['translate_deferred']}"
                    if pv.get("translate_deferred") else ""))
+            # V2-102a2 : les instants de la passe de l'aperçu (journal d'avant : absents).
+            if pv.get("started_s") is not None:
+                parts = [f"{label} {_s(pv[k])}" for k, label in (
+                    ("area_facts_s", "faits"), ("describe_s", "descriptions"),
+                    ("judge_s", "juge"), ("translate_s", "traduction"))
+                    if pv.get(k) is not None]
+                s.lines.append(
+                    f"passe de l'aperçu commencée à {_s(pv['started_s'])}"
+                    + (f" ({', '.join(parts)})" if parts else "")
+                    + " ; adresses réputées "
+                    + (f"rendues à {_s(pv['reputed_done_s'])}"
+                       if pv.get("reputed_done_s") is not None
+                       else "encore en cours à la publication")
+                    + (" ; après l'aperçu : " + ", ".join(pv["service_rules_after"])
+                       if pv.get("service_rules_after") else ""))
+            if pv.get("zone_hint_changed"):
+                s.lines.append(f"signal du juge : « {pv.get('zone_hint')} » à l'aperçu, "
+                               f"« {pv.get('zone_hint_complete')} » au guide complet")
             if pv.get("complete_at_s") is None and job["status"] == "done":
                 s.alerts.append("aperçu publié mais instant du guide complet absent")
         else:
