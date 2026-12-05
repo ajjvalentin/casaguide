@@ -143,6 +143,12 @@ class WebAhead:
         t = self._tasks.get(name)
         return t is not None and not t.consumed
 
+    def finished(self, name: str) -> bool:
+        """V2-102a : vrai si l'appel anticipé de `name` a été lancé et a déjà rendu
+        (résultat ou erreur), consommé ou non."""
+        t = self._tasks.get(name)
+        return t is not None and t.future is not None and t.future.done()
+
     def take(self, name: str, key: Any, fn: Callable[[], Any]) -> Any:
         """Résultat de la collecte `name` : l'appel anticipé s'il a été lancé avec la
         MÊME clé d'arguments (attendu s'il tourne encore ; son exception relevée ici),

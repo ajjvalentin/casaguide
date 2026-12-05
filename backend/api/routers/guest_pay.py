@@ -79,6 +79,10 @@ class MapStartOut(BaseModel):
 class GuestOrderOut(BaseModel):
     status: str                    # pending|paid|generating|done|failed
     guide_url: str | None = None   # présent seulement quand done
+    # V2-102a — APERÇU : lien du guide pendant la génération, dès que l'aperçu est publié
+    # (commande encore `generating`) ; absent avant, et absent une fois livrée (`guide_url`
+    # prend le relais) ou en échec (l'aperçu est dépublié).
+    preview_url: str | None = None
     # V2-80 — page de reprise : le MOTIF de l'échec (`address` | `technical`, None sinon)
     # choisit le texte ; `map_start` cadre la carte sur le point ENREGISTRÉ de la commande,
     # à défaut sur son PAYS (jamais l'Espagne par défaut pour une commande indonésienne).
@@ -283,10 +287,15 @@ def get_order(token: str, conn: Conn, request: Request):
     guide_url = None
     if order["status"] == "done" and order["guide_token"]:
         guide_url = f"{_public_base(request)}/g/{order['guide_token']}"
+    preview_url = None
+    if order["status"] == "generating":
+        pv = repo.guest_order_preview(conn, order.get("property_id"))
+        if pv is not None:
+            preview_url = f"{_public_base(request)}/g/{pv['guide_token']}"
     failure_kind = (guest_guides.failure_kind_from_error(order.get("error"))
                     if order["status"] == "failed" else None)
     return GuestOrderOut(status=order["status"], guide_url=guide_url,
-                         failure_kind=failure_kind,
+                         preview_url=preview_url, failure_kind=failure_kind,
                          map_start=_order_map_start(order)
                          if order["status"] in ("paid", "failed") else None)
 

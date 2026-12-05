@@ -77,7 +77,8 @@ def _generated_guide(c, *, age_days: int = 0) -> dict:
         c, name="Guide — Lagos", city="Lagos", country_code="PT", lat=LAT, lon=LON,
         address_line1=ADDR_A, postal_code="8600-500", anchor_kind="address")
     pid = str(prop["id"])
-    c.execute("UPDATE properties SET status='published', published_langs='{en,es}', "
+    c.execute("UPDATE properties SET status='published', guest_stage='complete', "
+              "published_langs='{en,es}', "
               "created_at = now() - make_interval(days => %s) WHERE id=%s",
               (age_days, pid))
     meta = {"_airport": {"reason": "principal", "iata": "FAO", "country": "PT",

@@ -1461,7 +1461,11 @@ exposé, peer auth).
   « sorties » (première génération seulement, `pipeline.harvest_order`,
   `CASAGUIDE_HARVEST_REORDER`, résultat réassemblé dans l'ordre de `wanted`) et un appel
   anticipé refusé pour 429/529 est refait une fois sur place ; couvert par
-  `tests/test_harvest_reorder.py`.
+  `tests/test_harvest_reorder.py`. V2-102a (migration 054) : un guide voyageur a deux
+  ÉTAPES, `properties.guest_stage` = `preview` (aperçu publié pendant l'attente de l'appel
+  réputé, `no-store`, jamais copié, dépublié si la génération échoue) puis `complete` ;
+  `CASAGUIDE_GUEST_PREVIEW` (0 = chemin d'avant) ; chaque fiche décrite, jugée, traduite
+  une fois ; couvert par `tests/test_guest_preview.py`.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

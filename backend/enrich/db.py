@@ -493,13 +493,38 @@ def apply_judge_verdict(conn, poi_id: str, status: str, judge_meta: dict) -> int
         return cur.rowcount
 
 
-def publish_property(conn, property_id: str) -> None:
+def publish_property(conn, property_id: str, guest_stage: str | None = None) -> None:
     """Publie un logement (`status='published'`) — auto-publication en fin de pipeline
-    pour un guide voyageur. `published_langs` est rempli séparément par la traduction."""
+    pour un guide voyageur. `published_langs` est rempli séparément par la traduction.
+    V2-102a : `guest_stage` ('preview' | 'complete') pose l'étape du guide voyageur."""
+    if guest_stage is None:
+        conn.execute(
+            "UPDATE properties SET status = 'published', updated_at = now() WHERE id = %s",
+            (property_id,),
+        )
+        return
     conn.execute(
-        "UPDATE properties SET status = 'published', updated_at = now() WHERE id = %s",
-        (property_id,),
-    )
+        "UPDATE properties SET status = 'published', guest_stage = %s, updated_at = now() "
+        "WHERE id = %s", (guest_stage, property_id))
+
+
+def unpublish_guest_preview(conn, property_id: str) -> int:
+    """V2-102a — un aperçu ne survit pas à un échec : la fiche encore à l'étape
+    `preview` est dépubliée (`draft`, étape remise à NULL). Sans effet sur un guide
+    complet ou jamais publié. Rend le nombre de fiches dépubliées (0 ou 1)."""
+    return conn.execute(
+        "UPDATE properties SET status = 'draft', guest_stage = NULL, updated_at = now() "
+        "WHERE id = %s AND guest_stage = 'preview'", (property_id,)).rowcount
+
+
+def load_pois_for_zone(conn, property_id: str) -> list[dict]:
+    """Toutes les fiches du guide, quel que soit leur statut, avec ce que lit
+    `judge.zone_hint` (catégorie, temps en voiture). V2-102a : seconde passe du juge —
+    à une première génération, c'est exactement l'ensemble que le juge d'avant voyait
+    (tout était encore `suggested`)."""
+    return conn.execute(
+        "SELECT category_code, drive_min FROM pois WHERE property_id = %s",
+        (property_id,)).fetchall()
 
 
 # ── Mémoire de secteur des picks éditoriaux « sorties » (V2-56c) ──────────────

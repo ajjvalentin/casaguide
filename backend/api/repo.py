@@ -27,7 +27,7 @@ _PROP_COLS = """
     contact_whatsapp, contact_email, contact_backup, tourism_license,
     default_checkin_time, default_checkout_time, care_rules, cover_media_id,
     auto_send_guide, guest_guide, anchor_kind, cloned_from, created_at, updated_at,
-    official_commune, official_commune_norm, place_label, area_fact_ids
+    official_commune, official_commune_norm, place_label, area_fact_ids, guest_stage
 """
 
 
@@ -542,10 +542,14 @@ def find_recent_guest_guide_near(conn, lat: float, lon: float,
     fiche propre de l'acheteur (`clone_guest_guide`). Chercher parmi les seuls guides
     générés garantit que l'âge qui compte est celui du contenu : une chaîne de copies
     ne prolonge jamais un contenu de plus de `days` jours. `country_code` (si fourni)
-    écarte un guide de l'autre côté d'une frontière (numéros d'urgence, faits de zone)."""
+    écarte un guide de l'autre côté d'une frontière (numéros d'urgence, faits de zone).
+
+    V2-102a : un APERÇU n'est jamais une source de copie — seuls les guides à l'étape
+    `complete` sont retenus."""
     return conn.execute(
         f"""SELECT {_PROP_COLS} FROM properties
             WHERE guest_guide AND NOT demo AND status = 'published' AND geom IS NOT NULL
+              AND guest_stage = 'complete'
               AND cloned_from IS NULL
               AND (%s::text IS NULL OR country_code = upper(%s::text))
               AND created_at > now() - make_interval(days => %s)
@@ -717,8 +721,9 @@ def clone_guest_guide(conn, source: dict, *, name: str, city: str,
             WHERE p.id = %s AND s.id = %s""",
         (json.dumps(ids) if ids else None, new_id, src_id))
 
-    conn.execute("UPDATE properties SET status = 'published', updated_at = now() "
-                 "WHERE id = %s", (new_id,))
+    # V2-102a : la source est un guide complet (jamais un aperçu) → la copie aussi.
+    conn.execute("UPDATE properties SET status = 'published', guest_stage = 'complete', "
+                 "updated_at = now() WHERE id = %s", (new_id,))
     trace = {"cloned_from": src_id, "source_created_at": str(source.get("created_at")),
              "pois": n_pois, "poi_translations": n_poi_tr, "sections": n_secs,
              "section_translations": n_sec_tr, "area_facts": n_facts,
@@ -858,11 +863,75 @@ def lock_guest_order_for_generation(conn, order_id: str) -> bool:
     """Verrou d'idempotence de la GÉNÉRATION : passe `paid`/`failed` → `generating`
     de façon atomique. Renvoie True si CE processus a pris le verrou (à lui de
     générer), False sinon (déjà en cours/faite ailleurs). Belt & suspenders avec
-    l'idempotence `stripe_events`."""
-    return conn.execute(
+    l'idempotence `stripe_events`.
+
+    V2-102a : une relance (reprise, chien de garde) génère une NOUVELLE fiche ; l'aperçu
+    éventuellement laissé par la génération précédente est dépublié ici, dans la même
+    transaction (un aperçu ne survit pas à la génération qui l'a produit)."""
+    row = conn.execute(
         "UPDATE guest_guide_orders SET status='generating', updated_at=now() "
-        "WHERE id=%s AND status IN ('paid','failed') RETURNING id",
-        (order_id,)).fetchone() is not None
+        "WHERE id=%s AND status IN ('paid','failed') RETURNING property_id",
+        (order_id,)).fetchone()
+    if row is None:
+        return False
+    _unpublish_order_preview(conn, row["property_id"])
+    return True
+
+
+def _unpublish_order_preview(conn, property_id) -> int:
+    """V2-102a : dépublie la fiche d'une commande si elle est encore à l'étape `preview`
+    (sans effet sur un guide complet, jamais publié, ou une commande sans fiche)."""
+    if property_id is None:
+        return 0
+    return conn.execute(
+        "UPDATE properties SET status = 'draft', guest_stage = NULL, updated_at = now() "
+        "WHERE id = %s AND guest_guide AND guest_stage = 'preview'",
+        (property_id,)).rowcount
+
+
+def link_guest_order_property(conn, order_id: str, property_id: str) -> None:
+    """V2-102a : rattache à la commande EN COURS la fiche que sa génération vient de
+    créer — c'est ce qui permet d'exposer l'aperçu (`preview_url`) avant la fin. Le
+    `guide_token`, lui, n'est posé qu'à la livraison (`complete_guest_order`)."""
+    conn.execute(
+        "UPDATE guest_guide_orders SET property_id=%s, updated_at=now() "
+        "WHERE id=%s AND status='generating'", (property_id, order_id))
+
+
+def guest_order_preview(conn, property_id) -> dict | None:
+    """V2-102a : la fiche d'une commande en cours, si un aperçu en a été publié par sa
+    génération — `{guide_token, guest_stage}`. Publiée à l'étape `preview`, ou déjà
+    `complete` après un aperçu (le lien reste valable jusqu'à la livraison). None sinon
+    (aucun aperçu : chemin d'avant, interrupteur à 0)."""
+    if property_id is None:
+        return None
+    row = conn.execute(
+        """SELECT p.guide_token, p.guest_stage,
+                  (SELECT (j.steps -> 'preview' ->> 'applied')::boolean
+                     FROM enrichment_jobs j
+                    WHERE j.property_id = p.id AND j.trigger = 'guest'
+                    ORDER BY j.created_at DESC LIMIT 1) AS previewed
+             FROM properties p
+            WHERE p.id = %s AND p.guest_guide AND p.status = 'published'""",
+        (property_id,)).fetchone()
+    if row is None:
+        return None
+    if row["guest_stage"] == "preview" or row["previewed"]:
+        return {"guide_token": row["guide_token"], "guest_stage": row["guest_stage"]}
+    return None
+
+
+def guest_preview_pending(conn, property_id) -> dict:
+    """V2-102a : rubriques « en préparation » d'un guide à l'étape `preview`, telles que
+    la passe de l'aperçu les a journalisées (`steps.preview` du dernier job voyageur) :
+    `{"categories": [...], "facts": [...]}`."""
+    row = conn.execute(
+        """SELECT steps -> 'preview' AS pv FROM enrichment_jobs
+            WHERE property_id = %s AND trigger = 'guest'
+            ORDER BY created_at DESC LIMIT 1""", (property_id,)).fetchone()
+    pv = (row or {}).get("pv") or {}
+    return {"categories": list(pv.get("pending") or []),
+            "facts": list(pv.get("pending_facts") or [])}
 
 
 def touch_guest_order_generating(conn, order_id: str) -> None:
@@ -885,12 +954,17 @@ def reclaim_stuck_guest_orders(conn, older_than_s: int) -> list[dict]:
     même logique que `fail_orphan_running_jobs`). Ramenées à `paid`, ces commandes sont de
     nouveau éligibles au verrou `lock_guest_order_for_generation` (relance de la génération).
     N'effacent JAMAIS une commande `done`/`failed` (livrée ou déjà en reprise assistée)."""
-    return conn.execute(
+    rows = conn.execute(
         f"""UPDATE guest_guide_orders SET status='paid', updated_at=now()
              WHERE status IN ('paid', 'generating')
                AND updated_at < now() - make_interval(secs => %s)
             RETURNING {_GUEST_ORDER_COLS}""",
         (older_than_s,)).fetchall()
+    # V2-102a : la génération morte avait peut-être publié un aperçu — dépublié ici
+    # (la relance créera une nouvelle fiche).
+    for r in rows:
+        _unpublish_order_preview(conn, r["property_id"])
+    return rows
 
 
 def update_guest_order_point(conn, order_id: str, *, lat: float, lon: float,
@@ -916,9 +990,13 @@ def complete_guest_order(conn, order_id: str, *, property_id: str,
 
 
 def fail_guest_order(conn, order_id: str, error: str) -> None:
-    conn.execute(
+    """Commande en échec. V2-102a : un aperçu ne survit pas à un échec — la fiche encore
+    à l'étape `preview` est dépubliée dans la MÊME transaction."""
+    row = conn.execute(
         "UPDATE guest_guide_orders SET status='failed', error=%s, updated_at=now() "
-        "WHERE id=%s", (error[:500], order_id))
+        "WHERE id=%s RETURNING property_id", (error[:500], order_id)).fetchone()
+    if row is not None:
+        _unpublish_order_preview(conn, row["property_id"])
 
 
 def touch_guest_order_delivered(conn, order_id: str) -> None:
@@ -1705,7 +1783,10 @@ def get_published_property_by_token(conn, token: str) -> dict | None:
                   anchor_kind, geocode_accuracy,
                   -- V2-97 : libellé du lieu (titre du guide voyageur) et faits retenus
                   -- par SA génération (l'affichage les lit tels quels).
-                  place_label, area_fact_ids
+                  place_label, area_fact_ids,
+                  -- V2-102a : étape du guide voyageur (aperçu → no-store, rubriques
+                  -- « en préparation »).
+                  guest_stage
            FROM properties
            WHERE guide_token = %s AND status = 'published'""",
         (token,),
@@ -1725,7 +1806,8 @@ def get_published_property_by_id(conn, property_id: str) -> dict | None:
                   default_lang, published_langs, access_mode, guide_token, guest_guide,
                   contact_name, contact_phone, contact_whatsapp, contact_email,
                   contact_backup, tourism_license, cover_media_id,
-                  anchor_kind, geocode_accuracy, place_label, area_fact_ids
+                  anchor_kind, geocode_accuracy, place_label, area_fact_ids,
+                  guest_stage
            FROM properties
            WHERE id = %s AND status = 'published'""",
         (property_id,),

@@ -334,6 +334,39 @@ class Settings:
     harvest_reorder: bool = os.getenv("CASAGUIDE_HARVEST_REORDER", "1").strip().lower() in (
         "1", "true", "yes", "on")
 
+    # V2-102a — LIVRAISON EN DEUX TEMPS du guide voyageur. Pendant l'attente des adresses
+    # réputées (réordre V2-101 appliqué), le fil principal décrit, juge, traduit et publie
+    # un APERÇU (`properties.guest_stage='preview'`), puis le guide COMPLET à la fin du
+    # job. Éteint par défaut : à 0, chemin d'avant la mission à l'identique.
+    guest_preview: bool = os.getenv("CASAGUIDE_GUEST_PREVIEW", "0").strip().lower() in (
+        "1", "true", "yes", "on")
+    # Catégories admises dans l'aperçu. Vide (défaut) = toutes les catégories AVANCÉES par
+    # `harvest_order`. Une liste explicite est intersectée avec les catégories avancées
+    # (une catégorie retenue en seconde passe n'entre JAMAIS dans l'aperçu).
+    guest_preview_categories: tuple = tuple(
+        c.strip() for c in os.getenv("CASAGUIDE_GUEST_PREVIEW_CATEGORIES", "").split(",")
+        if c.strip())
+    # Catégories toujours écartées de l'aperçu (défaut : les marchés, complétés en 4e).
+    guest_preview_exclude: tuple = tuple(
+        c.strip() for c in os.getenv("CASAGUIDE_GUEST_PREVIEW_EXCLUDE", "market").split(",")
+        if c.strip())
+    # 1 (défaut) : écarter aussi toute catégorie qu'une collecte encore à venir doit
+    # compléter (4d baby-sitting, 4e marchés, 4g commerces de village, 4h estancos et
+    # boutiques de tabac). 0 : elles entrent dans l'aperçu et restent « en préparation ».
+    guest_preview_exclude_later: bool = os.getenv(
+        "CASAGUIDE_GUEST_PREVIEW_EXCLUDE_LATER", "1").strip().lower() in (
+        "1", "true", "yes", "on")
+    # Traduire les fiches de l'aperçu avant de le publier (reportée à la fin si l'appel
+    # réputé est déjà fini à ce moment-là).
+    guest_preview_translate: bool = os.getenv(
+        "CASAGUIDE_GUEST_PREVIEW_TRANSLATE", "1").strip().lower() in (
+        "1", "true", "yes", "on")
+    # Consommer les faits réglementaires (4a : urgences, tri, bruit) AVANT l'aperçu, pour
+    # qu'il les affiche. 0 : 4a reste à sa place et l'aperçu sort sans eux.
+    guest_preview_area_facts: bool = os.getenv(
+        "CASAGUIDE_GUEST_PREVIEW_AREA_FACTS", "1").strip().lower() in (
+        "1", "true", "yes", "on")
+
     # Offre « Guide Voyageur » (V2-54) — anti-abus & cache. Une même adresse (point
     # géocodé à moins de `guest_cache_radius_m`) demandée à nouveau dans la fenêtre
     # `guest_cache_max_age_days` resert le guide existant (marge pure). Limites de

@@ -40,6 +40,8 @@ EXPECTED = {
     "poi_reviews_resolved_by_check", "poi_reviews_judge_verdict_check",
     # V2-96b (migration 048) : ancrage du guide voyageur, sur la fiche et la commande.
     "properties_anchor_kind_check", "guest_guide_orders_anchor_kind_check",
+    # V2-102a (migration 054) : étape d'un guide voyageur.
+    "properties_guest_stage_check",
 }
 # Contraintes CHECK de ces tables qui ne sont PAS des listes (bornes numériques).
 NOT_LISTS = {"pois_weekday_check", "poi_reviews_judge_confidence_check"}
@@ -367,3 +369,57 @@ def test_053_pick_translations_replays_three_times_without_change(scratch_db):
         conn.execute("DELETE FROM editorial_picks WHERE id = %s", (pick,))
         assert conn.execute("SELECT count(*) FROM editorial_pick_translations"
                             ).fetchone()[0] == 0
+
+
+def test_054_guest_stage_replays_three_times_without_change(scratch_db):
+    """V2-102a (migration 054) : colonne présente sur une base neuve (schema.sql), rejeu
+    complet sans erreur ; un guide voyageur PUBLIÉ antérieur devient `complete`, un guide
+    de logement, un brouillon voyageur et un aperçu en cours restent tels quels ; 054
+    rejouée TROIS fois → mêmes valeurs, même contrainte."""
+    for f in (ROOT / "db" / "schema.sql", ROOT / "db" / "seed.sql"):
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    with psycopg.connect(scratch_db) as conn:
+        owner = conn.execute("INSERT INTO owners (email, full_name) VALUES "
+                             "('g@test.local', 'G') RETURNING id").fetchone()[0]
+
+        def prop(guest, status):
+            return conn.execute(
+                "INSERT INTO properties (owner_id, name, address_line1, city, "
+                "country_code, guest_guide, status) VALUES (%s, 'P', 'Calle 1', "
+                "'Orihuela', 'ES', %s, %s) RETURNING id", (owner, guest, status)
+            ).fetchone()[0]
+        published_guest = prop(True, "published")
+        draft_guest = prop(True, "draft")
+        owner_guide = prop(False, "published")
+        conn.commit()
+    for f in MIGRATIONS:
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    with psycopg.connect(scratch_db) as conn:
+        in_flight = conn.execute(
+            "INSERT INTO properties (owner_id, name, address_line1, city, country_code,"
+            " guest_guide, status, guest_stage) VALUES (%s, 'P', 'Calle 1', 'Orihuela', "
+            "'ES', TRUE, 'published', 'preview') RETURNING id", (owner,)).fetchone()[0]
+        conn.commit()
+    mig = ROOT / "db" / "migrations" / "054_guest_stage.sql"
+
+    def snapshot():
+        with psycopg.connect(scratch_db) as conn:
+            return (
+                {str(r[0]): r[1] for r in conn.execute(
+                    "SELECT id, guest_stage FROM properties")},
+                conn.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
+                             " WHERE conname = 'properties_guest_stage_check'").fetchall())
+
+    first = snapshot()
+    assert first[0] == {str(published_guest): "complete", str(draft_guest): None,
+                        str(owner_guide): None, str(in_flight): "preview"}
+    assert len(first[1]) == 1
+    for _ in range(3):
+        r = _psql(scratch_db, mig)
+        assert r.returncode == 0, r.stderr[-800:]
+        assert snapshot() == first
+    with psycopg.connect(scratch_db) as conn, pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute("UPDATE properties SET guest_stage = 'partial' WHERE id = %s",
+                     (in_flight,))

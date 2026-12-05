@@ -105,6 +105,9 @@ CREATE TABLE properties (
     -- Faits de secteur retenus par la génération ({fact_type: area_facts.id}) : le
     -- guide affiche EXACTEMENT ceux-là (NULL = fiche antérieure, lecture par nom).
     area_fact_ids         JSONB,
+    -- Étape d'un guide voyageur publié (V2-102a, migration 054) : 'preview' = aperçu
+    -- publié pendant la génération, 'complete' = guide complet ; NULL sinon.
+    guest_stage           TEXT CHECK (guest_stage IN ('preview', 'complete')),
     -- Publication
     guide_token      TEXT NOT NULL UNIQUE
                      DEFAULT encode(gen_random_bytes(16), 'hex'), -- lien secret 128 bits

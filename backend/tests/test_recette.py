@@ -62,7 +62,8 @@ def db():
 
 
 def _seed(dsn: str, *, judge_failed: int = 0, refresh_failed: int = 0,
-          web_ahead: bool = False, web_ahead_extra: dict | None = None) -> None:
+          web_ahead: bool = False, web_ahead_extra: dict | None = None,
+          preview: dict | None = None) -> None:
     guest = uuid.uuid4()
     steps = {
         "timing": {"total_s": 412.5},
@@ -80,6 +81,8 @@ def _seed(dsn: str, *, judge_failed: int = 0, refresh_failed: int = 0,
         steps["web_ahead"] = {"parallel": 4, "launched": ["reputed_sorties", "activities"],
                               "waited_s": 31.6, "unconsumed": [], "duration_s": 0.3}
         steps["web_ahead"].update(web_ahead_extra or {})
+    if preview is not None:    # V2-102a : livraison en deux temps
+        steps["preview"] = preview
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute("INSERT INTO enrichment_jobs VALUES (%s, %s, 'guest', 'done', %s, NULL,"
                   " now() - interval '2 hours', now() - interval '1 hour')",
@@ -599,3 +602,34 @@ def test_guest_generation_without_web_ahead_is_unchanged(world):
     _seed(world.db)
     text, _alerts = world.report()
     assert "collectes web" not in text and "collecte (appel" not in text
+
+
+def test_guest_generation_shows_preview_then_complete(world):
+    """V2-102a : « aperçu à X s, complet à Y s », et le nombre de fiches de chacun."""
+    _seed(world.db, preview={"applied": True, "at_s": 96.4, "approved": 58,
+                             "pending": ["restaurant", "bar", "cafe", "market"],
+                             "complete_at_s": 181.2, "complete_approved": 121})
+    text, alerts = world.report()
+    assert ("aperçu à 96 s (58 fiche(s), 4 catégorie(s) en préparation), complet à "
+            "181 s (121 fiche(s))") in text
+    assert not any("aperçu" in a for a in alerts)
+
+
+def test_guest_generation_preview_not_applied_and_deferred_translation(world):
+    _seed(world.db, preview={"applied": False,
+                             "reason": "réordre de la moisson non appliqué (fiches "
+                                       "existantes)"})
+    text, _alerts = world.report()
+    assert "aperçu : non (réordre de la moisson non appliqué (fiches existantes))" in text
+    _seed(world.db, preview={"applied": True, "at_s": 80, "approved": 40, "pending": [],
+                             "translate_deferred": "appel réputé déjà fini — reportée "
+                                                   "à la fin"})
+    text, alerts = world.report()
+    assert "traduction de l'aperçu : appel réputé déjà fini" in text
+    assert any("instant du guide complet absent" in a for a in alerts)
+
+
+def test_guest_generation_without_preview_is_unchanged(world):
+    _seed(world.db)
+    text, _alerts = world.report()
+    assert "aperçu" not in text

@@ -1669,21 +1669,24 @@ def _overture_source_note(trace: dict | None) -> str:
     return f"lecture S3 (release {trace.get('release')})"
 
 
-def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
-                             summary: dict, use_claude: bool) -> None:
-    """Offre « Guide Voyageur » (V2-54) : arbitre AUTOMATIQUEMENT les POI moissonnés
-    puis publie la fiche. Chaque POI `suggested` est jugé (juge IA V2-45) ; un `reject`
-    à confiance ≥ `judge_reject_threshold` est écarté (statut 'rejected', motif tracé
-    dans `completion_meta._judge`), tout le reste est `approved` (pas de triage humain
-    sur cette offre). ROBUSTE : un échec du juge approuve tout (le doute garde, rien de
-    détruit) et la fiche est publiée quand même — un guide FR utile vaut mieux qu'un
-    échec. Idempotent (n'agit que sur les 'suggested')."""
+def _judge_guest_pois(conn, prop: dict, ai, job_id: str, summary: dict,
+                      use_claude: bool, pois: list[dict], *,
+                      zone_type: str | None = None) -> dict:
+    """Arbitre AUTOMATIQUEMENT les fiches `pois` (encore `suggested`) d'un guide voyageur
+    (V2-54) : chaque fiche est jugée (juge IA V2-45) ; un `reject` à confiance ≥
+    `judge_reject_threshold` est écarté (statut 'rejected', motif tracé dans
+    `completion_meta._judge`), tout le reste est `approved`. ROBUSTE : un échec du juge
+    approuve les fiches restées `suggested` PARMI `pois` (le doute garde, rien de
+    détruit). Rend le compte rendu de la passe (journal, sans l'écrire).
+
+    V2-102a : appelée une fois (chemin d'avant) ou deux (aperçu puis fin) ; `zone_type` =
+    signal rural/urbain calculé par l'appelant (sinon sur `pois`, comme avant)."""
     property_id = prop["id"]
-    pois = db.load_pois_for_judge(conn, property_id)
     threshold = settings.judge_reject_threshold
     approved = rejected = 0
     judge_cost = 0.0
     ok = True
+    ids = {p["id"] for p in pois}
 
     def _approve_all(remaining: list[dict], reason: str) -> int:
         n = 0
@@ -1707,7 +1710,7 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
             verdicts, attempts = judge.judge_pois(
                 {**prop, "city": _label(prop)}, pois, ask,
                 batch_size=settings.judge_batch_size, limit=parallel.cap(),
-                stats=jstats)
+                stats=jstats, zone_type=zone_type)
             # V2-97b : un lot en échec ne fait plus tomber le juge — ses fiches ont
             # reçu le verdict par défaut (keep, confiance 0) après le rattrapage.
             verdicts, defaulted = judge.finalize_verdicts(pois, verdicts)
@@ -1733,15 +1736,15 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
             summary["cost_cts"] += c
             judge_cost += c
             ok = False
-            # Approve-all sur ce qui reste `suggested` : rien de détruit.
-            approved += _approve_all(db.load_pois_for_judge(conn, property_id),
-                                     "juge indisponible → approuvé par défaut")
+            # Approve-all sur ce qui reste `suggested` (parmi les fiches de la passe) :
+            # rien de détruit.
+            approved += _approve_all(
+                [p for p in db.load_pois_for_judge(conn, property_id) if p["id"] in ids],
+                "juge indisponible → approuvé par défaut")
     elif pois:
         # Chemin sans IA (--no-claude) : approuver tout, publier (guide FR minimal).
         approved += _approve_all(pois, "juge non exécuté (sans IA)")
 
-    summary["judge_approved"] = approved
-    summary["judge_rejected"] = rejected
     # V2-97b : ce qui s'est passé, dans `steps` ET dans le résumé.
     jrun = {"batches": jstats.get("batches", 0),
             "retry_batches": jstats.get("retry_batches", 0),
@@ -1749,17 +1752,94 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
             "approved_by_default": len(defaulted),
             "calls": jstats.get("calls", 0), "attempts": jstats.get("attempts", 0),
             "parallel": jstats.get("parallel", parallel.cap())}
+    step = {"ok": ok, "judged": len(pois), "approved": approved,
+            "rejected": rejected, "threshold": threshold,
+            "cost_cts": round(judge_cost, 2), **jrun}
+    return {"step": step, "run": jrun, "cost": judge_cost, "ids": ids}
+
+
+# Champs repris tels quels (jamais additionnés) quand deux passes se cumulent (V2-102a).
+_PASS_KEEP = frozenset({"threshold", "parallel"})
+
+
+def _sum_passes(a: dict, b: dict) -> dict:
+    """Totaux de deux passes d'une même étape (V2-102a) : nombres additionnés, booléens
+    en ET, dictionnaires cumulés récursivement ; `threshold`/`parallel` et toute autre
+    valeur : celle de la seconde passe. PURE."""
+    out: dict = {}
+    for k in list(a) + [k for k in b if k not in a]:
+        if k not in b:
+            out[k] = a[k]
+            continue
+        if k not in a:
+            out[k] = b[k]
+            continue
+        x, y = a[k], b[k]
+        if k in _PASS_KEEP:
+            out[k] = y
+        elif isinstance(x, bool) and isinstance(y, bool):
+            out[k] = x and y
+        elif isinstance(x, (int, float)) and isinstance(y, (int, float)) \
+                and not isinstance(x, bool) and not isinstance(y, bool):
+            out[k] = round(x + y, 4) if isinstance(x, float) or isinstance(y, float) \
+                else x + y
+        elif isinstance(x, dict) and isinstance(y, dict):
+            out[k] = _sum_passes(x, y)
+        else:
+            out[k] = y
+    return out
+
+
+def _two_passes(step1: dict, cost1: float, step2: dict, cost2: float) -> dict:
+    """Journal d'une étape faite en deux passes (V2-102a) : totaux (coût arrondi sur la
+    somme exacte) + `passes.preview` / `passes.complete`."""
+    total = _sum_passes(step1, step2)
+    total["cost_cts"] = round(cost1 + cost2, 2)
+    total["passes"] = {"preview": step1, "complete": step2}
+    return total
+
+
+def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
+                             summary: dict, use_claude: bool, *,
+                             first: dict | None = None) -> None:
+    """Offre « Guide Voyageur » (V2-54) : arbitre AUTOMATIQUEMENT les POI encore
+    `suggested` (`_judge_guest_pois`) puis publie la fiche — un guide FR utile vaut
+    mieux qu'un échec. Idempotent (n'agit que sur les 'suggested').
+
+    V2-102a : la fiche est publiée à l'étape `complete`. `first` = compte rendu de la
+    passe de l'aperçu : alors le signal rural/urbain est RECALCULÉ sur toutes les fiches
+    du guide (passe 1 + passe 2, fiches tardives comprises — l'ensemble que le juge
+    d'avant voyait) et le journal porte les deux passes et leurs totaux."""
+    property_id = prop["id"]
+    pois = db.load_pois_for_judge(conn, property_id)
+    zone = (judge.zone_hint(db.load_pois_for_zone(conn, property_id))
+            if first is not None else None)
+    r = _judge_guest_pois(conn, prop, ai, job_id, summary, use_claude, pois,
+                          zone_type=zone)
+    if first is None:
+        step, jrun = r["step"], r["run"]
+    else:
+        step = _two_passes(first["step"], first["cost"], r["step"], r["cost"])
+        jrun = {k: step[k] for k in r["run"]}
+    approved, rejected = step["approved"], step["rejected"]
+    summary["judge_approved"] = approved
+    summary["judge_rejected"] = rejected
     summary["judge"] = jrun
-    db.job_step(conn, job_id, "judge",
-                {"ok": ok, "judged": len(pois), "approved": approved,
-                 "rejected": rejected, "threshold": threshold,
-                 "cost_cts": round(judge_cost, 2), **jrun})
-    db.publish_property(conn, property_id)
+    db.job_step(conn, job_id, "judge", step)
+    db.publish_property(conn, property_id, "complete")
+    if first is not None:
+        # V2-102a (recette) : instant et contenu du guide COMPLET, à côté de l'aperçu.
+        clk = steptime.current()
+        db.job_step_merge(conn, job_id, "preview", {
+            "complete_at_s": (round(steptime._now() - clk.t0, 2)
+                              if clk is not None else None),
+            "complete_approved": approved})
     conn.commit()
     _progress(f"  ✓ juge : {approved} approuvé(s), {rejected} rejeté(s) "
-              f"(seuil {threshold}) — {judge_cost:.2f} ct ; {jrun['calls']} appel(s), "
-              f"{jrun['parallel']} en parallèle, {jrun['failed_batches']} lot(s) en "
-              f"échec, {jrun['approved_by_default']} par défaut ; guide publié")
+              f"(seuil {step['threshold']}) — {step['cost_cts']:.2f} ct ; "
+              f"{jrun['calls']} appel(s), {jrun['parallel']} en parallèle, "
+              f"{jrun['failed_batches']} lot(s) en échec, {jrun['approved_by_default']} "
+              f"par défaut ; guide publié")
 
 
 # ── V2-100 : collectes web ANTICIPÉES (`enrich/web_ahead.py`) ──────────────────
@@ -2050,6 +2130,284 @@ def _restore_key_order(d: dict, before: list, created: list[list]) -> None:
     d.update(items)
 
 
+# ── V2-102a : livraison en deux temps du guide voyageur ───────────────────────
+#
+# Pendant l'attente des adresses réputées (réordre V2-101 appliqué), le fil principal
+# prépare un APERÇU : il consomme les faits réglementaires (4a), décrit, juge et traduit
+# les fiches des catégories avancées déjà moissonnées, puis publie la fiche à l'étape
+# `preview`. Le traitement reprend ensuite son cours ; à la fin, les fiches restantes
+# sont décrites, jugées (signal rural/urbain recalculé sur TOUTES les fiches du guide) et
+# la fiche passe à l'étape `complete`. Chaque fiche est décrite, jugée et traduite UNE
+# fois. Interrupteur `CASAGUIDE_GUEST_PREVIEW` (0 par défaut : chemin d'avant).
+
+
+def _preview_wanted(prop: dict, use_claude: bool, ai, reorder_note: dict | None
+                    ) -> dict | None:
+    """None si l'aperçu doit être préparé ; sinon le journal de son absence — `{}` (rien
+    à journaliser : pas un guide voyageur, interrupteur à 0) ou `{applied: False,
+    reason}`."""
+    if not prop.get("guest_guide") or not settings.guest_preview:
+        return {}
+    if not use_claude or ai is None:
+        return {"applied": False, "reason": "sans IA"}
+    if not (reorder_note or {}).get("applied"):
+        why = (reorder_note or {}).get("reason") or "aucun appel réputé en attente"
+        return {"applied": False, "reason": f"réordre de la moisson non appliqué ({why})"}
+    return None
+
+
+def _later_completed(prop: dict, wanted_codes: set, harvested: list[dict],
+                     origin: tuple, dense: bool) -> dict[str, str]:
+    """Catégories qu'une étape POSTÉRIEURE à l'aperçu peut encore compléter, avec
+    l'étape : 4d baby-sitting, 4e marchés, 4g commerces de village (catégories vides à
+    proximité, plancher vital), 4h estancos, boutiques de tabac, chicha. Même calcul
+    que ces étapes, sur ce que la passe anticipée a moissonné (une catégorie encore à
+    moissonner est de toute façon hors de l'aperçu)."""
+    out: dict[str, str] = {}
+    if prop.get("lat") is not None:
+        out["babysitter"] = "4d baby-sitting"
+    out["market"] = "4e marchés"
+    void = set(_void_essentials(harvested, wanted_codes, origin,
+                                settings.local_commerce_proximity_m,
+                                prop.get("country_code")))
+    void |= set(_vital_void(harvested, wanted_codes, dense))
+    for c in sorted(void):
+        out.setdefault(c, "4g commerces de village")
+    cc = (prop.get("country_code") or "").upper()
+    if "tobacco" in wanted_codes and cc in claude_enrich.TOBACCO_LICENSED_COUNTRIES:
+        out.setdefault("tobacco", "4h estancos")
+    if "tobacco_shop" in wanted_codes \
+            and not any(h.get("category") == "tobacco_shop" for h in harvested):
+        out.setdefault("tobacco_shop", "4h boutiques de tabac")
+    if "bar" in wanted_codes and settings.shisha_enabled:
+        out.setdefault("shisha", "4h chicha")
+    return out
+
+
+def guest_preview_plan(prop: dict, wanted_codes: list[str], reorder_note: dict,
+                       harvested: list[dict], origin: tuple, dense: bool) -> dict:
+    """Contenu de l'aperçu (PURE hors réglages) : `categories` admises (avancées par
+    `harvest_order`, restreintes par `guest_preview_categories` si posé, moins
+    `guest_preview_exclude`, moins les catégories complétées plus tard si
+    `guest_preview_exclude_later`) ; `pending` = catégories « en préparation » (toute
+    catégorie demandée hors de l'aperçu, et toute catégorie qu'une étape à venir doit
+    compléter, même si elle montre déjà des fiches) ; `pending_facts` = faits de
+    secteur pas encore disponibles ; `later` = {catégorie: étape qui la complète}."""
+    advanced = [c for c in wanted_codes if c in set(reorder_note.get("advanced") or [])]
+    if settings.guest_preview_categories:
+        advanced = [c for c in advanced if c in settings.guest_preview_categories]
+    later = _later_completed(prop, set(wanted_codes), harvested, origin, dense)
+    excluded = set(settings.guest_preview_exclude)
+    cats = [c for c in advanced if c not in excluded
+            and not (settings.guest_preview_exclude_later and c in later)]
+    pending = sorted((set(wanted_codes) - set(cats)) | set(later))
+    facts = [claude_enrich.FOOD_DELIVERY_FACT_TYPE, claude_enrich.MARKET_FACT_TYPE,
+             claude_enrich.ACTIVITIES_FACT_TYPE]
+    if not settings.guest_preview_area_facts:
+        facts = list(sector.REGULATORY_FACT_TYPES) + facts
+    return {"categories": cats, "pending": pending, "pending_facts": facts,
+            "later": later}
+
+
+def _preview_translate(property_id: str, ai) -> dict:
+    """Traduction des fiches de l'aperçu : la même fonction que la fin
+    (`translate.run`, qui ne traite que le manquant/périmé — la fin ne retraduit donc
+    pas ce qui l'a été ici). Son propre job `translate`."""
+    from . import translate          # import différé : module lourd, hors chemin d'avant
+    return translate.run(property_id, anthropic_client=ai)
+
+
+def _guest_preview_pass(conn, prop: dict, property_id: str, ai, job_id: str,
+                        summary: dict, *, wanted: list[dict], reorder_note: dict,
+                        parts: dict, harvest: dict, origin: tuple,
+                        refresh_sector: bool, translate_preview: bool) -> dict:
+    """Passe 1 (aperçu), dans le fil principal, pendant l'attente des adresses réputées.
+    Rend l'état que la fin consomme : `area_facts` (4a déjà fait), `described`
+    (identités des fiches décrites), `describe` (journal, coût), `judge` (compte rendu),
+    `ids` (fiches jugées), `published`."""
+    clk = steptime.current()
+    t0 = steptime._now()
+    codes = [c["code"] for c in wanted]
+    harvested = [h for c in codes if c in parts for h in parts[c][1]]
+    plan = guest_preview_plan(prop, codes, reorder_note, harvested, origin,
+                              bool(harvest.get("dense")))
+    cats = set(plan["categories"])
+    note = {"categories": plan["categories"], "pending": plan["pending"],
+            "pending_facts": plan["pending_facts"]}
+    if not cats:
+        db.job_step(conn, job_id, "preview",
+                    {"applied": False, "reason": "aucune catégorie admise", **note})
+        conn.commit()
+        return {"applied": False}
+    _progress("  ▶ aperçu : " + ", ".join(plan["categories"]))
+    state: dict = {"applied": True}
+
+    # 1. Faits réglementaires (4a) : le même appel (anticipé, même clé) et la même
+    # décision de mémoire qu'à leur place — consommés plus tôt seulement.
+    if settings.guest_preview_area_facts:
+        with steptime.phase("area_facts"):
+            _area_facts_step(conn, prop, property_id, job_id, summary, ai)
+        state["area_facts"] = True
+
+    # 2. Descriptions des fiches éditoriales de l'aperçu (même fonction que 4b ; liste
+    # dans l'ordre de `wanted`, sous-suite exacte de la liste d'avant).
+    editorial = [p for c in codes if c in cats and c in parts for p in parts[c][0]]
+    described = 0
+    if editorial:
+        with steptime.phase("describe_pois"):
+            d_step, d_cost = _describe_step(conn, prop, property_id, ai, job_id, summary,
+                                            editorial, refresh_sector)
+        state["describe"] = (d_step, d_cost)
+        state["described"] = {id(p) for p in editorial}
+        described = int(d_step.get("described") or 0)
+        db.job_step(conn, job_id, "describe_pois",
+                    {**d_step, "passes": {"preview": d_step}})
+    conn.commit()
+
+    # 3. Juge : signal rural/urbain calculé sur TOUTES les fiches connues maintenant
+    # (catégories écartées de l'aperçu comprises), fiches de l'aperçu seules jugées.
+    known = db.load_pois_for_judge(conn, property_id)
+    zone = judge.zone_hint(known)
+    pois = [p for p in known if p["category_code"] in cats]
+    with steptime.phase("judge"):
+        r = _judge_guest_pois(conn, prop, ai, job_id, summary, True, pois,
+                              zone_type=zone)
+    state["judge"] = r
+    state["ids"] = set(r["ids"])
+    db.job_step(conn, job_id, "judge", {**r["step"], "passes": {"preview": r["step"]}})
+    conn.commit()
+
+    # 4. Traduction (reportée à la fin si l'appel réputé a déjà rendu : elle retarderait
+    # le guide complet).
+    tr: dict = {}
+    ahead = prop.get("_web_ahead")
+    if not translate_preview:
+        tr["translate_deferred"] = "traduction confiée à la fin par l'appelant"
+    elif not settings.guest_preview_translate:
+        tr["translate_deferred"] = "réglage CASAGUIDE_GUEST_PREVIEW_TRANSLATE=0"
+    elif ahead is not None and ahead.finished(REPUTED_FACT_TYPE):
+        tr["translate_deferred"] = "appel réputé déjà fini — reportée à la fin"
+        _progress("  ⚠ aperçu : traduction reportée à la fin (appel réputé déjà fini)")
+    else:
+        try:
+            with steptime.phase("preview_translate"):
+                res = _preview_translate(property_id, ai)
+            tr["translated"] = int(res.get("translated") or 0)
+            if res.get("job_id"):
+                tr["translate_job_id"] = str(res["job_id"])
+        except Exception as exc:  # noqa: BLE001 — la fin retraduira le manquant
+            log.warning("Traduction de l'aperçu (%s) en échec : %s", property_id, exc)
+            tr["translate_error"] = overpass._short(f"{type(exc).__name__}: {exc}")
+
+    # 5. Publication : faits disponibles maintenant, étape `preview`.
+    mem = prop.get("_mem")
+    if mem is not None and mem.used:
+        db.save_property_fact_ids(conn, property_id, mem.used)
+    db.publish_property(conn, property_id, "preview")
+    state["published"] = True
+    jstep = r["step"]
+    at_s = round(steptime._now() - clk.t0, 2) if clk is not None else None
+    db.job_step(conn, job_id, "preview", {
+        "applied": True, "at_s": at_s, **note,
+        **({"later": plan["later"]} if plan["later"] else {}),
+        "described": described, "judged": jstep["judged"],
+        "approved": jstep["approved"], "rejected": jstep["rejected"],
+        "translated": tr.get("translated", 0),
+        **{k: v for k, v in tr.items() if k != "translated"},
+        "area_fact_ids": sorted((mem.used if mem is not None else {}).keys()),
+        "duration_s": round(steptime._now() - t0, 2)})
+    conn.commit()
+    _progress(f"  ✓ aperçu publié à {at_s} s : {jstep['approved']} fiche(s), "
+              f"{len(plan['pending'])} catégorie(s) en préparation")
+    return state
+
+
+def _area_facts_step(conn, prop: dict, property_id: str, job_id: str, summary: dict,
+                     ai) -> None:
+    """4a. Faits RÉGLEMENTAIRES (urgences, tri, bruit) — V2-97 : clé = pays + COMMUNE
+    OFFICIELLE du point, quelle que soit la saisie. Règle de fraîcheur inchangée : les
+    trois présents et de moins de 180 jours. Non best-effort (fondation du guide).
+    V2-102a : extraite telle quelle pour être consommée avant l'aperçu."""
+    mem = prop["_mem"]
+    reg_ages = [mem.get(conn, ft)[1] for ft in sector.REGULATORY_FACT_TYPES]
+    reg_note = mem.note(sector.REGULATORY_FACT_TYPES[0])
+    if any(a is None or a > _REGULATORY_MAX_AGE_DAYS for a in reg_ages):
+        why = "absent" if all(a is None for a in reg_ages) else "stale"
+        facts, meta = _web_call(prop, "area_facts",
+                                claude_enrich.fetch_area_facts,
+                                _commune_label(prop), prop["country_code"], ai)
+        mem.put_many(conn, facts, settings.anthropic_model)
+        db.record_cost(conn, property_id, job_id, "anthropic",
+                       "area_facts", meta["units"], meta["cost_cts"])
+        summary["cost_cts"] += meta["cost_cts"]
+        db.job_step(conn, job_id, "area_facts",
+                    {"ok": True, "source": "fresh", "why": why,
+                     "cost_cts": round(meta["cost_cts"], 2), **reg_note})
+        _progress(f"  ✓ données locales (urgences/tri/bruit) — "
+                  f"{meta['cost_cts']:.2f} ct")
+    else:
+        db.job_step(conn, job_id, "area_facts",
+                    {"ok": True, "source": "memory",
+                     "age_days": max(reg_ages), **reg_note})
+    summary["area_facts"] = True
+    conn.commit()
+
+
+def _describe_step(conn, prop: dict, property_id: str, ai, job_id: str, summary: dict,
+                   pois: list[dict], refresh_sector: bool) -> tuple[dict, float]:
+    """4b. Descriptions courtes des POI éditoriaux — BEST-EFFORT (V2-37 1bis) : une
+    réponse non parsable ne tue plus le JOB (Ardon 16/08). SAVEPOINT comme 4c/4d :
+    l'échec est journalisé (compteur + raison), le coût des essais est comptabilisé, et
+    le pipeline continue. V2-102a : extraite telle quelle (appelée une fois, ou deux :
+    aperçu puis fin) ; rend le journal écrit et le coût exact de l'appel."""
+    try:
+        with conn.transaction():
+            # V2-99b : mémoire par lieu (chemin voyageur seul) — les
+            # lieux repris ne sont pas redemandés ; la SORTIE de l'appel
+            # est mémorisée (vides compris). Hors voyageur : inchangé.
+            n_desc, meta, pm = place_memory.describe(
+                conn, prop, pois,
+                lambda lst: claude_enrich.describe_pois(
+                    lst, _label(prop), prop["country_code"], ai),
+                refresh=refresh_sector)
+            # V2-102a (décision 5/12) : catégories dans l'ordre de la liste, jamais
+            # celui d'un ensemble (graine tirée au démarrage) — un lieu partagé entre
+            # deux catégories décrites gardait le trajet d'une catégorie tirée au sort.
+            for code in dict.fromkeys(p["category"] for p in pois):
+                db.upsert_pois(conn, property_id, code,
+                               [p for p in pois
+                                if p["category"] == code],
+                               country_code=prop.get("country_code"))
+            if meta.get("attempts") or pm is None:
+                db.record_costs(conn, property_id, job_id, "anthropic",
+                                "describe_pois", meta["attempts"])
+            summary["cost_cts"] += meta["cost_cts"]
+            step = {"ok": True, "described": n_desc,
+                    "cost_cts": round(meta["cost_cts"], 2),
+                    **({} if pm is None else {"place_memory": pm})}
+            db.job_step(conn, job_id, "describe_pois", step)
+        _progress(f"  ✓ descriptions : {n_desc} POI — "
+                  f"{meta['cost_cts']:.2f} ct"
+                  + ("" if pm is None else
+                     f" (mémoire : {pm['reused'] + pm['reused_empty']} "
+                     f"repris, {pm['asked']} demandés)"))
+        return step, meta["cost_cts"]
+    except Exception as de_exc:  # noqa: BLE001 — best-effort
+        log.warning("Descriptions (%s) non résolues : %s",
+                    prop["city"], de_exc)
+        c = _record_failed_call_cost(conn, property_id, job_id,
+                                     "describe_pois", de_exc)
+        summary["cost_cts"] += c
+        step = {"ok": False, "described": 0,
+                "error": overpass._short(str(de_exc)),
+                "cost_cts": round(c, 2)}
+        db.job_step(conn, job_id, "describe_pois", step)
+        conn.commit()
+        _progress(f"  ⚠ descriptions non résolues : "
+                  f"{overpass._short(str(de_exc))} ({c:.2f} ct)")
+        return step, c
+
+
 def _nominatim_job_cache(fn):
     """V2-79b : un job = un cache des requêtes Nominatim identiques (le centroïde d'une
     commune ne change pas pendant un run — il était redemandé une fois PAR pick)."""
@@ -2068,11 +2426,14 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
         http_client: httpx.Client | None = None,
         anthropic_client: anthropic.Anthropic | None = None,
         overture_fetch: Callable[[float, float, int], list[dict]] | None = None,
-        refresh_sector: bool = False) -> dict:
+        refresh_sector: bool = False, translate_preview: bool = False) -> dict:
     """Exécute le pipeline pour un logement. Retourne un résumé.
 
     Si `job_id` est fourni (job 'pending' pré-créé par l'API pour renvoyer un
     identifiant immédiat), il est réutilisé ; sinon un nouveau job est créé.
+
+    V2-102a : `translate_preview` — l'appelant traduira le guide à la fin (orchestrateur
+    du guide voyageur) ; l'aperçu peut alors être traduit avant sa publication.
     """
     summary: dict = {"pois": 0, "categories": {}, "area_facts": False,
                      "cost_cts": 0.0, "services_completed": 0, "babysitters": 0,
@@ -2090,6 +2451,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
     # Fermé dans le `finally` de l'étape (ci-dessous), quel que soit le dénouement.
     ai: anthropic.Anthropic | None = None
     owns_ai = False
+    # V2-102a : état de la passe de l'APERÇU (guide voyageur) — vide si elle n'a pas eu
+    # lieu : chemin d'avant la mission à l'identique.
+    preview: dict = {}
 
     with db.connect() as conn:
         prop = db.load_property(conn, property_id)
@@ -2509,7 +2873,17 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             keys_before = [list(d) for d in tracked]
             created: dict[str, list[list]] = {}
             parts: dict[str, tuple[list[dict], list[dict]]] = {}
+            # V2-102a : l'aperçu se prépare entre la passe anticipée (catégories
+            # avancées) et la seconde passe (catégories retenues), pendant l'attente.
+            pv_note = _preview_wanted(prop, use_claude, ai, reorder_note)
+            advanced = set((reorder_note or {}).get("advanced") or [])
             for cat in order:
+                if pv_note is None and not preview and cat["code"] not in advanced:
+                    preview = _guest_preview_pass(
+                        conn, prop, property_id, ai, job_id, summary, wanted=wanted,
+                        reorder_note=reorder_note, parts=parts, harvest=harvest,
+                        origin=origin, refresh_sector=refresh_sector,
+                        translate_preview=translate_preview)
                 keys0 = [set(d) for d in tracked]
                 parts[cat["code"]] = _harvest_one(cat)
                 created[cat["code"]] = [[k for k in d if k not in k0]
@@ -2518,6 +2892,13 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 ed, hv = parts[cat["code"]]
                 all_editorial.extend(ed)
                 all_harvested.extend(hv)
+            if pv_note is not None and pv_note.get("reason"):
+                db.job_step(conn, job_id, "preview", pv_note)
+                conn.commit()
+            elif pv_note is None and not preview:
+                db.job_step(conn, job_id, "preview",
+                            {"applied": False, "reason": "aucune catégorie retenue"})
+                conn.commit()
             if order is not wanted:
                 for n, d in enumerate(tracked):
                     _restore_key_order(d, keys_before[n],
@@ -2585,30 +2966,11 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # 4a. Faits RÉGLEMENTAIRES (urgences, tri, bruit) — V2-97 : clé = pays +
                 # COMMUNE OFFICIELLE du point, quelle que soit la saisie. Règle de
                 # fraîcheur inchangée : les trois présents et de moins de 180 jours.
-                steptime.begin("area_facts")
-                reg_ages = [mem.get(conn, ft)[1] for ft in sector.REGULATORY_FACT_TYPES]
-                reg_note = mem.note(sector.REGULATORY_FACT_TYPES[0])
-                if any(a is None or a > _REGULATORY_MAX_AGE_DAYS for a in reg_ages):
-                    why = "absent" if all(a is None for a in reg_ages) else "stale"
-                    facts, meta = _web_call(prop, "area_facts",
-                                            claude_enrich.fetch_area_facts,
-                                            _commune_label(prop), prop["country_code"], ai)
-                    mem.put_many(conn, facts, settings.anthropic_model)
-                    db.record_cost(conn, property_id, job_id, "anthropic",
-                                   "area_facts", meta["units"], meta["cost_cts"])
-                    summary["cost_cts"] += meta["cost_cts"]
-                    db.job_step(conn, job_id, "area_facts",
-                                {"ok": True, "source": "fresh", "why": why,
-                                 "cost_cts": round(meta["cost_cts"], 2), **reg_note})
-                    _progress(f"  ✓ données locales (urgences/tri/bruit) — "
-                              f"{meta['cost_cts']:.2f} ct")
-                else:
-                    db.job_step(conn, job_id, "area_facts",
-                                {"ok": True, "source": "memory",
-                                 "age_days": max(reg_ages), **reg_note})
-                summary["area_facts"] = True
-                conn.commit()
-                steptime.end("area_facts")
+                # V2-102a : déjà consommés avant l'aperçu (même appel, même résultat).
+                if not preview.get("area_facts"):
+                    steptime.begin("area_facts")
+                    _area_facts_step(conn, prop, property_id, job_id, summary, ai)
+                    steptime.end("area_facts")
 
                 # 4a-bis. Livraison de repas par zone (V2-07 volet 1) : appel
                 # SÉPARÉ (recherche web, cadence de rafraîchissement propre),
@@ -2673,48 +3035,23 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # l'échec est journalisé (compteur + raison), le coût des essais est
                 # comptabilisé, et le pipeline continue (complétions, marchés, save).
                 steptime.begin("describe_pois")
-                if all_editorial:
-                    try:
-                        with conn.transaction():
-                            # V2-99b : mémoire par lieu (chemin voyageur seul) — les
-                            # lieux repris ne sont pas redemandés ; la SORTIE de l'appel
-                            # est mémorisée (vides compris). Hors voyageur : inchangé.
-                            n_desc, meta, pm = place_memory.describe(
-                                conn, prop, all_editorial,
-                                lambda lst: claude_enrich.describe_pois(
-                                    lst, _label(prop), prop["country_code"], ai),
-                                refresh=refresh_sector)
-                            for code in {p["category"] for p in all_editorial}:
-                                db.upsert_pois(conn, property_id, code,
-                                               [p for p in all_editorial
-                                                if p["category"] == code],
-                                               country_code=prop.get("country_code"))
-                            if meta.get("attempts") or pm is None:
-                                db.record_costs(conn, property_id, job_id, "anthropic",
-                                                "describe_pois", meta["attempts"])
-                            summary["cost_cts"] += meta["cost_cts"]
-                            db.job_step(conn, job_id, "describe_pois",
-                                        {"ok": True, "described": n_desc,
-                                         "cost_cts": round(meta["cost_cts"], 2),
-                                         **({} if pm is None else {"place_memory": pm})})
-                        _progress(f"  ✓ descriptions : {n_desc} POI — "
-                                  f"{meta['cost_cts']:.2f} ct"
-                                  + ("" if pm is None else
-                                     f" (mémoire : {pm['reused'] + pm['reused_empty']} "
-                                     f"repris, {pm['asked']} demandés)"))
-                    except Exception as de_exc:  # noqa: BLE001 — best-effort
-                        log.warning("Descriptions (%s) non résolues : %s",
-                                    prop["city"], de_exc)
-                        c = _record_failed_call_cost(conn, property_id, job_id,
-                                                     "describe_pois", de_exc)
-                        summary["cost_cts"] += c
+                # V2-102a : les fiches décrites pour l'aperçu ne sont pas redemandées.
+                rest_editorial = [p for p in all_editorial
+                                  if id(p) not in preview.get("described", ())]
+                if rest_editorial:
+                    d_step, d_cost = _describe_step(conn, prop, property_id, ai, job_id,
+                                                    summary, rest_editorial,
+                                                    refresh_sector)
+                    if preview.get("describe"):
+                        p_step, p_cost = preview["describe"]
                         db.job_step(conn, job_id, "describe_pois",
-                                    {"ok": False, "described": 0,
-                                     "error": overpass._short(str(de_exc)),
-                                     "cost_cts": round(c, 2)})
+                                    _two_passes(p_step, p_cost, d_step, d_cost))
                         conn.commit()
-                        _progress(f"  ⚠ descriptions non résolues : "
-                                  f"{overpass._short(str(de_exc))} ({c:.2f} ct)")
+                elif preview.get("describe"):
+                    p_step, p_cost = preview["describe"]
+                    db.job_step(conn, job_id, "describe_pois",
+                                {**p_step, "passes": {"preview": p_step}})
+                    conn.commit()
 
                 # 4c. Complétion des fiches de SERVICE (V2-07 volet 2) : tel / site /
                 # horaires par recherche web, AVEC PREUVE. Coût maîtrisé : UN appel
@@ -2735,6 +3072,11 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                     todo = db.pois_needing_completion(
                         conn, property_id, cat, claude_enrich.service_fields(cat),
                         settings.service_complete_max_age_days)
+                    # V2-102a (décision 5/12) : les fiches jugées pour l'aperçu sont
+                    # retenues AVANT 4c ; elles n'y entrent pas — sur une première
+                    # génération, 4c reste sans effet, comme avant.
+                    if preview.get("ids"):
+                        todo = [p for p in todo if str(p["id"]) not in preview["ids"]]
                     if not todo:
                         continue
                     try:
@@ -3096,7 +3438,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             # POI 'suggested' pour l'arbitrage humain — invariant 1 intact).
             if prop.get("guest_guide"):
                 with steptime.phase("judge"):
-                    _judge_and_publish_guest(conn, prop, ai, job_id, summary, use_claude)
+                    _judge_and_publish_guest(conn, prop, ai, job_id, summary, use_claude,
+                                             first=preview.get("judge"))
 
             # V2-97 (section 6) : la fiche garde les faits que SA génération a retenus —
             # l'affichage les lit tels quels, sans nouvelle recherche.
@@ -3120,6 +3463,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 f"coût IA {summary['cost_cts']:.2f} ct")
         except Exception as exc:  # échec -> job 'failed', rien de corrompu
             conn.rollback()
+            # V2-102a : un aperçu ne survit pas à un échec — dépublié avec l'échec du job.
+            if preview.get("published"):
+                db.unpublish_guest_preview(conn, property_id)
             # V2-100 : un appel payé n'est jamais perdu de vue — les collectes anticipées
             # non consommées sont attendues et leur coût enregistré (aucune mémoire écrite).
             _settle_web_ahead(conn, prop, job_id, summary)
@@ -3172,12 +3518,14 @@ def run_with_retries(property_id: str, *, use_claude: bool = True,
                      max_retries: int = MAX_RETRIES,
                      retry_delay_s: int = RETRY_DELAY_S,
                      sleep: Callable[[float], None] = time.sleep,
-                     refresh_sector: bool = False) -> dict:
+                     refresh_sector: bool = False,
+                     translate_preview: bool = False) -> dict:
     """Exécute le pipeline puis, si des catégories ont échoué, les rejoue en
     différé (mêmes réglages, même job). `sleep` est injectable pour les tests."""
     summary = run(property_id, use_claude=use_claude, trigger=trigger, job_id=job_id,
                   only_categories=only_categories, http_client=http_client,
-                  anthropic_client=anthropic_client, refresh_sector=refresh_sector)
+                  anthropic_client=anthropic_client, refresh_sector=refresh_sector,
+                  translate_preview=translate_preview)
     job_id = summary["job_id"]
     failed = set((summary.get("failed_categories") or {}).keys())
     attempt = 0

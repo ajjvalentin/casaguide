@@ -304,7 +304,8 @@ class _RecordingDB:
                                                    for a in att)))
         monkeypatch.setattr(db, "job_step",
                             lambda conn, jid, step, state: self._w("step", step, state))
-        monkeypatch.setattr(db, "publish_property", lambda conn, pid: self._w("publish"))
+        monkeypatch.setattr(db, "publish_property",
+                            lambda conn, pid, stage=None: self._w("publish", stage))
 
 
 class _Conn:

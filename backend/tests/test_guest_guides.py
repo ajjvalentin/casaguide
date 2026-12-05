@@ -39,7 +39,9 @@ def _make_guest(c, created, *, lat=LAT, lon=LON, publish=True) -> dict:
         lat=lat, lon=lon)
     created.append(str(prop["id"]))
     if publish:
-        c.execute("UPDATE properties SET status='published' WHERE id=%s", (prop["id"],))
+        # V2-102a : un guide voyageur publié par le pipeline est à l'étape `complete`.
+        c.execute("UPDATE properties SET status='published', guest_stage='complete' "
+                  "WHERE id=%s", (prop["id"],))
     c.commit()
     return prop
 
@@ -79,7 +81,8 @@ def test_demo_guide_is_flagged_excluded_from_cache_and_resolvable(conn):
     demo = repo.create_guest_property(c, name="Démo — La Zenia", city="La Zenia",
                                       country_code="ES", lat=LAT, lon=LON, demo=True)
     created.append(str(demo["id"]))
-    c.execute("UPDATE properties SET status='published' WHERE id=%s", (demo["id"],))
+    c.execute("UPDATE properties SET status='published', guest_stage='complete' "
+              "WHERE id=%s", (demo["id"],))
     c.commit()
     # Marquée demo en base.
     assert c.execute("SELECT demo FROM properties WHERE id=%s",
@@ -92,6 +95,20 @@ def test_demo_guide_is_flagged_excluded_from_cache_and_resolvable(conn):
     real = _make_guest(c, created)
     hit = repo.find_recent_guest_guide_near(c, LAT, LON, 100, 30)
     assert hit is not None and str(hit["id"]) == str(real["id"])
+
+
+def test_cache_never_resurfaces_a_preview(conn):
+    """V2-102a : un APERÇU (génération encore en cours) n'est jamais une source de copie ;
+    le même guide, une fois complet, l'est."""
+    c, created = conn
+    prop = _make_guest(c, created)
+    c.execute("UPDATE properties SET guest_stage='preview' WHERE id=%s", (prop["id"],))
+    c.commit()
+    assert repo.find_recent_guest_guide_near(c, LAT, LON, 100, 30) is None
+    c.execute("UPDATE properties SET guest_stage='complete' WHERE id=%s", (prop["id"],))
+    c.commit()
+    hit = repo.find_recent_guest_guide_near(c, LAT, LON, 100, 30)
+    assert hit is not None and str(hit["id"]) == str(prop["id"])
 
 
 def test_cache_ignores_unpublished_guides(conn):

@@ -481,6 +481,50 @@ motif de chacune est dans `steps.web_ahead.reordered`) et ligne « collectes ref
 « trop de requêtes » ». Une collecte refaite apparaît aussi dans « À REGARDER » : c'est le
 signe que `CASAGUIDE_WEB_PARALLEL` est trop haut pour le compte Anthropic.
 
+**Rappel (4/12)** : `CASAGUIDE_AI_PARALLEL=8` est posé dans le `backend/.env` de
+production depuis le 4/12 (essai Sierre `a54e2e7f`, 196 s). Défaut du code : 4.
+
+### 1.21 Livraison en deux temps du guide voyageur (V2-102a)
+
+**Migration 054** (`db/migrations/054_guest_stage.sql`, rejouée par `deploy.sh`) : colonne
+`properties.guest_stage` (`preview` | `complete`, NULL sinon) ; tout guide voyageur
+publié existant passe à `complete`. Idempotente (vérifiée trois fois de suite).
+
+Réglages dans `backend/.env` (puis `sudo systemctl restart casaguide`) :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `CASAGUIDE_GUEST_PREVIEW` | **0** | 1 = publier un APERÇU pendant l'attente des adresses réputées. 0 = chemin d'avant, strictement (le guide est publié à la fin, étape `complete`). |
+| `CASAGUIDE_GUEST_PREVIEW_CATEGORIES` | vide | Liste (virgules) des catégories admises dans l'aperçu ; vide = toutes les catégories avancées par V2-101. |
+| `CASAGUIDE_GUEST_PREVIEW_EXCLUDE` | `market` | Catégories jamais dans l'aperçu. |
+| `CASAGUIDE_GUEST_PREVIEW_EXCLUDE_LATER` | 1 | Exclut aussi toute catégorie qu'une étape à venir peut compléter (4d baby-sitting, 4e marchés, 4g commerces de village, 4h estancos / boutiques de tabac / chicha). |
+| `CASAGUIDE_GUEST_PREVIEW_TRANSLATE` | 1 | Traduire l'aperçu avant de le publier (reporté à la fin, et journalisé, si l'appel réputé a déjà rendu). |
+| `CASAGUIDE_GUEST_PREVIEW_AREA_FACTS` | 1 | Consommer les faits réglementaires (urgences, tri, bruit) avant l'aperçu — même appel, même décision de mémoire. |
+
+L'aperçu n'existe que si TOUT est vrai : guide voyageur, interrupteur à 1, réordre V2-101
+appliqué (première génération, appel réputé en attente). Sinon `steps.preview =
+{applied: false, reason}`. Déroulé : faits réglementaires, descriptions, juge et
+traduction des fiches des catégories admises, publication à l'étape `preview` ; à la fin
+du job, le reste est décrit et jugé (signal rural/urbain recalculé sur TOUTES les fiches),
+la fiche passe à `complete`. Chaque fiche est décrite, jugée et traduite une fois.
+
+Ce qui suit l'étape : `/g/<token>` et `/data` répondent `Cache-Control: no-store` à
+l'étape `preview` et `/data` porte `property.guest_stage` et `preview = {categories,
+facts}` (rubriques en préparation) ; `GET /api/guest-guides/orders/{token}` ajoute
+`preview_url` tant que la commande est `generating` (`guide_url`, `done` et l'e-mail
+inchangés) ; un aperçu n'est jamais copié (`find_recent_guest_guide_near` : `complete`
+seulement) ; un échec de la commande, la reprise du chien de garde et toute relance
+dépublient un aperçu resté publié.
+
+Lecture : `SELECT steps->'preview' FROM enrichment_jobs WHERE trigger = 'guest' ORDER BY
+created_at DESC LIMIT 1;` — `at_s` (aperçu publié, secondes depuis le début du job),
+`complete_at_s`, `categories`, `pending`, `described`, `judged`, `rejected`,
+`translated`, `translate_deferred`. Recette : ligne « aperçu à X s (N fiches), complet à
+Y s (M fiches) ». `steps.judge` et `steps.describe_pois` portent `passes.preview` /
+`passes.complete` et leurs totaux.
+
+**Retour arrière** : `CASAGUIDE_GUEST_PREVIEW=0` (la colonne reste, sans effet).
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

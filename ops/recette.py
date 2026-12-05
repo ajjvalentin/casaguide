@@ -422,6 +422,23 @@ def check_guest_generation(ctx: Context) -> Section:
             s.alerts.append(f"{len(redone)} collecte(s) web refaite(s) après « trop de "
                             "requêtes » à la dernière génération : le plafond "
                             "CASAGUIDE_WEB_PARALLEL est peut-être trop haut pour le compte")
+    # V2-102a : livraison en deux temps — aperçu puis guide complet.
+    pv = steps.get("preview") if isinstance(steps.get("preview"), dict) else None
+    if pv is not None:
+        if pv.get("applied"):
+            def _s(v):
+                return f"{float(v):.0f} s" if v is not None else "?"
+            s.lines.append(
+                f"aperçu à {_s(pv.get('at_s'))} ({pv.get('approved', '?')} fiche(s), "
+                f"{len(pv.get('pending') or [])} catégorie(s) en préparation), complet à "
+                f"{_s(pv.get('complete_at_s'))} ({pv.get('complete_approved', '?')} "
+                f"fiche(s))"
+                + (f" ; traduction de l'aperçu : {pv['translate_deferred']}"
+                   if pv.get("translate_deferred") else ""))
+            if pv.get("complete_at_s") is None and job["status"] == "done":
+                s.alerts.append("aperçu publié mais instant du guide complet absent")
+        else:
+            s.lines.append(f"aperçu : non ({pv.get('reason') or '?'})")
     calls = sorted(((k, float(v["call_s"]), float(v.get("duration_s") or 0))
                     for k, v in steps.items() if isinstance(v, dict) and "call_s" in v),
                    key=lambda t: -t[1])

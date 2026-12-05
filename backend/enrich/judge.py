@@ -266,7 +266,8 @@ def _judge_batches(prop: dict, pois: list[dict], zt: str, batch_size: int,
 def judge_pois(prop: dict, pois: list[dict],
                ask: Callable[[str], tuple[dict, dict]], *,
                batch_size: int = 15, limit: int = 1,
-               stats: dict | None = None) -> tuple[dict[str, Verdict], list[dict]]:
+               stats: dict | None = None,
+               zone_type: str | None = None) -> tuple[dict[str, Verdict], list[dict]]:
     """Juge les POI par lots. `ask(prompt) -> (data, meta)` est injecté (réel : appel
     Claude ; test : bouchon). Renvoie ({id: Verdict}, attempts) où `attempts` est la
     liste des coûts par essai à comptabiliser dans `api_costs`. Le signal rural/urbain
@@ -281,8 +282,12 @@ def judge_pois(prop: dict, pois: list[dict],
     (dict facultatif) reçoit `{batches, retry_batches, failed_batches, calls,
     attempts, parallel}` — `calls` = requêtes envoyées (un lot = un appel logique),
     `attempts` = essais FACTURÉS (régénérations JSON comprises, une ligne `api_costs`
-    chacun)."""
-    zt = zone_hint(pois)
+    chacun).
+
+    V2-102a : `zone_type` fourni = signal rural/urbain calculé par l'appelant sur un
+    ensemble plus large que `pois` (juge en deux passes du guide voyageur) ; sinon
+    calculé ici sur `pois`, comme avant."""
+    zt = zone_type if zone_type is not None else zone_hint(pois)
     verdicts: dict[str, Verdict] = {}
     attempts: list[dict] = []
     n_batches, n_failed = _judge_batches(prop, pois, zt, batch_size, ask, verdicts,

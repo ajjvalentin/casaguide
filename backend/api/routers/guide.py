@@ -268,7 +268,14 @@ def public_guide_page(guide_token: str, conn: Conn, request: Request,
                               stay_ctx=None, public_token=token,
                               guide_token=token, api_base=f"/g/{token}",
                               manifest=True)
-    return HTMLResponse(html, headers=_public_headers())
+    # V2-102a : un APERÇU change pendant la génération → jamais mis en cache (ni
+    # navigateur ni intermédiaire) ; guide complet : en-têtes d'avant.
+    return HTMLResponse(html, headers=_public_headers(no_store=_is_preview(prop_row)))
+
+
+def _is_preview(prop: dict | None) -> bool:
+    """V2-102a : vrai si le guide servi est un aperçu de guide voyageur."""
+    return bool(prop) and prop.get("guest_stage") == "preview"
 
 
 def _render_guide_html(conn, prop_row: dict, request: Request,
@@ -601,14 +608,20 @@ def public_guide_data(guide_token: str, conn: Conn, lang: str | None = None):
     # aussi du JSON, jamais un sélecteur tiers ne la proposera.
     pub["published_langs"] = [l for l in (pub.get("published_langs") or [])
                               if l in lang_names]
-    return _json({
+    payload = {
         "property": pub,
         "lang": effective,
         "sections": sections,
         "pois": pois,
         "area_facts": area_facts,
         "media": property_media,
-    })
+    }
+    # V2-102a : à l'étape `preview`, les rubriques encore « en préparation » (lues par
+    # l'écran de V2-102b) ; jamais de cache.
+    preview = _is_preview(prop)
+    if preview:
+        payload["preview"] = repo.guest_preview_pending(conn, str(prop["id"]))
+    return _json(payload, no_store=preview)
 
 
 def _secrets_payload(conn, guide_token: str,
@@ -935,6 +948,8 @@ def _property_public(prop: dict) -> dict:
         # V2-97 : libellé du lieu du point (titre du guide voyageur). Colonne système ;
         # `city` reste la saisie, servie telle quelle.
         "place_label": prop.get("place_label"),
+        # V2-102a : étape du guide voyageur (`preview` | `complete`, None sinon).
+        "guest_stage": prop.get("guest_stage"),
         "contact": {
             "name": prop["contact_name"],
             "phone": prop["contact_phone"],
