@@ -549,6 +549,18 @@ Y s » et, si le signal a changé entre l'aperçu et la fin, une ligne « signal
 liée, plus proche que tout autre commerce du quotidien n'est plus vue par le juge de
 l'aperçu).
 
+**V2-102b — l'écran de l'aperçu.** Trois réglages (dans `backend/.env`, puis
+`sudo systemctl restart casaguide`) ; aucune migration :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `CASAGUIDE_GUEST_PREVIEW_POLL_S` | `5` | Intervalle (s) auquel la page d'un guide à l'étape `preview` interroge `/g/<jeton>/data` pour passer d'elle-même au guide complet. |
+| `CASAGUIDE_GUEST_PREVIEW_POLL_MAX_S` | `1800` | Au-delà (s), la page cesse d'interroger et affiche « rechargez la page ». |
+| `CASAGUIDE_GUEST_PREVIEW_AUTO_OPEN` | `0` | `0` = la page d'attente du tunnel PROPOSE l'aperçu (bouton « Voir l'aperçu ») ; `1` = elle l'ouvre d'elle-même, une fois. Choix d'André pour la phase de test : `0`. |
+
+Le service worker passe en `v59` : une réponse `no-store` (aperçu : page et `/data`)
+n'entre plus jamais en cache ; `/secrets` garde son exception (wifi hors ligne).
+
 **Rappel (5/12)** : sont posés dans le `backend/.env` de production
 `CASAGUIDE_GUEST_PREVIEW=1` (depuis le déploiement de V2-102a, le 5/12) et
 `CASAGUIDE_AI_PARALLEL=8` (depuis le 4/12).

@@ -1,0 +1,105 @@
+<!doctype html>
+<!-- Harnais headless de la PAGE D'ATTENTE du tunnel voyageur (V2-102b). Rend le VRAI
+     /frontend/js/views/voyageur.js (renderMerci) pour quatre commandes en parallèle,
+     fetch simulé (une suite de réponses par commande), redirection remplacée par une
+     import map (aucune navigation) :
+       A  generating sans preview_url → inchangé ; puis preview_url → « Voir l'aperçu »
+          (proposé, pas d'ouverture d'office) ; puis done → « Ouvrir le guide complet » ;
+       G  generating sans preview_url, toujours → texte de préparation inchangé ;
+       F  failed → inchangé (message + « Reprendre ») ;
+       X  preview_url + preview_auto_open (réglage serveur) → ouverture automatique, UNE fois.
+     Verdict dans #result. Hors frontend/. -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>voyageur-merci-harness</title>
+<script type="importmap">
+{"imports": {"/frontend/js/redirect.js": "data:text/javascript,export function redirect(u){(window.__redirected=window.__redirected||[]).push(u)}"}}
+</script>
+</head>
+<body>
+<div id="appA"></div><div id="appG"></div><div id="appF"></div><div id="appX"></div>
+<pre id="result">PENDING</pre>
+<script>
+  try { sessionStorage.clear(); localStorage.clear(); } catch (_) {}
+  const PV = "https://holaguia.test/g/pvtok";
+  const GD = "https://holaguia.test/g/pvtok";
+  const gen = (extra) => Object.assign({ status: "generating", guide_url: null, preview_url: null,
+                                         preview_auto_open: false }, extra || {});
+  // Suites de réponses par commande (la dernière se répète).
+  window.__script = {
+    tokA: [gen(), gen(), gen({ preview_url: PV }), gen({ preview_url: PV }),
+           { status: "done", guide_url: GD, preview_url: null, preview_auto_open: false }],
+    tokG: [gen()],
+    tokF: [{ status: "failed", guide_url: null, preview_url: null, failure_kind: "technical",
+             preview_auto_open: false }],
+    tokX: [gen({ preview_url: PV, preview_auto_open: true })],
+  };
+  window.__calls = { tokA: 0, tokG: 0, tokF: 0, tokX: 0 };
+  window.fetch = async (path) => {
+    const m = String(path).match(/\/api\/guest-guides\/orders\/(\w+)$/);
+    if (!m) throw new Error("fetch inattendu : " + path);
+    const seq = window.__script[m[1]];
+    const i = Math.min(window.__calls[m[1]]++, seq.length - 1);
+    return new Response(JSON.stringify(seq[i]), { headers: { "Content-Type": "application/json" } });
+  };
+</script>
+<script type="module">
+  import { renderVoyageur } from "/frontend/js/views/voyageur.js";
+  const out = document.getElementById("result");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = []; let pass = true;
+  const chk = (c, m) => { log.push((c ? "✓ " : "✗ ") + m); if (!c) pass = false; return c; };
+  const $ = (id) => document.getElementById(id);
+  const btns = (root) => [...root.querySelectorAll("a.btn, button.btn")].map((b) => b.textContent.trim());
+  const P = new URLSearchParams("lang=fr");
+  try {
+    renderVoyageur($("appA"), ["merci", "tokA"], P);
+    renderVoyageur($("appG"), ["merci", "tokG"], P);
+    renderVoyageur($("appF"), ["merci", "tokF"], P);
+    renderVoyageur($("appX"), ["merci", "tokX"], P);
+    await wait(300);
+
+    // A — generating sans preview_url : inchangé.
+    chk(/Votre guide est en préparation/.test($("appA").textContent) && !btns($("appA")).length,
+      "A generating sans preview_url : texte de préparation, aucun bouton (inchangé)");
+    // F — failed : inchangé.
+    chk(/La préparation a rencontré un souci/.test($("appF").textContent)
+        && btns($("appF")).includes("Reprendre"), "F failed : message + « Reprendre » (inchangé)");
+    // X — ouverture automatique demandée par le serveur.
+    chk((window.__redirected || []).length === 1 && window.__redirected[0] === PV,
+      "X preview_auto_open : l'aperçu s'ouvre d'office, une fois");
+
+    await wait(8500);                          // 3e réponse de A : preview_url
+    const a = $("appA");
+    chk(/Un aperçu de votre guide est prêt/.test(a.textContent), "A preview_url : « Un aperçu de votre guide est prêt »");
+    const see = [...a.querySelectorAll("a.btn")].find((b) => b.textContent.trim() === "Voir l'aperçu");
+    chk(!!see && see.getAttribute("href") === PV, "A : bouton « Voir l'aperçu » → preview_url");
+    chk(/guide complet suit/.test(a.textContent) && /e-mail/.test(a.textContent),
+      "A : le texte dit que le guide complet suit et qu'un e-mail arrivera à la fin");
+    chk((window.__redirected || []).length === 1, "A : proposé, PAS ouvert d'office (réglage à 0)");
+    const before = window.__calls.tokA;
+    await wait(4500);
+    chk(window.__calls.tokA > before, "A : la page continue d'interroger la commande");
+
+    await wait(4500);                          // 5e réponse de A : done
+    const open = [...a.querySelectorAll("a.btn")].find((b) => b.textContent.trim() === "Ouvrir le guide complet");
+    chk(!!open && open.getAttribute("href") === GD, "A done : bouton « Ouvrir le guide complet » → guide_url");
+    chk(!/Voir l'aperçu/.test(a.textContent), "A done : plus de bouton d'aperçu");
+    const callsDone = window.__calls.tokA;
+    await wait(8500);
+    chk(window.__calls.tokA === callsDone, "A done : interrogation arrêtée");
+
+    // G — toujours generating sans aperçu : inchangé.
+    chk(/Votre guide est en préparation/.test($("appG").textContent) && !btns($("appG")).length,
+      "G generating sans preview_url : inchangé");
+    // X — pas de seconde ouverture aux tours suivants.
+    chk(window.__redirected.length === 1 && window.__calls.tokX > 3,
+      "X : aucune seconde ouverture aux interrogations suivantes");
+    // La page du guide saura retrouver la commande (aperçu dépublié).
+    chk(!!localStorage.getItem("casaguide:guest-order"), "jeton de commande laissé pour « Revenir à ma commande »");
+  } catch (e) {
+    chk(false, "exception : " + (e && e.message ? e.message : e));
+  }
+  out.textContent = (pass ? "PASS\n" : "FAIL\n") + log.join("\n");
+</script>
+</body>
+</html>

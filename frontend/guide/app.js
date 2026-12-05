@@ -1325,6 +1325,93 @@ async function detail(resp) {
   catch (_) { return ""; }
 }
 
+// ── Aperçu du guide voyageur (V2-102b) ───────────────────────────────────────
+// À l'étape `preview`, le SSR pose `#preview-banner` (textes et rythme en data-*, AUCUNE
+// chaîne ici). La page interroge `${apiBase}/data` : dès que `property.guest_stage` vaut
+// `complete`, elle se RECHARGE (moyen le plus sûr : carte, sommaire, recherche, tout est
+// reconstruit par le serveur ; l'URL garde `?lang=` et le hash garde l'onglet) et la
+// confirmation « Votre guide est complet » s'affiche quelques secondes sur la page
+// rechargée — son texte voyage par sessionStorage, le HTML du guide complet n'en porte
+// rien. 404 = aperçu dépublié (échec de la génération) : le bandeau le dit, le contenu
+// déjà affiché reste. Au-delà du délai maximal : arrêt, « rechargez la page ». Hors de
+// l'étape `preview` (pas de bandeau) : AUCUNE interrogation.
+const PREVIEW_DONE_KEY = "casaguide:preview-done";
+// Écrit par la page d'attente du tunnel (voyageur.js) : jeton de la commande, pour que
+// le lien du bandeau « aperçu dépublié » mène à SA page de suivi (repli : page de l'offre).
+const GUEST_ORDER_KEY = "casaguide:guest-order";
+const PREVIEW_DONE_MS = 6000;
+
+function showPreviewDone() {
+  let text = null;
+  try {
+    const raw = sessionStorage.getItem(PREVIEW_DONE_KEY);
+    if (raw) {
+      sessionStorage.removeItem(PREVIEW_DONE_KEY);
+      const d = JSON.parse(raw);
+      if (d && d.api === apiBase) text = d.text;
+    }
+  } catch (_) { /* stockage indisponible : pas de confirmation, rien de cassé */ }
+  if (!text) return;
+  const wrap = document.querySelector(".wrap") || document.body;
+  const b = el("div", { class: "preview-banner pb-done", id: "preview-banner",
+    role: "status", "aria-live": "polite" }, el("span", { class: "pb-text" }, text));
+  wrap.prepend(b);
+  setTimeout(() => b.remove(), PREVIEW_DONE_MS);
+}
+
+function initPreview() {
+  const banner = document.getElementById("preview-banner");
+  if (!banner) { showPreviewDone(); return; }
+  const d = banner.dataset;
+  const pollMs = Math.max(1, Number(d.pollS) || 5) * 1000;
+  const maxMs = (Number(d.pollMaxS) || 0) * 1000;
+  const started = Date.now();
+  const text = banner.querySelector(".pb-text") || banner;
+  let stopped = false;
+
+  const say = (cls, msg, link) => {
+    stopped = true;
+    banner.classList.add(cls);
+    text.textContent = msg || "";
+    if (link) banner.append(link);
+  };
+  const tick = async () => {
+    if (stopped) return;
+    try {
+      const resp = await fetch(`${apiBase}/data`, { cache: "no-store" });
+      if (resp.status === 404) {
+        let href = "/#/voyageur";
+        try {
+          const t = localStorage.getItem(GUEST_ORDER_KEY);
+          if (t) href = `/#/voyageur/merci/${encodeURIComponent(t)}`;
+        } catch (_) { /* privé : repli sur la page de l'offre */ }
+        return say("pb-gone", d.gone, el("a", { href }, d.goneLink || ""));
+      }
+      if (resp.ok) {
+        const data = await resp.json();
+        const stage = data && data.property ? data.property.guest_stage : null;
+        if (stage && stage !== "preview") {
+          stopped = true;
+          try {
+            sessionStorage.setItem(PREVIEW_DONE_KEY,
+              JSON.stringify({ api: apiBase, text: d.done || "" }));
+          } catch (_) { /* privé : rechargement sans confirmation */ }
+          window._previewReload();
+          return;
+        }
+      }
+    } catch (_) { /* hors ligne / transitoire : on réessaie au prochain tour */ }
+    if (maxMs && Date.now() - started >= maxMs) {
+      return say("pb-stalled", d.reload, null);
+    }
+    setTimeout(tick, pollMs);
+  };
+  setTimeout(tick, pollMs);
+}
+// Rechargement isolé (remplaçable par un harnais headless : `location.reload` n'est pas
+// stubable).
+window._previewReload = window._previewReload || (() => location.reload());
+
 // ── Utilitaires DOM ──────────────────────────────────────────────────────────
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -1344,6 +1431,7 @@ function escapeHtml(s) {
 
 // ── Démarrage ────────────────────────────────────────────────────────────────
 initLang();
+initPreview();        // V2-102b : aperçu → guide complet (rien hors de l'étape `preview`)
 initMap();
 initSituationMap();
 initMedallion();      // V2-72 : médaillon pays DANS la carte « Autour » (guide voyageur)

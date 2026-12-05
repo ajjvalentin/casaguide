@@ -267,7 +267,9 @@ def public_guide_page(guide_token: str, conn: Conn, request: Request,
     html = _render_guide_html(conn, prop_row, request, lang, variant="house",
                               stay_ctx=None, public_token=token,
                               guide_token=token, api_base=f"/g/{token}",
-                              manifest=True)
+                              manifest=True,
+                              preview=(_preview_context(conn, prop_row)
+                                       if _is_preview(prop_row) else None))
     # V2-102a : un APERÇU change pendant la génération → jamais mis en cache (ni
     # navigateur ni intermédiaire) ; guide complet : en-têtes d'avant.
     return HTMLResponse(html, headers=_public_headers(no_store=_is_preview(prop_row)))
@@ -278,11 +280,43 @@ def _is_preview(prop: dict | None) -> bool:
     return bool(prop) and prop.get("guest_stage") == "preview"
 
 
+def _preview_context(conn, prop: dict) -> dict:
+    """V2-102b : ce que l'écran de l'aperçu doit annoncer, construit depuis la MÊME
+    source que `/data.preview` (`repo.guest_preview_pending`, journal de la passe de
+    l'aperçu) — jamais une liste en dur : si `CASAGUIDE_GUEST_PREVIEW_*` change, l'écran
+    suit. Catégories résolues dans le catalogue (libellé, chapitre, icône ; catégories
+    masquées exclues) et filtrées comme les fiches du guide (tabac, V2-88) ; un fait de
+    secteur affiché comme une catégorie (`guide_page.PREVIEW_FACT_CATEGORY`) prend sa
+    rubrique ; activités et numéros utiles gardent leur bloc propre."""
+    raw = repo.guest_preview_pending(conn, str(prop["id"]))
+    catalogue = {c["code"]: dict(c) for c in repo.list_categories(conn)}
+    tobacco = claude_enrich.tobacco_rubric_applies(prop.get("country_code"))
+    pending: dict[str, dict] = {}
+
+    def _add(code: str, fact: str | None) -> None:
+        if code in pending or code not in catalogue:
+            return
+        if code == "tobacco" and prop.get("guest_guide") and not tobacco:
+            return
+        pending[code] = {**catalogue[code], "fact": fact}
+
+    for code in raw["categories"]:
+        _add(code, None)
+    for fact in raw["facts"]:
+        if fact in guide_page.PREVIEW_FACT_CATEGORY:
+            _add(guide_page.PREVIEW_FACT_CATEGORY[fact], fact)
+    return {"pending": pending,
+            "facts": [f for f in raw["facts"] if f in guide_page.PREVIEW_FACT_BLOCKS],
+            "poll_s": settings.guest_preview_poll_s,
+            "poll_max_s": settings.guest_preview_poll_max_s}
+
+
 def _render_guide_html(conn, prop_row: dict, request: Request,
                        lang: str | None, *, variant: str, stay_ctx: dict | None,
                        public_token: str, guide_token: str, api_base: str,
                        canonical_path: str | None = None,
-                       manifest: bool = True) -> str:
+                       manifest: bool = True,
+                       preview: dict | None = None) -> str:
     """Rendu commun aux liens maison (`/g/`) et séjour (`/b/`) : le lien de séjour
     n'est qu'un rendu différent du MÊME guide (accueil personnalisé, `guest_lang`
     par défaut).
@@ -323,7 +357,8 @@ def _render_guide_html(conn, prop_row: dict, request: Request,
                                    canonical_path=canonical_path,
                                    manifest=manifest,
                                    guest_guide=bool(prop_row.get("guest_guide")),
-                                   holaquetal_url=settings.holaquetal_immo_url or "")
+                                   holaquetal_url=settings.holaquetal_immo_url or "",
+                                   **({"preview": preview} if preview else {}))
 
 
 # ── Lien de SÉJOUR (V2-23c, §1.2/§1.3, amendé 02/08 — préfixe dédié `/b/`) ─────

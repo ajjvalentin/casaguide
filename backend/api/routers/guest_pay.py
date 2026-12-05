@@ -83,6 +83,10 @@ class GuestOrderOut(BaseModel):
     # (commande encore `generating`) ; absent avant, et absent une fois livrée (`guide_url`
     # prend le relais) ou en échec (l'aperçu est dépublié).
     preview_url: str | None = None
+    # V2-102b — la page d'attente OUVRE l'aperçu d'elle-même (True) ou le PROPOSE
+    # (False, défaut) : réglage serveur `CASAGUIDE_GUEST_PREVIEW_AUTO_OPEN`, modifiable
+    # sans redéploiement de code.
+    preview_auto_open: bool = False
     # V2-80 — page de reprise : le MOTIF de l'échec (`address` | `technical`, None sinon)
     # choisit le texte ; `map_start` cadre la carte sur le point ENREGISTRÉ de la commande,
     # à défaut sur son PAYS (jamais l'Espagne par défaut pour une commande indonésienne).
@@ -296,6 +300,7 @@ def get_order(token: str, conn: Conn, request: Request):
                     if order["status"] == "failed" else None)
     return GuestOrderOut(status=order["status"], guide_url=guide_url,
                          preview_url=preview_url, failure_kind=failure_kind,
+                         preview_auto_open=settings.guest_preview_auto_open,
                          map_start=_order_map_start(order)
                          if order["status"] in ("paid", "failed") else None)
 

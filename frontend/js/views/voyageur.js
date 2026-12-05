@@ -42,7 +42,10 @@ const STRINGS = {
     merci_prep: "Votre guide est en préparation. Vous le recevrez aussi par e-mail dès qu'il est prêt.",
     merci_slow: "La préparation peut prendre 20 à 30 minutes selon la région. Votre guide arrivera par e-mail — vous pouvez fermer cette page en toute tranquillité.",
     merci_ready: "Votre guide est prêt !",
-    merci_open: "Ouvrir mon guide", merci_install: "Installer votre guide",
+    merci_open: "Ouvrir le guide complet", merci_install: "Installer votre guide",
+    merci_preview_ready: "Un aperçu de votre guide est prêt",
+    merci_preview_text: "Vous pouvez déjà le consulter. Le guide complet suit dans quelques minutes, sur la même page ; un e-mail vous préviendra à la fin.",
+    merci_preview_open: "Voir l'aperçu",
     merci_install_hint: "Ouvrez le guide puis « Ajouter à l'écran d'accueil » pour l'avoir hors-ligne, à vie.",
     merci_failed: "La préparation a rencontré un souci. Un e-mail vous permet de reprendre — sans repayer.",
     merci_reprise: "Reprendre",
@@ -82,7 +85,10 @@ const STRINGS = {
     merci_prep: "Your guide is being prepared. You'll also receive it by e-mail as soon as it's ready.",
     merci_slow: "Preparation can take 20 to 30 minutes depending on the area. Your guide will arrive by e-mail — you can safely close this page.",
     merci_ready: "Your guide is ready!",
-    merci_open: "Open my guide", merci_install: "Install your guide",
+    merci_open: "Open the complete guide", merci_install: "Install your guide",
+    merci_preview_ready: "A preview of your guide is ready",
+    merci_preview_text: "You can already look through it. The complete guide follows in a few minutes, on the same page; an e-mail will let you know when it's done.",
+    merci_preview_open: "See the preview",
     merci_install_hint: "Open the guide, then “Add to Home Screen” to keep it offline, for life.",
     merci_failed: "Preparation hit a snag. An e-mail lets you resume — no new payment.",
     merci_reprise: "Resume",
@@ -122,7 +128,10 @@ const STRINGS = {
     merci_prep: "Tu guía se está preparando. También la recibirás por correo electrónico en cuanto esté lista.",
     merci_slow: "La preparación puede tardar de 20 a 30 minutos según la zona. Tu guía llegará por correo — puedes cerrar esta página con tranquilidad.",
     merci_ready: "¡Tu guía está lista!",
-    merci_open: "Abrir mi guía", merci_install: "Instalar tu guía",
+    merci_open: "Abrir la guía completa", merci_install: "Instalar tu guía",
+    merci_preview_ready: "Una vista previa de tu guía está lista",
+    merci_preview_text: "Ya puedes consultarla. La guía completa llega en unos minutos, en la misma página; un correo te avisará al final.",
+    merci_preview_open: "Ver la vista previa",
     merci_install_hint: "Abre la guía y pulsa “Añadir a pantalla de inicio” para tenerla sin conexión, de por vida.",
     merci_failed: "La preparación tuvo un problema. Un correo te permite retomar — sin pagar de nuevo.",
     merci_reprise: "Retomar",
@@ -435,6 +444,9 @@ function renderMerci(root, token) {
   mount(root, shell(el("h1", {}, tr("merci_title")), status, exitDoors()));
   refreshIcons();
   if (!token) { status.textContent = tr("generic_err"); return; }
+  // V2-102b : la page du guide (même origine) y lit la commande pour « Revenir à ma
+  // commande » si l'aperçu est dépublié. Commodité locale, jamais une autorisation.
+  try { localStorage.setItem("casaguide:guest-order", token); } catch (_) { /* privé */ }
 
   let stopped = false;
   let shownSlow = false;
@@ -442,13 +454,37 @@ function renderMerci(root, token) {
   // Au-delà de ce délai, message honnête (20-30 min selon la région, arrive par e-mail,
   // « vous pouvez fermer la page ») — l'ancien « ~10 minutes » était faux hors zones denses.
   const SLOW_AFTER_MS = 12 * 60 * 1000;
+  // V2-102b : l'aperçu publié pendant la génération (`preview_url`) est PROPOSÉ (bouton),
+  // jamais imposé — sauf si le serveur le demande (`preview_auto_open`, réglage
+  // CASAGUIDE_GUEST_PREVIEW_AUTO_OPEN). La page continue d'interroger la commande.
+  let previewUrl = null;
   const preparing = (slow) => {
+    if (previewUrl) return;          // l'aperçu proposé reste à l'écran (le message lent ne le remplace pas)
     mount(status,
       el("div", { class: "spinner-inline" }, icon("loader", 22)),
       el("p", { class: "muted" }, tr(slow ? "merci_slow" : "merci_prep")));
     refreshIcons();
   };
   preparing(false);
+
+  const previewReady = (order) => {
+    if (previewUrl === order.preview_url) return;
+    previewUrl = order.preview_url;
+    mount(status,
+      el("div", { class: "okbox" }, tr("merci_preview_ready")),
+      el("p", { class: "muted" }, tr("merci_preview_text")),
+      el("a", { class: "btn btn-primary btn-block", href: previewUrl }, tr("merci_preview_open")),
+      el("div", { class: "spinner-inline" }, icon("loader", 22)));
+    refreshIcons();
+    if (order.preview_auto_open) {
+      let opened = false;
+      try {
+        opened = sessionStorage.getItem(`casaguide:preview-opened:${token}`) === "1";
+        sessionStorage.setItem(`casaguide:preview-opened:${token}`, "1");
+      } catch (_) { /* privé */ }
+      if (!opened) redirect(previewUrl);   // une fois : le retour arrière ne reboucle pas
+    }
+  };
 
   const ready = (order) => {
     stopped = true;
@@ -481,6 +517,7 @@ function renderMerci(root, token) {
       const o = await api.guestOrder(token);
       if (o.status === "done" && o.guide_url) return ready(o);
       if (o.status === "failed") return failed();
+      if (o.status === "generating" && o.preview_url) previewReady(o);
     } catch (_) { /* transitoire : on re-tente */ }
     if (stopped) return;
     if (!shownSlow && Date.now() - startedAt > SLOW_AFTER_MS) {

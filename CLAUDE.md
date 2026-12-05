@@ -1470,6 +1470,26 @@ exposé, peer auth).
   qui leur sont liées (`pipeline.preview_after`, liens de `harvest_order`), et n'est
   traduit que dans la langue du client (`CASAGUIDE_GUEST_PREVIEW_TRANSLATE` 0|1|all) ;
   jamais d'aperçu pour la démo ; couvert par `tests/test_guest_preview_after.py`.
+  **V2-102b — l'écran dit ce qu'il montre.** À l'étape `preview` SEULEMENT, `/g/<jeton>`
+  porte un bandeau non refermable hors des onglets (`guide_page._preview_banner`) et une
+  rubrique « en préparation » là où chaque entrée de `/data.preview` s'afficherait
+  (`routers/guide._preview_context` → `render_guide(preview=…)` : catégorie → rubrique de
+  son chapitre dans l'onglet de ses fiches + tuile « … » ; `markets` → `market`,
+  `food_delivery` → sa rubrique, `activities` → chapitre ACT, `emergency_numbers` → bloc
+  « Bon à savoir » ; une catégorie sans onglet dans un guide voyageur — parking — n'est
+  pas annoncée). Liste JAMAIS en dur : construite depuis le journal de l'aperçu. `app.js
+  initPreview` interroge `/data` (`CASAGUIDE_GUEST_PREVIEW_POLL_S`/`_POLL_MAX_S`), se
+  RECHARGE au passage à `complete` (confirmation transmise par sessionStorage : le HTML du
+  guide complet n'en porte rien), 404 → « aperçu dépublié » + lien vers la commande
+  (`localStorage casaguide:guest-order`, posé par la page d'attente) ; aucune
+  interrogation hors `preview`. Page d'attente : « Voir l'aperçu » proposé
+  (`preview_auto_open`, `CASAGUIDE_GUEST_PREVIEW_AUTO_OPEN`=0), « Ouvrir le guide
+  complet » à `done`. SW v59 : jamais de réponse `no-store` en cache (sauf `/secrets`).
+  **Non-régression à l'octet** : `tests/fixtures/guide_golden/*.html` (rendus de
+  `7573127`, `tests/guide_golden_cases.py`) — ne les régénérer que pour un changement
+  VOULU du rendu d'un guide complet. Couvert par `tests/test_guide_preview_screen.py`,
+  `frontend-tests/guide-preview.test.mjs`, `voyageur-merci.test.mjs`,
+  `guide-sw-nostore.test.mjs` (SW réel dans un bac à sable Node, sans navigateur).
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

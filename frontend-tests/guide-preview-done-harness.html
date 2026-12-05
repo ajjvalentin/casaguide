@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- Harnais headless de l'écran d'APERÇU du guide voyageur (V2-102b) — page du guide COMPLET rechargée : confirmation quelques secondes puis disparition ; aucune interrogation (pas de bandeau SSR).
+     Pilote le VRAI /frontend/guide/app.js (initPreview) sur un DOM fidèle au rendu SSR
+     (bandeau #preview-banner et ses data-*), fetch simulé, rechargement remplacé par
+     `window._previewReload` (location.reload n'est pas stubable). Verdict dans #result.
+     Hors frontend/ (jamais servi publiquement). -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>guide-preview-done-harness</title></head>
+<body data-api-base="/g/tokp" data-lang="fr" data-guest-guide="1">
+<script>
+  try { Object.defineProperty(navigator, "serviceWorker", { value: undefined }); } catch (_) {}
+  window.__fetches = [];
+  window.__reloads = 0;
+  window._previewReload = () => { window.__reloads += 1; };
+  try { sessionStorage.setItem("casaguide:preview-done", JSON.stringify({ api: "/g/tokp", text: "Votre guide est complet." })); } catch (_) {}
+  window.__data = () => { throw new Error("aucune interrogation attendue"); };
+  window.fetch = async (path, opts = {}) => {
+    const p = String(path);
+    window.__fetches.push({ path: p, cache: opts.cache || null, t: Date.now() });
+    if (/\/secrets$/.test(p)) return new Response("{}", { headers: { "Content-Type": "application/json" } });
+    if (p === "/g/tokp/data") return window.__data(window.__fetches.filter((f) => f.path === p).length);
+    throw new Error("fetch inattendu : " + p);
+  };
+</script>
+<div class="wrap">
+  
+  <header class="guide-head"><h1>València</h1></header>
+  <main id="content"><section class="tab-panel tab-active" data-tab="around" id="tab-around">
+    <div class="cat cat-pending" data-cat="restaurant" data-pending="1" id="autour/restaurant">
+      <h4 class="cat-title">Restaurant</h4><p class="pending-note">En préparation — arrive dans une minute ou deux.</p></div>
+    <div class="cat" data-cat="supermarket"><h4 class="cat-title">Supermarché · 1</h4></div>
+  </section></main>
+</div>
+<pre id="result">PENDING</pre>
+<script id="guide-data" type="application/json">{"property":{"name":"València"},"pois":[]}</script>
+<script type="module">
+  await import("/frontend/guide/app.js");
+  const log = []; let pass = true;
+  const chk = (c, m) => { if (!c) pass = false; log.push((c ? "✓ " : "✗ ") + m); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const q = (s) => document.querySelector(s);
+  const dataCalls = () => window.__fetches.filter((f) => f.path === "/g/tokp/data").length;
+  try {
+    await wait(50);
+    const b = q("#preview-banner.pb-done");
+    chk(!!b && b.textContent === "Votre guide est complet.", "confirmation « Votre guide est complet » affichée");
+    chk(b && b.parentElement === q(".wrap") && q(".wrap").firstElementChild === b,
+      "en tête de page, hors des onglets");
+    chk(sessionStorage.getItem("casaguide:preview-done") === null, "confirmation consommée (une seule fois)");
+    await wait(7000);
+    chk(!q("#preview-banner"), "la confirmation disparaît d'elle-même");
+    chk(dataCalls() === 0, "guide complet : AUCUNE interrogation de /data");
+  } catch (e) { pass = false; log.push("✗ exception : " + (e && e.message ? e.message : e)); }
+  document.getElementById("result").textContent = (pass ? "PASS\n" : "FAIL\n") + log.join("\n");
+</script>
+</body>
+</html>

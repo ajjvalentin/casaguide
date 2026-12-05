@@ -316,6 +316,18 @@ h3{font-size:16px;font-weight:600;margin:0 0 6px}
                  border-radius:10px;padding:7px 14px;font-size:13px;font-weight:600;text-align:center;
                  letter-spacing:.02em}
 
+/* Écran de l'APERÇU (V2-102b) : bandeau non refermable en tête de page (hors des
+   onglets → visible sur chacun), rubriques « en préparation » à leur place. États posés
+   par app.js initPreview : .pb-done (guide complet, quelques secondes), .pb-gone
+   (aperçu dépublié), .pb-stalled (délai maximal dépassé). */
+.preview-banner{margin:0 0 12px;background:#E6F0F3;border:1px solid #B9D3DC;color:var(--sea-dark);
+                border-radius:10px;padding:9px 14px;font-size:13.5px;font-weight:600;line-height:1.4}
+.preview-banner.pb-done{background:#E5F3E6;border-color:#B6D9B8;color:#1F5E23}
+.preview-banner.pb-gone,.preview-banner.pb-stalled{background:#FBEFD9;border-color:#E9D3A6;color:#7A5A18}
+.preview-banner a{color:inherit;text-decoration:underline;margin-left:6px}
+.pending-note{color:var(--muted);font-size:13.5px;font-style:italic;margin:4px 0 8px}
+.svc-tile.svc-pending{opacity:.6;border-style:dashed}
+
 /* Accueil personnalisé (lien de séjour V2-23c). */
 .stay-welcome{margin-top:12px;padding:10px 14px;background:var(--shell);border:1px solid var(--line);
               border-radius:12px;font-size:14.5px;line-height:1.4}

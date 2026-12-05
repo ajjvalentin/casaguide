@@ -98,6 +98,16 @@ class ApiSettings:
     # secteur ? » (paramètres utm_source=holaguia&commune=<commune> ajoutés). Vide →
     # le bloc pont n'est PAS rendu (jamais de lien mort).
     holaquetal_immo_url: str | None = os.getenv("CASAGUIDE_HOLAQUETAL_URL") or None
+    # V2-102b — écran de l'APERÇU (guide voyageur à l'étape `preview`). La page du guide
+    # interroge `/g/<jeton>/data` toutes les `POLL_S` secondes et passe d'elle-même au
+    # guide complet ; au-delà de `POLL_MAX_S`, elle s'arrête et invite à recharger.
+    guest_preview_poll_s: int = max(1, int(os.getenv("CASAGUIDE_GUEST_PREVIEW_POLL_S", "5")))
+    guest_preview_poll_max_s: int = max(
+        1, int(os.getenv("CASAGUIDE_GUEST_PREVIEW_POLL_MAX_S", "1800")))
+    # La page d'attente OUVRE l'aperçu d'elle-même (1) ou le PROPOSE seulement (0, choix
+    # d'André pour la phase de test). Exposé par `GET /api/guest-guides/orders/{token}`.
+    guest_preview_auto_open: bool = os.getenv(
+        "CASAGUIDE_GUEST_PREVIEW_AUTO_OPEN", "0").strip().lower() in ("1", "true", "yes", "on")
 
     @property
     def smtp_configured(self) -> bool:

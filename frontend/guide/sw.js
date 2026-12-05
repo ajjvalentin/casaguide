@@ -9,7 +9,8 @@
    Stratégies :
      · app shell (/guide/*)      → pré-cache à l'installation, cache-first
      · CDN Leaflet / polices     → cache-first (mis en cache à la 1re rencontre)
-     · page /g/<token> + /data   → network-first, repli sur le cache (hors-ligne)
+     · page /g/<token> + /data   → network-first, repli sur le cache (hors-ligne) ;
+                                   jamais une réponse no-store (aperçu, V2-102b)
      · /g/<token>/secrets        → network-first (wifi dispo hors-ligne ensuite)
      · /g/<token>/media/<id>     → cache-first (vignettes déjà vues)
      · tuiles OSM                → cache-first + pré-chargement de la zone (M-10)
@@ -27,7 +28,7 @@
 // `__ASSET_VERSION__` est remplacé à la volée par le SHA git du déploiement
 // (route /guide/sw.js, M-11) : chaque déploiement change le nom des caches → le
 // SW se réactive et purge les anciens, sans bump manuel en production.
-const VERSION = "casaguide-guide-v58-__ASSET_VERSION__";
+const VERSION = "casaguide-guide-v59-__ASSET_VERSION__";
 const SHELL = `${VERSION}-shell`;
 const RUNTIME = `${VERSION}-runtime`;
 const TILES = `${VERSION}-tiles`;
@@ -214,11 +215,23 @@ async function cacheFirst(req, cacheName) {
   }
 }
 
+// V2-102b : une réponse `Cache-Control: no-store` n'entre JAMAIS en cache. C'est ainsi
+// que le serveur sert un APERÇU de guide voyageur (page + /data, étape `preview`) : il
+// change pendant la génération et ne doit pas resservir hors ligne à la place du guide
+// complet. Seule exception, VOULUE : `/secrets` (no-store pour les caches partagés, mais
+// le wifi doit rester lisible hors ligne AVANT d'avoir le wifi — piège consigné). Un
+// guide complet est servi en `public, max-age=…` : rien ne change pour lui.
+function cacheable(req, resp) {
+  if (!resp || !resp.ok) return false;
+  if (/\/secrets$/.test(new URL(req.url).pathname)) return true;
+  return !/(^|,)\s*no-store\s*(,|$)/i.test(resp.headers.get("Cache-Control") || "");
+}
+
 async function networkFirst(req, cacheName) {
   const cache = await caches.open(cacheName);
   try {
     const resp = await fetch(req);
-    if (resp && resp.ok) cache.put(req, resp.clone());
+    if (cacheable(req, resp)) cache.put(req, resp.clone());
     return resp;
   } catch (err) {
     const hit = await cache.match(req);

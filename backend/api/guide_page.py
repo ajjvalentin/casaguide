@@ -78,6 +78,81 @@ _UI7: dict[str, dict[str, str]] = {
                    "es": "Tu guía de estancia", "it": "La tua guida di soggiorno",
                    "de": "Ihr Aufenthaltsguide", "nl": "Uw verblijfsgids",
                    "sq": "Udhëzuesi juaj i qëndrimit"},
+    # V2-102b — écran de l'APERÇU (guide voyageur à l'étape `preview`). `{list}` = les
+    # rubriques encore en préparation, construites depuis `/data.preview` (jamais en dur).
+    "preview_banner": {
+        "fr": "Aperçu de votre guide. Encore en préparation : {list}. "
+              "Tout arrive dans une minute ou deux.",
+        "en": "Preview of your guide. Still being prepared: {list}. "
+              "Everything arrives in a minute or two.",
+        "es": "Vista previa de tu guía. Aún en preparación: {list}. "
+              "Todo llega en un minuto o dos.",
+        "it": "Anteprima della tua guida. Ancora in preparazione: {list}. "
+              "Tutto arriva tra un minuto o due.",
+        "de": "Vorschau Ihres Guides. Noch in Vorbereitung: {list}. "
+              "Alles folgt in ein bis zwei Minuten.",
+        "nl": "Voorbeeld van uw gids. Nog in voorbereiding: {list}. "
+              "Alles volgt binnen een minuut of twee.",
+        "sq": "Pamje paraprake e udhëzuesit tuaj. Ende në përgatitje: {list}. "
+              "Gjithçka vjen për një a dy minuta."},
+    # Même bandeau quand aucune rubrique en attente n'a de place dans la page.
+    "preview_banner_nolist": {
+        "fr": "Aperçu de votre guide. Le guide complet arrive dans une minute ou deux.",
+        "en": "Preview of your guide. The complete guide arrives in a minute or two.",
+        "es": "Vista previa de tu guía. La guía completa llega en un minuto o dos.",
+        "it": "Anteprima della tua guida. La guida completa arriva tra un minuto o due.",
+        "de": "Vorschau Ihres Guides. Der vollständige Guide folgt in ein bis zwei Minuten.",
+        "nl": "Voorbeeld van uw gids. De volledige gids volgt binnen een minuut of twee.",
+        "sq": "Pamje paraprake e udhëzuesit tuaj. Udhëzuesi i plotë vjen për një a dy "
+              "minuta."},
+    "preview_pending": {
+        "fr": "En préparation — arrive dans une minute ou deux.",
+        "en": "Being prepared — arriving in a minute or two.",
+        "es": "En preparación — llega en un minuto o dos.",
+        "it": "In preparazione — arriva tra un minuto o due.",
+        "de": "In Vorbereitung — folgt in ein bis zwei Minuten.",
+        "nl": "In voorbereiding — volgt binnen een minuut of twee.",
+        "sq": "Në përgatitje — vjen për një a dy minuta."},
+    "preview_done": {"fr": "Votre guide est complet.", "en": "Your guide is complete.",
+                     "es": "Tu guía está completa.", "it": "La tua guida è completa.",
+                     "de": "Ihr Guide ist vollständig.", "nl": "Uw gids is compleet.",
+                     "sq": "Udhëzuesi juaj është i plotë."},
+    "preview_reload": {
+        "fr": "La préparation prend plus de temps que prévu : rechargez la page dans "
+              "quelques minutes.",
+        "en": "Preparation is taking longer than expected: reload the page in a few "
+              "minutes.",
+        "es": "La preparación tarda más de lo previsto: recarga la página en unos minutos.",
+        "it": "La preparazione richiede più tempo del previsto: ricarica la pagina tra "
+              "qualche minuto.",
+        "de": "Die Vorbereitung dauert länger als erwartet: Laden Sie die Seite in ein "
+              "paar Minuten neu.",
+        "nl": "De voorbereiding duurt langer dan verwacht: laad de pagina over een paar "
+              "minuten opnieuw.",
+        "sq": "Përgatitja po zgjat më shumë se sa pritej: ringarkoni faqen pas pak "
+              "minutash."},
+    "preview_gone": {
+        "fr": "Cet aperçu n'est plus disponible : la préparation de votre guide a "
+              "rencontré un souci. Un e-mail vous permet de la reprendre, sans repayer.",
+        "en": "This preview is no longer available: preparing your guide hit a snag. "
+              "An e-mail lets you resume — no new payment.",
+        "es": "Esta vista previa ya no está disponible: la preparación de tu guía tuvo "
+              "un problema. Un correo te permite retomarla, sin pagar de nuevo.",
+        "it": "Questa anteprima non è più disponibile: la preparazione della tua guida "
+              "ha avuto un problema. Un'e-mail ti permette di riprenderla, senza pagare "
+              "di nuovo.",
+        "de": "Diese Vorschau ist nicht mehr verfügbar: Bei der Vorbereitung Ihres Guides "
+              "ist ein Problem aufgetreten. Per E-Mail können Sie sie fortsetzen, ohne "
+              "erneut zu zahlen.",
+        "nl": "Dit voorbeeld is niet meer beschikbaar: bij het voorbereiden van uw gids "
+              "ging iets mis. Via een e-mail kunt u verdergaan, zonder opnieuw te betalen.",
+        "sq": "Kjo pamje paraprake nuk është më e disponueshme: përgatitja e udhëzuesit "
+              "tuaj hasi një problem. Një email ju lejon ta rifilloni, pa paguar sërish."},
+    "preview_gone_link": {"fr": "Revenir à ma commande", "en": "Back to my order",
+                          "es": "Volver a mi pedido", "it": "Torna al mio ordine",
+                          "de": "Zurück zu meiner Bestellung",
+                          "nl": "Terug naar mijn bestelling",
+                          "sq": "Kthehu te porosia ime"},
     # V2-67 : bouton « écouter » du nom local (prononciation par l'appareil).
     "listen": {"fr": "Écouter", "en": "Listen", "es": "Escuchar", "it": "Ascolta",
                "de": "Anhören", "nl": "Beluisteren", "sq": "Dëgjo"},
@@ -1688,20 +1763,34 @@ def _itinerary_links(lat: Any, lon: Any, lang: str = "fr") -> str:
 
 
 def _render_pois(pois: list[dict], lang: str = "fr", tab_hash: str = "",
-                 home_city: str = "", country_code: str | None = None) -> str:
+                 home_city: str = "", country_code: str | None = None,
+                 pending: dict | None = None) -> str:
     """Rend les POI d'un chapitre en blocs `.cat` (un par catégorie). `tab_hash`
     (V2-12 : « autour », « logement »…) préfixe l'`id` d'ancre de chaque bloc
     (`id="autour/{code}"`) → cible des tuiles de la grille de services et des
-    liens profonds, fonctionnelle même sans JS."""
-    if not pois:
+    liens profonds, fonctionnelle même sans JS.
+
+    V2-102b — `pending` ({code: méta du catalogue}, aperçu seulement) : une catégorie
+    encore en préparation reçoit son bloc À SA PLACE (même rang, même ancre) avec la
+    mention « en préparation » ; si elle montre déjà des fiches, la mention s'ajoute
+    sous son titre. `pending` vide/None : rendu inchangé à l'octet près."""
+    pending = pending or {}
+    if not pois and not pending:
         return ""
     by_cat: dict[str, list[dict]] = {}
     for p in pois:
         by_cat.setdefault(p["category_code"], []).append(p)
     blocks: list[str] = []
     # Ordre des catégories = celui du seed (V2-12) → cohérent avec la grille de
-    # services (mêmes tuiles, même ordre) et avec l'intention du catalogue.
-    for code, lst in sorted(by_cat.items(), key=lambda kv: category_rank(kv[0])):
+    # services (mêmes tuiles, même ordre) et avec l'intention du catalogue. Tri
+    # STABLE : à rang égal, l'ordre d'arrivée des fiches (comme avant V2-102b).
+    codes = sorted([*by_cat, *(c for c in pending if c not in by_cat)],
+                   key=category_rank)
+    for code in codes:
+        if code not in by_cat:
+            blocks.append(_pending_cat_block(pending[code], lang, tab_hash))
+            continue
+        lst = by_cat[code]
         is_market = code == "market"
         if is_market:
             # V2-33 — un voyageur se repère par JOUR, pas par distance : les marchés
@@ -1852,6 +1941,8 @@ def _render_pois(pois: list[dict], lang: str = "fr", tab_hash: str = "",
                 f'{prose_html}{hours}{meta_html}{nav_html}</div></div>')
         n = len(lst)
         head = f'<h4 class="cat-title">{cat_name} · {n}</h4>'
+        if code in pending:                       # V2-102b : la rubrique se complète
+            head += _pending_note(lang)
         group = f'<div class="poi-group" data-cat="{_esc(code)}">{"".join(cards)}</div>'
         # Liste repliée (V2-09) : 4 cartes visibles, le reste sous « Voir les N
         # autres ». Rendu SSR (bouton masqué par défaut : sans JS toutes les cartes
@@ -2671,6 +2762,117 @@ def _vital_gap_note(pois: list[dict], lang: str) -> str:
             f'{_esc(_t7(lang, key))}</div>')
 
 
+# ── V2-102b : écran de l'APERÇU (guide voyageur à l'étape `preview`) ─────────
+# Principe : à tout moment, l'écran dit ce qu'il montre. Le routeur passe à
+# `render_guide(preview=…)` un contexte construit depuis `/data.preview` :
+#   {"pending": {code: méta du catalogue (+ "fact": type de fait d'origine ou None)},
+#    "facts": [faits de secteur en attente sans catégorie : activities, emergency_numbers],
+#    "poll_s": int, "poll_max_s": int}
+# `preview=None` (guide complet, guide de logement, séjour, vitrine, démo) : AUCUN de
+# ces éléments n'est émis — rendu identique à l'octet près (test de non-régression).
+
+# Un fait de secteur qui s'affiche dans le guide comme une CATÉGORIE (sa rubrique, sa
+# tuile) : les marchés découverts deviennent des fiches `market`, la livraison de repas
+# a sa rubrique `food_delivery` (catégorie du seed, chapitre E). Les activités et les
+# numéros d'urgence ont leur bloc propre (`_PREVIEW_FACT_BLOCKS`). Les règles de tri et
+# de bruit ne s'affichent pas dans un guide voyageur (onglet « logement » absent) : pas
+# d'emplacement, donc rien à annoncer — comme le guide complet.
+PREVIEW_FACT_CATEGORY = {"markets": "market", "food_delivery": "food_delivery"}
+PREVIEW_FACT_BLOCKS = ("activities", "emergency_numbers")
+
+
+def _pending_note(lang: str) -> str:
+    return f'<p class="pending-note">{_esc(_t7(lang, "preview_pending"))}</p>'
+
+
+def _pending_label(meta: dict, lang: str) -> str:
+    """Nom affiché d'une catégorie en attente — le MÊME que sa rubrique une fois remplie."""
+    code = meta["code"]
+    return _seed_label(lang, _i18n_mod.poi_category_key(code), meta.get("name_i18n"), code)
+
+
+def _pending_cat_block(meta: dict, lang: str, tab_hash: str) -> str:
+    """Rubrique « en préparation » d'une catégorie sans fiche : même classe, même
+    `data-cat` et même ancre que la rubrique remplie → la tuile du sommaire, le mode
+    filtré et le retour aux services fonctionnent déjà sur elle."""
+    code = _esc(meta["code"])
+    anchor = f' id="{_esc(tab_hash)}/{code}"' if tab_hash else ""
+    back = (f'<a class="back-services" href="#{_TAB_HASH["around"]}">'
+            f'{_esc(_t(lang, "back_services"))}</a>'
+            if tab_hash == _TAB_HASH["around"] else "")
+    return (f'<div class="cat cat-pending" data-cat="{code}" data-pending="1"{anchor}>'
+            f'<h4 class="cat-title">{_esc(_pending_label(meta, lang))}</h4>'
+            f'{_pending_note(lang)}{back}</div>')
+
+
+def _pending_tile(meta: dict, lang: str) -> tuple[str, int, str]:
+    """Tuile du sommaire d'une catégorie en attente : même place que la tuile remplie
+    (famille, rang), compteur remplacé par « … »."""
+    code = meta["code"]
+    name = _esc(_pending_label(meta, lang))
+    note = _esc(_t7(lang, "preview_pending"))
+    color = _esc(meta.get("map_color") or "#0E5A73")
+    return (meta.get("chapter") or "", category_rank(code),
+            f'<a class="svc-tile svc-pending" href="#{_TAB_HASH["around"]}/{_esc(code)}" '
+            f'data-cat="{_esc(code)}" style="--svc-accent:{color}" '
+            f'aria-label="{name} : {note}">'
+            f'<span class="svc-ic">{category_icon_svg(code, meta.get("icon"))}</span>'
+            f'<span class="svc-name">{name}</span>'
+            f'<span class="svc-count" aria-hidden="true">…</span></a>')
+
+
+def _pending_activities(lang: str) -> tuple[str, tuple[str, int, str]]:
+    """Chapitre « Activités du secteur » en préparation (même structure que V2-73) et sa
+    tuile de tête."""
+    color = _CHAPTER_COLORS[_ACT_CHAPTER]
+    title = _esc(_t7(lang, "activities_title"))
+    chapter = (f'<section class="chapter" data-chapter="{_ACT_CHAPTER}">'
+               f'<h2>{title}</h2>'
+               f'<div class="chapline" style="background:{color}"></div>'
+               f'<div class="cat cat-pending" data-cat="{_ACT_CATEGORY}" data-pending="1" '
+               f'id="{_TAB_HASH["around"]}/{_ACT_CATEGORY}">{_pending_note(lang)}'
+               f'<a class="back-services" href="#{_TAB_HASH["around"]}">'
+               f'{_esc(_t(lang, "back_services"))}</a></div></section>')
+    note = _esc(_t7(lang, "preview_pending"))
+    tile = (_ACT_CHAPTER, 0,
+            f'<a class="svc-tile svc-pending" href="#{_TAB_HASH["around"]}/{_ACT_CATEGORY}" '
+            f'data-cat="{_ACT_CATEGORY}" style="--svc-accent:{_esc(color)}" '
+            f'aria-label="{title} : {note}">'
+            f'<span class="svc-ic">{category_icon_svg(_ACT_CATEGORY, None)}</span>'
+            f'<span class="svc-name">{title}</span>'
+            f'<span class="svc-count" aria-hidden="true">…</span></a>')
+    return chapter, tile
+
+
+def _pending_numbers(lang: str) -> str:
+    """Bloc « Bon à savoir sur place » en préparation (numéros utiles, onglet Urgences)."""
+    return (f'<section class="chapter"><h2>{_t(lang, "good_to_know")}</h2>'
+            f'<div class="chapline" style="background:{_CHAPTER_COLORS["I"]}"></div>'
+            f'<div class="facts cat-pending" data-pending="1"><b class="tt">'
+            f'{_t(lang, "numbers")}</b>{_pending_note(lang)}</div></section>')
+
+
+def _preview_banner(labels: list[str], preview: dict, lang: str) -> str:
+    """Bandeau d'aperçu (non refermable, hors des onglets → visible sur chacun). Ses
+    `data-*` portent les textes des états suivants (complet, délai dépassé, dépublié)
+    et le rythme d'interrogation : `app.js initPreview` les LIT, aucune chaîne en dur."""
+    if labels:
+        text = _t7(lang, "preview_banner").replace("{list}", ", ".join(labels))
+    else:
+        text = _t7(lang, "preview_banner_nolist")
+    attrs = {
+        "data-poll-s": str(int(preview.get("poll_s") or 5)),
+        "data-poll-max-s": str(int(preview.get("poll_max_s") or 0)),
+        "data-done": _t7(lang, "preview_done"),
+        "data-reload": _t7(lang, "preview_reload"),
+        "data-gone": _t7(lang, "preview_gone"),
+        "data-gone-link": _t7(lang, "preview_gone_link"),
+    }
+    attr_html = "".join(f' {k}="{_esc(v)}"' for k, v in attrs.items())
+    return (f'<div class="preview-banner" id="preview-banner" role="status" '
+            f'aria-live="polite"{attr_html}><span class="pb-text">{_esc(text)}</span></div>')
+
+
 def render_guide(prop: dict, sections: list[dict], pois: list[dict],
                  area_facts: dict, token: str, lang: str = "fr", *,
                  base_url: str = "", og_image_url: str | None = None,
@@ -2678,7 +2880,8 @@ def render_guide(prop: dict, sections: list[dict], pois: list[dict],
                  ui_overlay: dict | None = None, variant: str = "house",
                  stay: dict | None = None, canonical_path: str | None = None,
                  manifest: bool = True, api_base: str | None = None,
-                 guest_guide: bool = False, holaquetal_url: str = "") -> str:
+                 guest_guide: bool = False, holaquetal_url: str = "",
+                 preview: dict | None = None) -> str:
     """Rend la page du guide dans `lang`. `ui_overlay` (V2-21a) = carte
     {clé: texte} des libellés statiques traduits pour une langue publiée
     supplémentaire (nl/de/it/sq…) ; vide pour FR/EN/ES (rendu depuis le code).
@@ -2710,7 +2913,8 @@ def render_guide(prop: dict, sections: list[dict], pois: list[dict],
                                   manifest=manifest,
                                   api_base=api_base or f"/g/{token}",
                                   guest_guide=guest_guide,
-                                  holaquetal_url=holaquetal_url)
+                                  holaquetal_url=holaquetal_url,
+                                  preview=preview)
     finally:
         _i18n_mod.reset_overlay(_ov_tok)
 
@@ -2744,7 +2948,8 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
                        variant: str = "house", stay: dict | None = None,
                        canonical_path: str | None = None,
                        manifest: bool = True, api_base: str = "",
-                       guest_guide: bool = False, holaquetal_url: str = "") -> str:
+                       guest_guide: bool = False, holaquetal_url: str = "",
+                       preview: dict | None = None) -> str:
     secrets_example = variant == "showcase"
     requests_enabled = variant != "showcase"
     # Invariant « sections vierges » (V2-07 volet 1bis) : une section virtuelle
@@ -2811,6 +3016,28 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
                      else ["around", "emergency"])
     else:
         tab_order = list(_TAB_ORDER)
+    # V2-102b — aperçu : chaque catégorie en attente va là où le guide complet la
+    # montrerait (rubrique de son chapitre dans l'onglet de ses fiches ; trajets dans
+    # « Arriver »). Un onglet absent de la page (guide voyageur : pas de « logement »)
+    # n'a pas d'emplacement — le guide complet ne la montre pas non plus.
+    pv_by_chapter: dict[str, dict[str, dict]] = {}
+    pv_arrive: list[dict] = []
+    pv_labels: dict[str, list[str]] = {}
+    if preview:
+        for code, meta in (preview.get("pending") or {}).items():
+            fact = meta.get("fact")
+            if fact and _FACT_INLINE.get(fact) and \
+                    _FACT_INLINE[fact](area_facts.get(fact) or {}, lang):
+                continue                       # le fait est déjà là : sa rubrique aussi
+            ch = meta.get("chapter") or ""
+            if arrival_ctx and code in _TRANSPORT_CATEGORIES:
+                if "arrive" in tab_order:
+                    pv_arrive.append(meta)
+                    pv_labels.setdefault("arrive", []).append(_pending_label(meta, lang))
+                continue
+            if _POI_TAB.get(ch, "home") not in tab_order:
+                continue
+            pv_by_chapter.setdefault(ch, {})[code] = meta
     # POI réellement rendus en cartes dans « Autour de vous » (V2-12) : sert de
     # source à la grille de services (mêmes POI, même ordre → tuiles ↔ blocs 1:1).
     around_card_pois: list[dict] = []
@@ -2832,7 +3059,8 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
             around_card_pois.extend(chapter_card_pois)
         pois_html = _render_pois(chapter_card_pois, lang, tab_hash=_TAB_HASH[poi_tab],
                                  home_city=prop.get("city") or "",
-                                 country_code=prop.get("country_code"))
+                                 country_code=prop.get("country_code"),
+                                 pending=pv_by_chapter.get(ch))
         for tab in tab_order:
             inner = list(sec_by_tab.get(tab, []))
             if tab == poi_tab and pois_html:
@@ -2879,6 +3107,11 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
          if p.get("lat") is not None and p.get("lon") is not None])
     big_sos = _render_sos(area_facts, big=True, lang=lang)
     numbers = _render_numbers(area_facts, _CHAPTER_COLORS["I"], lang)
+    pv_facts = set((preview or {}).get("facts") or [])
+    if preview and not numbers and "emergency_numbers" in pv_facts \
+            and "emergency" in tab_order:
+        numbers = _pending_numbers(lang)                      # V2-102b
+        pv_labels.setdefault("emergency", []).append(_t(lang, "numbers"))
     # Carte SOUS la barre SOS, au-dessus des sections santé : là où localiser compte
     # le plus. Émise seulement si le logement est situé ET qu'il y a un lieu médical
     # à cadrer (sinon une épingle maison seule dans « Urgences » n'aide pas).
@@ -2931,6 +3164,22 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
     act_tile = _activities_tile(area_facts.get("activities") or {}, lang)
     if act_tile:
         fact_tiles = [act_tile, *fact_tiles]
+    # V2-102b : tuiles des rubriques en préparation (catégories sans fiche d'« Autour »).
+    pv_act_html = ""
+    if preview:
+        shown = {p["category_code"] for p in around_card_pois}
+        for ch in _CHAPTER_ORDER:
+            if _POI_TAB.get(ch, "home") != "around":
+                continue
+            for code, meta in sorted((pv_by_chapter.get(ch) or {}).items(),
+                                     key=lambda kv: category_rank(kv[0])):
+                pv_labels.setdefault("around", []).append(_pending_label(meta, lang))
+                if code not in shown:
+                    fact_tiles = [*fact_tiles, _pending_tile(meta, lang)]
+        if "activities" in pv_facts and not act_tile:
+            pv_act_html, pv_act_tile = _pending_activities(lang)
+            fact_tiles = [pv_act_tile, *fact_tiles]
+            pv_labels.setdefault("around", []).insert(0, _t7(lang, "activities_title"))
     grid_html = _render_service_grid(around_card_pois, lang, fact_tiles=fact_tiles)
     if grid_html:
         around_inner.append(grid_html)
@@ -2939,7 +3188,8 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
             f'<nav class="chips" aria-label="{_esc(_t(lang, "filter"))}">{"".join(chips)}</nav>')
     # Activités du secteur (V2-73) : vrai CHAPITRE, placé en TÊTE des chapitres de
     # « Autour » (différenciateur). Cartes + carte (marqueurs distincts). Rien si vide.
-    activities_html = _render_activities_chapter(area_facts.get("activities") or {}, lang)
+    activities_html = (_render_activities_chapter(area_facts.get("activities") or {}, lang)
+                       or pv_act_html)
     if activities_html:
         around_inner.append(activities_html)
     around_inner += panels["around"]
@@ -2969,6 +3219,9 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
             _render_transport(transport_pois, prop.get("lat"), prop.get("lon"), lang,
                               area=area),
         ]
+    if pv_arrive:                                             # V2-102b : trajets en attente
+        arrive_inner += [_pending_cat_block(m, lang, "") for m in
+                         sorted(pv_arrive, key=lambda m: category_rank(m["code"]))]
     _labels = {"home": _t(lang, "tab_home"), "emergency": _t(lang, "tab_emergency"),
                "around": _t(lang, "tab_around"), "arrive": _t7(lang, "tab_arrive")}
     _inner = {"home": "".join(panels["home"]),
@@ -3027,6 +3280,17 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
     showcase_banner = (f'<div class="showcase-banner">'
                        f'{_esc(_t(lang, "showcase_banner"))}</div>'
                        if variant == "showcase" else "")
+    # V2-102b : bandeau d'aperçu — rubriques citées DANS L'ORDRE DES ONGLETS, chacune
+    # une fois, toutes tirées des emplacements réellement posés ci-dessus.
+    if preview:
+        health = [_pending_label(meta, lang)             # santé (chap. D) → « Urgences »
+                  for ch in _CHAPTER_ORDER if _POI_TAB.get(ch, "home") == "emergency"
+                  for _c, meta in sorted((pv_by_chapter.get(ch) or {}).items(),
+                                         key=lambda kv: category_rank(kv[0]))]
+        pv_labels["emergency"] = health + pv_labels.get("emergency", [])
+        ordered = [lab for key in tab_order for lab in pv_labels.get(key, [])]
+        ordered = list(dict.fromkeys(ordered))
+        showcase_banner = _preview_banner(ordered, preview, lang) + showcase_banner
     # V2-72 : retour à l'accueil Holaguia depuis l'en-tête (guest ET propriétaire — c'est
     # aussi de l'acquisition). Lien discret vers la racine du site (holaguia.com/).
     home_url = ((base_url or "").rstrip("/") + "/") or "/"
