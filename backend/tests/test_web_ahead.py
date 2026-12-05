@@ -365,9 +365,9 @@ def _spy_launch(monkeypatch) -> list[tuple[list[str], bool]]:
     rec: list[tuple[list[str], bool]] = []
     real = web_ahead.WebAhead.launch
 
-    def spy(self, jobs):
+    def spy(self, jobs, **kw):
         clk = steptime.current()
-        out = real(self, jobs)
+        out = real(self, jobs, **kw)
         rec.append((out, clk is not None and "harvest" in clk.totals))
         return out
     monkeypatch.setattr(web_ahead.WebAhead, "launch", spy)

@@ -1470,6 +1470,14 @@ exposé, peer auth).
   qui leur sont liées (`pipeline.preview_after`, liens de `harvest_order`), et n'est
   traduit que dans la langue du client (`CASAGUIDE_GUEST_PREVIEW_TRANSLATE` 0|1|all) ;
   jamais d'aperçu pour la démo ; couvert par `tests/test_guest_preview_after.py`.
+  V2-102a3 : quand un aperçu consommant les faits de secteur est attendu (mêmes
+  conditions que `_preview_wanted` connues au lancement), `area_facts` est soumise
+  en tête de file (`CASAGUIDE_WEB_AHEAD_FIRST`, `pipeline.web_ahead_first`,
+  `WebAhead.launch(first=)`) et la passe la consomme APRÈS descriptions et juge — qui ne
+  lisent ni `mem` ni les faits (`CASAGUIDE_GUEST_PREVIEW_FACTS_LAST`) ; vide / 0 = ordre
+  de 243ad62. Mesures `area_facts_call_s|done_s|wait_s` ; couvert par
+  `tests/test_preview_facts_first.py`. Si une future évolution fait lire un fait de
+  secteur aux descriptions ou au juge, remettre les faits d'abord.
   **V2-102b — l'écran dit ce qu'il montre.** À l'étape `preview` SEULEMENT, `/g/<jeton>`
   porte un bandeau non refermable hors des onglets (`guide_page._preview_banner`) et une
   rubrique « en préparation » là où chaque entrée de `/data.preview` s'afficherait

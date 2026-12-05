@@ -663,4 +663,8 @@ def test_guest_generation_preview_instants_and_zone_gap(world):
 def test_guest_generation_without_preview_is_unchanged(world):
     _seed(world.db)
     text, _alerts = world.report()
-    assert "aperçu" not in text
+    # V2-102a3 : la ligne « commit » porte le titre du dernier commit du dépôt, qui peut
+    # contenir le mot « aperçu » — elle n'est pas une ligne de la génération voyageur.
+    lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("commit ")]
+    assert any("commit " in ln for ln in text.splitlines())      # la ligne existe bien
+    assert not any("aperçu" in ln for ln in lines)

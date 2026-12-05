@@ -1884,7 +1884,7 @@ def _web_job(name: str, fetch, *args, **kwargs) -> tuple:
 
 def _launch_web_ahead(conn, prop: dict, ai, summary: dict, wanted_codes: set,
                       overture_by_code: dict, origin: tuple,
-                      refresh_sector: bool) -> list[str]:
+                      refresh_sector: bool, *, had_pois: bool = True) -> list[str]:
     """Lancement anticipé (fin de la phase `sector`) : pour chaque collecte, les conditions
     d'entrée et la décision de mémoire de SON étape, prises sans trace ; un appel part
     seulement pour une collecte qui appellerait aujourd'hui. `local_commerces` (besoin
@@ -1951,7 +1951,22 @@ def _launch_web_ahead(conn, prop: dict, ai, summary: dict, wanted_codes: set,
                 and must_call(ce.SHISHA_FACT_TYPE, st.shisha_max_age_days,
                               ce.SHISHA_SCHEMA_V)):
             jobs.append(_web_job("shisha_bars", ce.fetch_shisha_bars, label, cc, ai))
-    return ahead.launch(jobs)
+    return ahead.launch(jobs, first=web_ahead_first(
+        prop, reputed=any(j[0] == REPUTED_FACT_TYPE for j in jobs), had_pois=had_pois))
+
+
+def web_ahead_first(prop: dict, *, reputed: bool, had_pois: bool) -> tuple[str, ...]:
+    """V2-102a3 : collectes soumises en tête de file (`CASAGUIDE_WEB_AHEAD_FIRST`) —
+    seulement quand un aperçu consommant les faits de secteur est ATTENDU : guide
+    voyageur, aperçu allumé, faits dans l'aperçu, hors démo, et les conditions du réordre
+    connues au lancement (`harvest_order` : interrupteur allumé, première génération,
+    appel réputé lancé). Sinon () : ordre de 243ad62 — l'aperçu allumé hors condition
+    reste identique à l'aperçu éteint (V2-102a)."""
+    if (prop.get("guest_guide") and settings.guest_preview
+            and settings.guest_preview_area_facts and not prop.get("demo")
+            and settings.harvest_reorder and not had_pois and reputed):
+        return tuple(settings.web_ahead_first)
+    return ()
 
 
 def _launch_local_commerces_ahead(conn, prop: dict, ai, summary: dict,
@@ -2326,14 +2341,32 @@ def _guest_preview_pass(conn, prop: dict, property_id: str, ai, job_id: str,
     state: dict = {"applied": True}
     timings: dict = {}
 
-    # 1. Faits réglementaires (4a) : le même appel (anticipé, même clé) et la même
-    # décision de mémoire qu'à leur place — consommés plus tôt seulement.
-    if settings.guest_preview_area_facts:
+    ahead = prop.get("_web_ahead")
+
+    def area_facts() -> None:
+        # Faits réglementaires (4a) : le même appel (anticipé, même clé) et la même
+        # décision de mémoire qu'à leur place — consommés plus tôt seulement.
+        # V2-102a3 : mesures — durée propre de l'appel, instant de son rendu, attente.
+        waited0 = ahead.waited_s if ahead is not None else 0.0
         t = steptime._now()
         with steptime.phase("area_facts"):
             _area_facts_step(conn, prop, property_id, job_id, summary, ai)
         timings["area_facts_s"] = round(steptime._now() - t, 2)
+        if ahead is not None:
+            timings["area_facts_wait_s"] = round(ahead.waited_s - waited0, 2)
+            call = ahead.call_s.get("area_facts")
+            timings["area_facts_call_s"] = round(call, 2) if call is not None else None
+            done = ahead.done_at("area_facts")
+            timings["area_facts_done_s"] = (round(done - clk.t0, 2)
+                                             if done is not None and clk is not None
+                                             else None)
         state["area_facts"] = True
+
+    # 1. Faits d'abord (ordre de 243ad62) — ou, V2-102a3, après le juge (ci-dessous) :
+    # ni les descriptions ni le juge ne les lisent ; l'appel anticipé tourne pendant.
+    facts_last = settings.guest_preview_facts_last
+    if settings.guest_preview_area_facts and not facts_last:
+        area_facts()
 
     # 2. Descriptions des fiches éditoriales de l'aperçu (même fonction que 4b ; liste
     # dans l'ordre de `wanted`, sous-suite exacte de la liste d'avant).
@@ -2371,10 +2404,14 @@ def _guest_preview_pass(conn, prop: dict, property_id: str, ai, job_id: str,
                     r["step"], r["duration_s"])}})
     conn.commit()
 
+    # 3 bis. V2-102a3 : faits réglementaires consommés ICI (après descriptions et juge,
+    # avant traduction et publication). Même étape, même appel, même décision.
+    if settings.guest_preview_area_facts and facts_last:
+        area_facts()
+
     # 4. Traduction (reportée à la fin si l'appel réputé a déjà rendu : elle retarderait
     # le guide complet). V2-102a2 : vers la seule langue du client si elle est connue.
     tr: dict = {}
-    ahead = prop.get("_web_ahead")
     targets, why_not = _preview_translate_plan(prop, preview_lang, conn)
     if not translate_preview:
         tr["translate_deferred"] = "traduction confiée à la fin par l'appelant"
@@ -2421,6 +2458,9 @@ def _guest_preview_pass(conn, prop: dict, property_id: str, ai, job_id: str,
         "area_fact_ids": sorted((mem.used if mem is not None else {}).keys()),
         "zone_hint": zone,
         "area_facts_s": timings.get("area_facts_s"),
+        "area_facts_call_s": timings.get("area_facts_call_s"),
+        "area_facts_done_s": timings.get("area_facts_done_s"),
+        "area_facts_wait_s": timings.get("area_facts_wait_s"),
         "describe_s": timings.get("describe_s"),
         "judge_s": timings.get("judge_s"),
         "translate_s": timings.get("translate_s"),
@@ -2776,7 +2816,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 with steptime.phase("web_ahead"):
                     launched = _launch_web_ahead(
                         conn, prop, ai, summary, {c["code"] for c in wanted},
-                        overture_by_code, origin, refresh_sector)
+                        overture_by_code, origin, refresh_sector, had_pois=had_pois)
                 if launched:
                     _progress(f"  ✓ collectes web lancées en arrière-plan "
                               f"({prop['_web_ahead'].limit} à la fois) : "

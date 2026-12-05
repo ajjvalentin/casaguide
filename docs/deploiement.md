@@ -561,6 +561,27 @@ l'aperçu).
 Le service worker passe en `v59` : une réponse `no-store` (aperçu : page et `/data`)
 n'entre plus jamais en cache ; `/secrets` garde son exception (wifi hors ligne).
 
+**V2-102a3 — l'aperçu n'attend plus les faits de secteur.** Deux réglages (dans
+`backend/.env`, puis `sudo systemctl restart casaguide`) ; aucune migration, aucun
+changement de contenu (mêmes appels, mêmes arguments, même nombre d'appels) :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `CASAGUIDE_WEB_AHEAD_FIRST` | `area_facts` | Collectes anticipées soumises EN TÊTE de file, seulement quand un aperçu est attendu : guide voyageur, aperçu allumé, faits dans l'aperçu (`CASAGUIDE_GUEST_PREVIEW_AREA_FACTS=1`), hors démo, et conditions du réordre connues au lancement (`CASAGUIDE_HARVEST_REORDER=1`, première génération, appel réputé lancé) — l'aperçu allumé hors condition reste identique à l'aperçu éteint. Les autres gardent l'ordre « du plus long au plus court ». Variable posée **à vide** = ordre de `243ad62`. L'ordre effectif est dans `steps.web_ahead.launched`. |
+| `CASAGUIDE_GUEST_PREVIEW_FACTS_LAST` | `1` | Dans la passe de l'aperçu, les faits réglementaires sont consommés APRÈS les descriptions et le juge (qui ne les lisent pas), avant traduction et publication. `0` = ordre de `243ad62` (faits d'abord). |
+
+Constat (5/12, Southampton `c01a016d`) : l'appel `area_facts` dure 7 s mais partait en
+dernier (4 fils) ; la passe l'attendait 32 s avant de décrire. Rejoué en simulation
+(`tests/test_preview_facts_first.py::test_southampton_replay`) : aperçu à ~104 s avant,
+~72 s après. L'appel des adresses réputées part toujours immédiatement (2e soumis, au
+moins 2 fils) ; seule la collecte en 4e position attend que `area_facts` libère son fil
+(~7 s), sans effet sur l'aperçu. **Écart assumé** : si l'appel des faits échoue (étape
+non best-effort, le job échoue comme avant, aucun aperçu publié), dans le nouvel ordre
+les descriptions et le juge de l'aperçu ont déjà tourné et sont payés (comptés dans
+`api_costs`). Journal `steps.preview` : `area_facts_call_s` (durée propre de l'appel),
+`area_facts_done_s` (instant de son rendu), `area_facts_wait_s` (attente réelle de la
+passe) — null quand les faits viennent de la mémoire (aucun appel).
+
 **Rappel (5/12)** : sont posés dans le `backend/.env` de production
 `CASAGUIDE_GUEST_PREVIEW=1` (depuis le déploiement de V2-102a, le 5/12) et
 `CASAGUIDE_AI_PARALLEL=8` (depuis le 4/12).

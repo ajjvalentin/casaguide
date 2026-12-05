@@ -125,19 +125,28 @@ class WebAhead:
     def enabled(self) -> bool:
         return self.limit > 1
 
-    def launch(self, jobs: list[tuple[str, Any, Callable[[], Any]]]) -> list[str]:
+    def launch(self, jobs: list[tuple[str, Any, Callable[[], Any]]],
+               first: tuple[str, ...] = ()) -> list[str]:
         """Met en file `jobs` = [(collecte, clé d'arguments, appel)], du plus long au plus
-        court. Plafond 1 : ne fait rien (aucun fil). Rend les collectes lancées."""
+        court. Plafond 1 : ne fait rien (aucun fil). Rend les collectes lancées.
+        V2-102a3 : `first` = collectes soumises en tête (dans cet ordre) ; les autres
+        gardent l'ordre de `_rank`. `first` vide : ordre d'avant, à l'identique."""
         if not self.enabled or not jobs:
             return []
         if self._pool is None:
             self._pool = ThreadPoolExecutor(max_workers=self.limit,
                                             thread_name_prefix="casaguide-web")
+
+        def key(job) -> tuple[int, int]:
+            name = job[0]
+            if name in first:
+                return (0, first.index(name))
+            return (1, _rank(name))
         out = []
-        for name, key, fn in sorted(jobs, key=lambda j: _rank(j[0])):
+        for name, key_, fn in sorted(jobs, key=key):
             if name in self._tasks:
                 continue                       # une collecte = un appel anticipé
-            self._tasks[name] = _Ahead(name, key, self._pool.submit(_run, fn))
+            self._tasks[name] = _Ahead(name, key_, self._pool.submit(_run, fn))
             self.launched.append(name)
             out.append(name)
         return out

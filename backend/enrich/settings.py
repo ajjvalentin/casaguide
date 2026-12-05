@@ -339,6 +339,13 @@ class Settings:
     web_ahead_order: tuple = ("reputed_sorties", "markets", "local_commerces",
                               "activities", "estancos", "shisha_bars", "tobacco_shops",
                               "rental_web", "babysitter", "food_delivery", "area_facts")
+    # V2-102a3 — collectes soumises EN TÊTE de file quand un aperçu du guide voyageur est
+    # attendu (aperçu allumé + faits de secteur dans l'aperçu, hors démo) : l'appel des
+    # faits réglementaires (~7 s) partait en dernier et l'aperçu l'attendait ~30-40 s.
+    # Le reste de la file garde l'ordre de `web_ahead_order`. Vide = ordre de 243ad62.
+    web_ahead_first: tuple = tuple(
+        c.strip() for c in os.getenv("CASAGUIDE_WEB_AHEAD_FIRST", "area_facts").split(",")
+        if c.strip())
     # V2-101 — occuper l'attente des adresses réputées : tant que leur appel anticipé n'est
     # pas consommé, la boucle de moisson traite d'abord les catégories qui ne partagent
     # AUCUN élément avec les « sorties » (première génération seulement). 0 = ordre de
@@ -388,6 +395,12 @@ class Settings:
     # qu'il les affiche. 0 : 4a reste à sa place et l'aperçu sort sans eux.
     guest_preview_area_facts: bool = os.getenv(
         "CASAGUIDE_GUEST_PREVIEW_AREA_FACTS", "1").strip().lower() in (
+        "1", "true", "yes", "on")
+    # V2-102a3 — dans la passe de l'aperçu, les faits réglementaires sont consommés APRÈS
+    # les descriptions et le juge (qui ne les lisent pas), avant traduction et publication :
+    # l'appel anticipé tourne pendant ce temps. 0 = ordre de 243ad62 (faits d'abord).
+    guest_preview_facts_last: bool = os.getenv(
+        "CASAGUIDE_GUEST_PREVIEW_FACTS_LAST", "1").strip().lower() in (
         "1", "true", "yes", "on")
 
     # Offre « Guide Voyageur » (V2-54) — anti-abus & cache. Une même adresse (point
