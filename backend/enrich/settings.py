@@ -346,6 +346,22 @@ class Settings:
     web_ahead_first: tuple = tuple(
         c.strip() for c in os.getenv("CASAGUIDE_WEB_AHEAD_FIRST", "area_facts").split(",")
         if c.strip())
+    # V2-104 — PAYS REFUSÉ PAR LA RECHERCHE WEB (`enrich/web_location.py`). Le fournisseur
+    # refuse certains codes pays dans `user_location.country` (Irlande, 6/12 : « Country
+    # code IE is not supported ») sans en publier la liste. Un refus est MÉMORISÉ dans ce
+    # fichier (partagé par tous les processus du serveur : application, scripts ops/,
+    # sondage `ops/probe_web_search_countries.py`) pendant `…_REFUSAL_DAYS` jours : les
+    # appels suivants partent sans le champ, puis un jour on retente avec.
+    web_search_countries_file: str = os.getenv(
+        "CASAGUIDE_WEB_SEARCH_COUNTRIES_FILE",
+        str(Path(__file__).resolve().parents[1] / "var" / "web_search_countries.json"))
+    web_search_country_refusal_days: int = int(
+        os.getenv("CASAGUIDE_WEB_SEARCH_COUNTRY_REFUSAL_DAYS", "30"))
+    # Sans le pays, la commune reste dans `user_location` (champ facultatif, accepté seul
+    # d'après le schéma de l'outil). 0 = retirer `user_location` en entier — à poser si le
+    # sondage (`--run`, appel de contrôle « commune seule ») la voit refusée.
+    web_search_keep_city_without_country: bool = os.getenv(
+        "CASAGUIDE_WEB_SEARCH_KEEP_CITY", "1").strip().lower() in ("1", "true", "yes", "on")
     # V2-101 — occuper l'attente des adresses réputées : tant que leur appel anticipé n'est
     # pas consommé, la boucle de moisson traite d'abord les catégories qui ne partagent
     # AUCUN élément avec les « sorties » (première génération seulement). 0 = ordre de

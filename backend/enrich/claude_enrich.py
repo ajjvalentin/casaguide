@@ -10,6 +10,7 @@ Chaque appel est comptabilisé (tokens -> centimes) pour la table api_costs.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import json
 import re
@@ -17,7 +18,7 @@ import unicodedata
 
 import anthropic
 
-from . import parallel
+from . import parallel, web_location
 from .overpass import TOBACCO_LICENSED_COUNTRIES, haversine_m
 from .settings import settings
 
@@ -30,6 +31,8 @@ FOOD_DELIVERY_SCHEMA_V = 1
 
 # Tarif de la recherche web de l'API Anthropic : ~10 $ / 1000 requêtes.
 _WEB_SEARCH_USD_PER_REQUEST = 10.0 / 1000
+# Version de l'outil de recherche web (collectes ET sondage des pays, V2-104).
+WEB_SEARCH_TOOL_TYPE = "web_search_20250305"
 # La recherche web tourne dans une boucle serveur : elle peut rendre la main en
 # `pause_turn`. On relance quelques fois avant d'abandonner (best-effort).
 _MAX_WEB_SEARCH_TURNS = 4
@@ -437,14 +440,44 @@ def _ask_web_search_json(client: anthropic.Anthropic, prompt: str, *,
     `web_search_max_attempts`) ; l'échec final lève `WebSearchJSONError` PORTANT le
     coût de chaque essai et le `stop_reason` (troncature `max_tokens` = smoking gun)."""
     tool = {
-        "type": "web_search_20250305", "name": "web_search",
+        "type": WEB_SEARCH_TOOL_TYPE, "name": "web_search",
         "max_uses": max_searches or settings.food_delivery_max_searches,
         "user_location": {"type": "approximate", "country": country_code,
                           "city": city},
     }
+    # V2-104 : un pays que le fournisseur refuse dans `user_location` (mémorisé) part
+    # directement sans lui ; un refus constaté ici est relancé UNE fois sans lui. Pays
+    # accepté : `tool` est celui d'avant V2-104, à l'octet près.
+    state = {"tool": tool, "dropped": None}
+    if web_location.is_refused(country_code):
+        state["tool"] = web_location.without_country(tool)
+        state["dropped"] = (country_code or "").upper()
+        web_location.note(state["dropped"], retried=False)
+
+    def one(m: int):
+        try:
+            return _one_web_call(client, prompt, state["tool"], m)
+        except Exception as exc:
+            refused = web_location.refused_country(exc)
+            if refused is None or not web_location.has_country(state["tool"]):
+                raise   # toute autre erreur : traitement d'avant V2-104
+            web_location.remember_refusal(refused)
+            state["tool"] = web_location.without_country(state["tool"])
+            state["dropped"] = (country_code or refused).upper()
+            web_location.note(state["dropped"], retried=True)
+            return _one_web_call(client, prompt, state["tool"], m)
+
     mt = max_tokens or settings.anthropic_max_tokens
-    return _json_retry(lambda m: _one_web_call(client, prompt, tool, m),
-                       label="web_search", max_tokens=mt)
+    try:
+        data, meta = _json_retry(one, label="web_search", max_tokens=mt)
+    except Exception as exc:
+        if state["dropped"]:
+            with contextlib.suppress(Exception):
+                exc.location_dropped = state["dropped"]
+        raise
+    if state["dropped"]:
+        meta["location_dropped"] = state["dropped"]
+    return data, meta
 
 
 def fetch_food_delivery(city: str, country_code: str,

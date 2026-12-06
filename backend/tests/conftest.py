@@ -28,6 +28,22 @@ def _overture_off_by_default():
 
 
 @pytest.fixture(autouse=True)
+def _web_search_countries_isolated(tmp_path_factory):
+    """V2-104 : la mémoire des pays refusés par la recherche web est un FICHIER partagé
+    (`backend/var/…`) — chaque test en a un vierge, jamais celui du poste."""
+    from enrich import web_location
+    prev = settings.web_search_countries_file
+    settings.web_search_countries_file = str(
+        tmp_path_factory.mktemp("websearch") / "web_search_countries.json")
+    web_location.reset_process_memory()
+    try:
+        yield
+    finally:
+        settings.web_search_countries_file = prev
+        web_location.reset_process_memory()
+
+
+@pytest.fixture(autouse=True)
 def _nominatim_no_wait():
     """V2-79b : la file d'attente Nominatim (1 req/s, backoff sur 429) ne doit jamais
     faire dormir la suite — les tests qui l'exercent injectent leur propre horloge."""

@@ -39,7 +39,7 @@ CREATE TABLE enrichment_jobs (id uuid PRIMARY KEY, property_id uuid, trigger tex
 CREATE TABLE api_costs (id bigserial PRIMARY KEY, job_id uuid, cost_cts numeric);
 CREATE TABLE poi_reviews (id bigserial PRIMARY KEY, state text, poi_id uuid);
 CREATE TABLE properties (id uuid PRIMARY KEY, country_code text, guest_guide boolean,
-    city text, status text);
+    city text, status text, guide_token text);
 CREATE TABLE pois (id uuid PRIMARY KEY, property_id uuid, name text, category_code text,
     source text, phone text, human_fields text[] NOT NULL DEFAULT '{}',
     completion_meta jsonb, status text);
@@ -668,3 +668,47 @@ def test_guest_generation_without_preview_is_unchanged(world):
     lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("commit ")]
     assert any("commit " in ln for ln in text.splitlines())      # la ligne existe bien
     assert not any("aperçu" in ln for ln in lines)
+
+
+# ── V2-104 : collectes web en échec ──────────────────────────────────────────
+
+def _seed_web_failures(dsn: str, steps: dict, *, cc="IE", token="7fc8b72b00aa",
+                       age="2 hours") -> None:
+    pid = uuid.uuid4()
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("INSERT INTO properties VALUES (%s, %s, TRUE, 'Grangegorman', "
+                  "'published', %s)", (pid, cc, token))
+        c.execute("INSERT INTO enrichment_jobs VALUES (%s, %s, 'guest', 'done', %s, NULL,"
+                  f" now() - interval '{age}', now() - interval '{age}')",
+                  (uuid.uuid4(), pid, json.dumps(steps)))
+
+
+def test_web_failures_listed_under_a_regarder(world):
+    """Le guide de Dublin (journal d'AVANT V2-104 : pas de `web_failures`, la règle lit
+    les étapes) et un guide au journal V2-104 rejoignent « À REGARDER »."""
+    _seed(world.db)
+    refused = "Error code: 400 - … Country code IE is not supported."
+    _seed_web_failures(world.db, {"reputed_sorties": {"ok": False, "error": refused},
+                                  "markets": {"ok": False, "error": refused},
+                                  "area_facts": {"ok": True}})
+    _seed_web_failures(world.db, {"web_failures": {"count": 1, "failures": [
+        {"step": "markets", "reason": "boom"}]}},
+                       cc="ES", token="abcdef0123456")
+    _seed_web_failures(world.db, {"markets": {"ok": False, "error": "x"}},
+                       cc="FR", token="0ld0ld0ld0ld", age="9 days")   # hors fenêtre
+    text, alerts = world.report()
+    block = _block(text)
+    assert ("7fc8b72b — Grangegorman, IE — 2 collecte(s) perdue(s)" in block
+            and "pays IE refusé par la recherche web" in block)
+    assert "abcdef01 — Grangegorman, ES — 1 collecte(s) perdue(s)" in block
+    assert "0ld0ld0l" not in text
+    assert sum("collectes web perdues" in a for a in alerts) == 2
+
+
+def test_web_failures_quiet_when_all_went_well(world):
+    _seed(world.db)
+    _seed_web_failures(world.db, {"web_failures": {"count": 0, "failures": []},
+                                  "markets": {"ok": True}})
+    text, alerts = world.report()
+    assert "── Collectes web en échec (7 jours)\n  aucune sur 1 guide(s) voyageur" in text
+    assert alerts == []

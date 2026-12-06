@@ -118,7 +118,8 @@ def generate_guest_guide(*, city: str, country_code: str,
                          refresh_sector: bool = False,
                          heartbeat: "Callable[[], None] | None" = None,
                          on_property: "Callable[[str], None] | None" = None,
-                         guest_lang: str | None = None) -> dict:
+                         guest_lang: str | None = None,
+                         ops_mailer=None) -> dict:
     """Génère (ou ressert depuis le cache) un guide voyageur. Renvoie
     `{"property": <row publiée>, "cached": bool, "summary": <résumé pipeline|None>}`.
 
@@ -227,6 +228,8 @@ def generate_guest_guide(*, city: str, country_code: str,
     summary = pipeline.run_with_retries(
         property_id, use_claude=use_claude, trigger="guest",
         translate_preview=do_translate, preview_lang=guest_lang)
+    # V2-104 : collectes web perdues → l'exploitant le sait (un e-mail par guide).
+    alert_web_failures(property_id, summary, mailer=ops_mailer)
     beat()  # moisson terminée, avant la traduction (V2-64)
 
     # (5) Traduction 7 langues avec UNE REPRISE avant publication (V2-57) : la
@@ -255,6 +258,46 @@ def generate_guest_guide(*, city: str, country_code: str,
         published = repo.get_published_property_by_id(conn, property_id)
     return {"property": published, "cached": False, "summary": summary,
             "quality": quality}
+
+
+def alert_web_failures(property_id: str, summary: dict | None, *, mailer=None) -> bool:
+    """V2-104 : si le job du guide porte au moins une collecte web en échec
+    (`summary["web_failures"]`, posé par le pipeline), UN e-mail à l'exploitant
+    (`CASAGUIDE_OPS_EMAIL`, même canal que le watchdog et la sauvegarde hors site).
+    Best-effort : jamais d'exception, rien ne change pour le client. Rend True si un
+    e-mail est parti. `mailer` None → mailer de l'application (`deps.build_mailer`)."""
+    failures = (summary or {}).get("web_failures") or []
+    if not failures:
+        return False
+    try:
+        if not api_settings.ops_alert_email:
+            log.warning("Guide %s : %d collecte(s) web en échec — CASAGUIDE_OPS_EMAIL "
+                        "absent, alerte non envoyée", property_id, len(failures))
+            return False
+        with db.connect() as conn:
+            row = conn.execute(
+                """SELECT p.guide_token, p.city, p.place_label, p.country_code, j.status
+                     FROM properties p
+                     LEFT JOIN enrichment_jobs j ON j.id = %s
+                    WHERE p.id = %s""",
+                (summary.get("job_id"), property_id)).fetchone()
+        if row is None:
+            return False
+        if mailer is None:
+            from .deps import build_mailer  # noqa: PLC0415 — paresseux (évite le cycle)
+            mailer = build_mailer()
+        mailer.send(api_settings.ops_alert_email, emails.web_failures_alert_email(
+            place=row["place_label"] or row["city"] or "?",
+            country=row["country_code"] or "?", token=row["guide_token"] or "",
+            job_status=row["status"] or "?", failures=failures,
+            location=summary.get("web_location")))
+        log.warning("Guide %s : %d collecte(s) web en échec — alerte envoyée",
+                    property_id, len(failures))
+        return True
+    except Exception:  # noqa: BLE001 — l'alerte ne bloque jamais la livraison
+        log.warning("Alerte des collectes web en échec non envoyée (guide %s).",
+                    property_id, exc_info=True)
+        return False
 
 
 def _record_translate_duration(job_id: str | None, seconds: float,
@@ -311,6 +354,26 @@ def _translate_with_retry(property_id: str,
         published = set(repo.published_langs(conn, property_id))
     missing = [l for l in target if l not in published]
     return missing, (last_error if missing else None)
+
+
+def regenerate_guest_guide(property_id: str, *, use_claude: bool = True,
+                           refresh_sector: bool = False, mailer=None) -> dict:
+    """V2-104 — RE-GÉNÈRE un guide voyageur existant, SUR SA FICHE (même jeton, même
+    lien déjà envoyé au client) : le chemin de ré-enrichissement existant
+    (`pipeline.run_with_retries`, comme `ops/make_demo_guide.py --force` et le CLI du
+    pipeline), puis la traduction avec sa reprise (`_translate_with_retry`). Jamais le
+    tunnel de commande : il créerait une NOUVELLE fiche — et le cache de proximité y
+    recopierait le guide dégradé. Les collectes en échec n'ont rien écrit en mémoire de
+    secteur : elles sont rappelées d'elles-mêmes. Aucun e-mail au client ; alerte à
+    l'exploitant si des collectes échouent encore."""
+    summary = pipeline.run_with_retries(property_id, use_claude=use_claude,
+                                        trigger="guest", refresh_sector=refresh_sector)
+    alert_web_failures(property_id, summary, mailer=mailer)
+    missing, err = _translate_with_retry(property_id)
+    summary["missing_langs"] = missing
+    if err:
+        summary["translation_error"] = err
+    return summary
 
 
 def _build_quality(summary: dict, missing_langs: list[str],
@@ -464,7 +527,8 @@ def fulfill_order_bg(order_id: str, mailer, base_url: str) -> None:
             anchor_kind=order.get("anchor_kind"),
             email=order["email"], ip=order["ip"],
             use_claude=True, do_translate=True, enforce_limits=False,
-            heartbeat=_beat, on_property=_link, guest_lang=order.get("lang"))
+            heartbeat=_beat, on_property=_link, guest_lang=order.get("lang"),
+            ops_mailer=mailer)
     except Exception as exc:  # noqa: BLE001 — mismatch/pipeline : jamais de re-paiement
         _fail_and_offer_retry(f"{type(exc).__name__}: {exc}", failure_kind_of(exc))
         return

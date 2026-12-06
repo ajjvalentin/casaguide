@@ -1498,6 +1498,25 @@ exposé, peer auth).
   VOULU du rendu d'un guide complet. Couvert par `tests/test_guide_preview_screen.py`,
   `frontend-tests/guide-preview.test.mjs`, `voyageur-merci.test.mjs`,
   `guide-sw-nostore.test.mjs` (SW réel dans un bac à sable Node, sans navigateur).
+- **Pays refusé par la recherche web (V2-104, `enrich/web_location.py`)** : le fournisseur
+  refuse certains codes dans `user_location.country` de l'outil `web_search` (Dublin, 6/12 :
+  « Country code IE is not supported », neuf collectes perdues, guide livré sans un mot) et
+  n'en publie pas la liste → **aucune liste de pays en dur**. `_ask_web_search_json` relance
+  UNE fois sans le pays sur CE refus seul (`refused_country` : 400 `invalid_request_error`
+  + texte ; toute autre erreur garde son traitement) ; le refus est mémorisé dans un
+  FICHIER partagé (`CASAGUIDE_WEB_SEARCH_COUNTRIES_FILE`, 30 j,
+  `CASAGUIDE_WEB_SEARCH_COUNTRY_REFUSAL_DAYS`) que lit aussi le sondage
+  `ops/probe_web_search_countries.py`. Pays accepté : corps identique à `fa5218f` (test à
+  l'octet) — ne jamais ajouter de clé à l'outil sans le revérifier. Les fils de collecte
+  (V2-100) écrivent ce fichier et le collecteur du job (`JobLog`, via `web_location.scope`
+  posé par `pipeline._located`) : seule exception à « les fils ne font que l'appel ».
+  `steps.web_failures` (toujours présent, règle `web_location.web_failures` — lue aussi par
+  la recette et `ops/web_failures.py`), `location_dropped` par collecte, `steps.
+  web_location` ; e-mail à `CASAGUIDE_OPS_EMAIL` (un par guide, `guest_guides.
+  alert_web_failures`). Une nouvelle collecte web doit passer par `_web_call`/`_web_job`
+  (ou un `web_location.scope`) et figurer dans `web_location.WEB_STEPS`. La livraison au
+  client n'a PAS changé (décision d'André attendue). Couvert par `tests/test_web_location.py`
+  (rejeu de Dublin) et `tests/test_recette.py`. Runbook : `docs/deploiement.md` § 1.22.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

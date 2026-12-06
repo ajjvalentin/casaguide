@@ -479,6 +479,55 @@ def check_guest_generation(ctx: Context) -> Section:
     return s
 
 
+WEB_FAILURES_WINDOW_D = 7
+
+
+def _web_location():
+    """`enrich.web_location` (règle unique des collectes web en échec, V2-104)."""
+    backend = str(_HERE.parent / "backend")
+    if backend not in sys.path:
+        sys.path.insert(0, backend)
+    from enrich import web_location  # noqa: PLC0415
+    return web_location
+
+
+@check("Collectes web en échec (7 jours)")
+def check_web_failures(ctx: Context) -> Section:
+    """V2-104 : guides voyageur dont le DERNIER job des 7 derniers jours a perdu au moins
+    une collecte web (Dublin, 6/12 : neuf collectes perdues, guide livré sans un mot).
+    Lu dans `steps` (règle `web_location.web_failures`, valable aussi pour les jobs
+    d'avant V2-104) ; chaque guide rejoint « À REGARDER »."""
+    s = Section()
+    wl = _web_location()
+    rows = ctx.db.execute(
+        """SELECT DISTINCT ON (j.property_id) j.property_id, j.status, j.steps,
+                  j.started_at, p.guide_token, p.city, p.country_code
+             FROM enrichment_jobs j JOIN properties p ON p.id = j.property_id
+            WHERE p.guest_guide
+              AND j.started_at > now() - make_interval(days => %s)
+            ORDER BY j.property_id, j.started_at DESC""",
+        (WEB_FAILURES_WINDOW_D,)).fetchall()
+    bad = []
+    for r in rows:
+        fails = wl.job_failures(r["steps"])
+        if fails:
+            bad.append((r, fails))
+    if not bad:
+        s.lines.append(f"aucune sur {len(rows)} guide(s) voyageur")
+        return s
+    bad.sort(key=lambda t: t[0]["started_at"], reverse=True)
+    for r, fails in bad:
+        reasons = sorted({f.get("reason") or "?" for f in fails})
+        line = (f"{(r['guide_token'] or '?')[:8]} — {r['city'] or '?'}, "
+                f"{r['country_code'] or '?'} — {len(fails)} collecte(s) perdue(s) "
+                f"({_fmt_dt(r['started_at'])}, job {r['status']}) : "
+                + " ; ".join(reasons))
+        s.lines.append(line)
+        s.alerts.append("collectes web perdues : " + line)
+    s.lines.append("relance : ops/web_failures.py --rerun <jeton> (à blanc, puis --run)")
+    return s
+
+
 @check("Mémoire par lieu")
 def check_place_memory(ctx: Context) -> Section:
     """V2-99b — ce que la mémoire par lieu contient, et ce qu'elle a apporté au dernier

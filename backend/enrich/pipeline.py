@@ -30,7 +30,8 @@ import httpx
 
 from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
                overpass, overture)
-from . import content_rules, journal, parallel, place_memory, sector, steptime, web_ahead
+from . import (content_rules, journal, parallel, place_memory, sector, steptime, web_ahead,
+               web_location)
 from .sector_store import SectorMemory
 from .settings import settings
 
@@ -296,8 +297,10 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
         return kept
     try:
         with conn.transaction():
-            qual, meta = claude_enrich.qualify_services(
-                code, label, todo, _label(prop), prop["country_code"], ai, today=today)
+            with web_location.scope(prop.get("_web_loc"), step):
+                qual, meta = claude_enrich.qualify_services(
+                    code, label, todo, _label(prop), prop["country_code"], ai,
+                    today=today)
             db.record_costs(conn, property_id, job_id, "anthropic",
                             "service_rules", meta["attempts"])
             summary["cost_cts"] += meta["cost_cts"]
@@ -1873,13 +1876,27 @@ def _web_call(prop: dict, name: str, fetch, *args, **kwargs):
     anticipé identique (attendu s'il tourne ; son exception relevée ICI, dans le `try` de
     l'étape). Hors exécution (pas de `_web_ahead`) : l'appel direct."""
     return web_ahead.take(prop.get("_web_ahead"), name, _web_key(fetch, args, kwargs),
-                          lambda: fetch(*args, **kwargs))
+                          _located(prop, name, fetch, args, kwargs))
 
 
-def _web_job(name: str, fetch, *args, **kwargs) -> tuple:
+def _located(prop: dict, name: str, fetch, args: tuple, kwargs: dict):
+    """L'appel `fetch`, rattaché à la collecte `name` dans le journal du pays retiré
+    (V2-104, `web_location.scope`) — dans le fil qui l'exécute. Hors exécution (pas de
+    `_web_loc`) : l'appel nu."""
+    job_log = prop.get("_web_loc")
+
+    def call():
+        with web_location.scope(job_log, name):
+            return fetch(*args, **kwargs)
+    return call
+
+
+def _web_job(name: str, fetch, *args, job_log=None, **kwargs) -> tuple:
     """(collecte, clé, appel) pour `WebAhead.launch` — l'appel NE fait QUE `fetch` : aucune
-    connexion, aucune écriture, ni `mem`, ni `summary`, ni horloge, ni cache partagé."""
-    return (name, _web_key(fetch, args, kwargs), lambda: fetch(*args, **kwargs))
+    connexion, aucune écriture, ni `mem`, ni `summary`, ni horloge. Seule exception
+    (V2-104) : le journal du pays retiré (`job_log`, sous verrou) et la mémoire des refus."""
+    return (name, _web_key(fetch, args, kwargs),
+            _located({"_web_loc": job_log}, name, fetch, args, kwargs))
 
 
 def _launch_web_ahead(conn, prop: dict, ai, summary: dict, wanted_codes: set,
@@ -1900,6 +1917,10 @@ def _launch_web_ahead(conn, prop: dict, ai, summary: dict, wanted_codes: set,
     lang = prop.get("default_lang") or "fr"
     today = _dt.date.today().isoformat()
     jobs = []
+    jl = prop.get("_web_loc")
+
+    def _job(*a, **kw):
+        return _web_job(*a, job_log=jl, **kw)
 
     def must_call(fact_type, max_age, schema_v, refresh=refresh_sector) -> bool:
         return not mem.decide(conn, fact_type, max_age_days=max_age, schema_v=schema_v,
@@ -1912,45 +1933,45 @@ def _launch_web_ahead(conn, prop: dict, ai, summary: dict, wanted_codes: set,
                 and not reputed_decision(conn, mem, refresh_sector).use):
             density, _src = _sorties_density(summary.get("_sorties_pool") or [],
                                              overture_by_code, origin)
-            jobs.append(_web_job(REPUTED_FACT_TYPE, ce.fetch_reputed_places, label, cc, ai,
+            jobs.append(_job(REPUTED_FACT_TYPE, ce.fetch_reputed_places, label, cc, ai,
                                  today=today, lang=lang,
                                  target=st.reputed_target(density)))
         # Loueurs (boucle de moisson, catégorie `rental`).
         if "rental" in wanted_codes and must_call(ce.RENTAL_WEB_FACT_TYPE,
                                                   st.rental_web_max_age_days,
                                                   ce.RENTAL_WEB_SCHEMA_V):
-            jobs.append(_web_job("rental_web", ce.fetch_rentals, label, cc, ai, today=today))
+            jobs.append(_job("rental_web", ce.fetch_rentals, label, cc, ai, today=today))
         # 4a. Faits réglementaires : les trois présents et de moins de 180 jours.
         reg_ages = [mem.get(conn, ft)[1] for ft in sector.REGULATORY_FACT_TYPES]
         if any(a is None or a > _REGULATORY_MAX_AGE_DAYS for a in reg_ages):
-            jobs.append(_web_job("area_facts", ce.fetch_area_facts,
+            jobs.append(_job("area_facts", ce.fetch_area_facts,
                                  _commune_label(prop), cc, ai))
         # 4a-bis, 4d, 4e, 4f.
         if must_call(ce.FOOD_DELIVERY_FACT_TYPE, st.food_delivery_max_age_days,
                      ce.FOOD_DELIVERY_SCHEMA_V):
-            jobs.append(_web_job("food_delivery", ce.fetch_food_delivery, label, cc, ai))
+            jobs.append(_job("food_delivery", ce.fetch_food_delivery, label, cc, ai))
         if prop.get("lat") is not None and must_call(ce.BABYSITTER_FACT_TYPE,
                                                      st.babysitter_max_age_days,
                                                      ce.BABYSITTER_SCHEMA_V):
-            jobs.append(_web_job("babysitter", ce.fetch_babysitters, label, cc, ai,
+            jobs.append(_job("babysitter", ce.fetch_babysitters, label, cc, ai,
                                  today=today))
         if must_call(ce.MARKET_FACT_TYPE, st.market_max_age_days, ce.MARKET_SCHEMA_V):
-            jobs.append(_web_job("markets", ce.fetch_markets, label, cc, ai, today=today))
+            jobs.append(_job("markets", ce.fetch_markets, label, cc, ai, today=today))
         # Activités : âge seul, jamais forcées par `--refresh-sector` (inchangé).
         if must_call(ce.ACTIVITIES_FACT_TYPE, st.activities_max_age_days, None,
                      refresh=False):
-            jobs.append(_web_job("activities", ce.fetch_activities, label, cc, ai,
+            jobs.append(_job("activities", ce.fetch_activities, label, cc, ai,
                                  lang=lang))
         # (4h) Estancos & chicha : catégorie demandée (+ pays licencié / réglage).
         if ("tobacco" in wanted_codes
                 and (cc or "").upper() in ce.TOBACCO_LICENSED_COUNTRIES
                 and must_call(ce.ESTANCO_FACT_TYPE, st.estanco_max_age_days,
                               ce.ESTANCO_SCHEMA_V)):
-            jobs.append(_web_job("estancos", ce.fetch_estancos, label, cc, ai))
+            jobs.append(_job("estancos", ce.fetch_estancos, label, cc, ai))
         if ("bar" in wanted_codes and st.shisha_enabled
                 and must_call(ce.SHISHA_FACT_TYPE, st.shisha_max_age_days,
                               ce.SHISHA_SCHEMA_V)):
-            jobs.append(_web_job("shisha_bars", ce.fetch_shisha_bars, label, cc, ai))
+            jobs.append(_job("shisha_bars", ce.fetch_shisha_bars, label, cc, ai))
     return ahead.launch(jobs, first=web_ahead_first(
         prop, reputed=any(j[0] == REPUTED_FACT_TYPE for j in jobs), had_pois=had_pois))
 
@@ -1993,7 +2014,8 @@ def _launch_local_commerces_ahead(conn, prop: dict, ai, summary: dict,
             return []
     return ahead.launch([_web_job(
         claude_enrich.LOCAL_COMMERCE_FACT_TYPE, claude_enrich.fetch_local_commerces,
-        _label(prop), prop["country_code"], ai, lang=prop.get("default_lang") or "fr")])
+        _label(prop), prop["country_code"], ai, lang=prop.get("default_lang") or "fr",
+        job_log=prop.get("_web_loc"))])
 
 
 def _settle_one(conn, prop: dict, job_id: str, summary: dict,
@@ -2053,6 +2075,43 @@ def _settle_web_ahead(conn, prop: dict, job_id: str, summary: dict) -> None:
         ahead.close()
     if unconsumed:
         summary["web_ahead_unconsumed"] = unconsumed
+
+
+# ── V2-104 : collectes web en échec, pays retiré — dans `steps`, jamais tu ─────
+
+def _record_web_health(conn, prop: dict, job_id: str, summary: dict) -> None:
+    """Fin de job (succès OU échec, après le solde des collectes anticipées) :
+    `location_dropped` dans chaque collecte partie sans pays, résumé `steps.
+    web_location` (si au moins une), et `steps.web_failures` = `{count, failures}`
+    (collectes web en échec, liste vide si tout va bien ; un OBJET, comme toute étape,
+    pour porter `duration_s`) — la liste aussi dans le résumé. Best-effort : une mesure
+    ne fait jamais échouer un job."""
+    try:
+        job_log: web_location.JobLog | None = prop.get("_web_loc")
+        loc = job_log.summary() if job_log is not None else None
+        if loc:
+            with steptime.phase("web_location"):
+                for name, e in sorted(job_log.by_step.items()):
+                    db.job_step_merge(conn, job_id, name,
+                                      {"location_dropped": e["country"]})
+                db.job_step(conn, job_id, "web_location", loc)
+            summary["web_location"] = loc
+        with steptime.phase("web_failures"):
+            steps, _costs = db.job_steps_and_costs(conn, job_id)
+            failures = web_location.web_failures(steps)
+            db.job_step(conn, job_id, "web_failures",
+                        {"count": len(failures), "failures": failures})
+        summary["web_failures"] = failures
+        conn.commit()
+        if failures:
+            _progress(f"  ⚠ {len(failures)} collecte(s) web en échec : "
+                      + ", ".join(f"{f['step']} ({f['reason']})" for f in failures))
+    except Exception as exc:  # noqa: BLE001 — la mesure ne casse jamais un job
+        log.warning("Bilan des collectes web non enregistré : %s", exc)
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ── V2-101 : occuper l'attente des adresses réputées ──────────────────────────
@@ -2616,6 +2675,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
 
     with db.connect() as conn:
         prop = db.load_property(conn, property_id)
+        # V2-104 : collectes parties sans pays (refusé par la recherche web).
+        prop["_web_loc"] = web_location.JobLog()
         # V2-101 : compté AVANT toute étape qui écrit des fiches — seule une PREMIÈRE
         # génération (aucune fiche) peut réordonner la boucle de moisson.
         had_pois = db.property_has_pois(conn, property_id)
@@ -3260,9 +3321,11 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                     try:
                         with conn.transaction():
                             label = db.category_label_fr(conn, cat)
-                            done, meta = claude_enrich.complete_service_pois(
-                                cat, label, todo, _label(prop),
-                                prop["country_code"], ai, today=today)
+                            with web_location.scope(prop.get("_web_loc"),
+                                                    "service_complete"):
+                                done, meta = claude_enrich.complete_service_pois(
+                                    cat, label, todo, _label(prop),
+                                    prop["country_code"], ai, today=today)
                             filled: set[str] = set()
                             for p in todo:
                                 res = done.get(p["id"])
@@ -3626,6 +3689,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 db.save_property_fact_ids(conn, property_id, mem.used)
                 summary["area_fact_ids"] = dict(mem.used)
             _settle_web_ahead(conn, prop, job_id, summary)
+            _record_web_health(conn, prop, job_id, summary)
             with steptime.phase("memory_coherence"):
                 _check_memory_coherence(conn, job_id, summary)
             _record_timing(conn, job_id)
@@ -3647,6 +3711,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             # V2-100 : un appel payé n'est jamais perdu de vue — les collectes anticipées
             # non consommées sont attendues et leur coût enregistré (aucune mémoire écrite).
             _settle_web_ahead(conn, prop, job_id, summary)
+            _record_web_health(conn, prop, job_id, summary)
             _record_timing(conn, job_id)
             db.job_finish(conn, job_id, "failed", error=f"{type(exc).__name__}: {exc}")
             conn.commit()

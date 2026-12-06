@@ -517,3 +517,55 @@ def offsite_backup_failed_email(reason: str, when_utc: str, local_file: str) -> 
     )
     return Email(subject=subject, text=text, html=_shell(
         "Copie hors site en échec", body_html))
+
+
+def web_failures_alert_email(*, place: str, country: str, token: str,
+                             job_status: str, failures: list[dict],
+                             location: dict | None = None) -> Email:
+    """Alerte d'exploitation (V2-104) : un guide voyageur s'est terminé avec au moins une
+    collecte web en échec. UN e-mail par guide (jamais par collecte). Même patron que
+    `watchdog_restart_email`. `failures` = `[{step, reason}]` (motifs déjà courts) ;
+    `location` = résumé `steps.web_location` s'il y en a un. Le guide a été traité comme
+    d'habitude (statut, publication, courriel au client inchangés) : l'e-mail le DIT."""
+    short = (token or "?")[:8]
+    subject = (f"{_BRAND} — guide {short} ({place}, {country}) : "
+               f"{len(failures)} collecte(s) web perdue(s)")
+    lines = "\n".join(f"  - {f.get('step')} : {f.get('reason')}" for f in failures)
+    loc_txt = ""
+    if location:
+        loc_txt = (f"\nPays retiré de la recherche web : {location.get('country')} — "
+                   f"{location.get('calls_without_location')} appel(s) partis sans lui, "
+                   f"{location.get('retried_after_refusal')} relancé(s) après refus.\n")
+    cmd = (f"sudo -u casaguide /opt/casaguide/.venv/bin/python "
+           f"/opt/casaguide/ops/web_failures.py --rerun {short}")
+    text = (
+        "Bonjour,\n\n"
+        f"Le guide voyageur {short} ({place}, {country}) s'est terminé "
+        f"(job {job_status}) avec {len(failures)} collecte(s) web en échec :\n"
+        f"{lines}\n{loc_txt}\n"
+        "Le guide a été traité comme d'habitude (publication et courriel au client "
+        "inchangés). Pour le relancer :\n"
+        f"  {cmd}        (à blanc ; ajouter --run pour relancer)\n\n"
+        f"— Supervision {_BRAND}"
+    )
+    items = "".join(
+        f"<li><strong>{_html.escape(str(f.get('step')))}</strong> : "
+        f"{_html.escape(str(f.get('reason')))}</li>" for f in failures)
+    loc_html = (f'<p style="margin:0 0 12px;">{_html.escape(loc_txt.strip())}</p>'
+                if loc_txt else "")
+    body_html = (
+        '<p style="margin:0 0 12px;">Bonjour,</p>'
+        f'<p style="margin:0 0 12px;">Le guide voyageur <strong>{_html.escape(short)}'
+        f'</strong> ({_html.escape(place)}, {_html.escape(country)}) s\'est terminé '
+        f'(job {_html.escape(job_status)}) avec <strong>{len(failures)}</strong> '
+        "collecte(s) web en échec :</p>"
+        f'<ul style="margin:0 0 16px;padding:12px 14px 12px 32px;background:{_SAND};'
+        f'border-radius:8px;font-size:14px;color:{_INK};">{items}</ul>'
+        f"{loc_html}"
+        '<p style="margin:0 0 12px;">Le guide a été traité comme d\'habitude '
+        "(publication et courriel au client inchangés).</p>"
+        f'<p style="margin:0;font-size:14px;color:{_MUTED};">Relance (à blanc, puis '
+        f"<code>--run</code>) : <code>{_html.escape(cmd)}</code></p>"
+    )
+    return Email(subject=subject, text=text, html=_shell(
+        "Collectes web en échec", body_html))

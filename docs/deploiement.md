@@ -586,6 +586,73 @@ passe) — null quand les faits viennent de la mémoire (aucun appel).
 `CASAGUIDE_GUEST_PREVIEW=1` (depuis le déploiement de V2-102a, le 5/12) et
 `CASAGUIDE_AI_PARALLEL=8` (depuis le 4/12).
 
+### 1.22 Pays refusé par la recherche web (V2-104)
+
+**Aucune migration.** Constat du 6/12 (guide `7fc8b72b`, Grangegorman, Dublin) : les neuf
+appels avec recherche web refusés par le fournisseur (`400 invalid_request_error —
+tools.0.web_search_20250305: Country code IE is not supported.`), neuf collectes perdues,
+guide livré comme un guide normal. Le fournisseur ne publie pas la liste des pays qu'il
+accepte dans `user_location.country` : aucune liste n'est codée en dur.
+
+**Relance.** Un appel refusé pour ce motif (et lui seul, `enrich/web_location.
+refused_country`) est refait UNE fois, à l'identique, sans `user_location.country` (la
+commune reste ; prompt inchangé). Pays accepté : requête identique à `fa5218f`.
+
+**Mémoire du refus.** Fichier JSON partagé par tous les processus du serveur (application,
+scripts `ops/`, sondage) : `CASAGUIDE_WEB_SEARCH_COUNTRIES_FILE` (défaut
+`/opt/casaguide/backend/var/web_search_countries.json`, hors dépôt, survit aux
+déploiements) ; doublée d'une mémoire du processus si le fichier est inécrivable. **Durée
+: `CASAGUIDE_WEB_SEARCH_COUNTRY_REFUSAL_DAYS` (30 jours)**. Pendant cette durée, tout
+appel (même guide, guides suivants) part directement sans le pays ; à l'échéance, le
+premier appel retente avec (un refus ne coûte rien ; il est relancé et re-mémorisé). Un
+sondage qui voit le pays accepté efface le refus. Avec des collectes en simultané
+(`CASAGUIDE_WEB_PARALLEL=4`), les appels déjà partis avant le premier refus sont chacun
+refusés puis relancés une fois (simulé : 1 à 2 refus sur 8 appels).
+`CASAGUIDE_WEB_SEARCH_KEEP_CITY=0` : sans le pays, retirer `user_location` en entier (à
+poser seulement si le contrôle du sondage voit la commune seule refusée).
+
+**Le dire.** `steps.web_failures` (toujours présent : `{count, failures}`, liste vide si
+tout va bien) liste les collectes web en échec avec un motif court ; chaque collecte partie sans pays porte
+`location_dropped: "IE"` et `steps.web_location` résume (pays, appels partis sans lui,
+relances après refus). Un guide voyageur terminé avec au moins une collecte web en échec
+envoie **un** e-mail à `CASAGUIDE_OPS_EMAIL` (même canal que le watchdog et la copie hors
+site ; absent → journalisé seulement). La recette liste, sous « À REGARDER », les guides
+des 7 derniers jours au dernier job ayant perdu une collecte (section « Collectes web en
+échec (7 jours) » ; lit aussi les jobs d'avant V2-104 — le guide de Dublin y apparaîtra).
+Ce que reçoit le client ne change pas (statut, publication, courriel).
+
+**Rattrapage** (rien ne part tout seul) :
+
+```bash
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/web_failures.py
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/web_failures.py --rerun 7fc8b72b        # à blanc
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/web_failures.py --rerun 7fc8b72b --run  # relance
+```
+
+La relance re-génère le guide **sur sa fiche** (même jeton, même lien) par le
+ré-enrichissement existant (`pipeline.run_with_retries`, puis traduction avec reprise),
+sans e-mail au client. Jamais par le tunnel de commande : il créerait une nouvelle fiche,
+que le cache de proximité remplirait en recopiant le guide dégradé.
+
+**Sondage des pays** (lancé à la main, une fois, puis à volonté) :
+
+```bash
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/probe_web_search_countries.py        # à blanc
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/probe_web_search_countries.py --run  # sonde
+```
+
+Une requête minimale par code ISO 3166-1 alpha-2 (249) + un appel de contrôle « commune
+seule, sans pays » ; même modèle et même version d'outil que les collectes, `max_tokens`
+5, `max_uses` 1, 1,5 s entre deux appels (`--interval`), sur 429 attente puis un essai.
+Classement accepté / refusé / erreur (une erreur n'est jamais « refusé » ; `--run`
+suivant la retente). Reprise après interruption (`backend/var/ops/web_search_probe.json`).
+Le résultat alimente la mémoire du refus : un pays refusé part sans le champ dès le premier
+appel. **Coût estimé d'un sondage complet : 250 appels, au plus ~0,8 ct chacun d'après le
+plafond d'entrée retenu (3 000 jetons au tarif de `claude-sonnet-4-6`), soit ≈ 2 € au
+maximum ; un refus ne coûte rien ; durée ≈ 12 min.** Coût réel affiché à la fin. La clé
+`ANTHROPIC_API_KEY` est lue dans `backend/.env`, jamais affichée. Le sondage ne remplace
+pas la relance à la volée (la liste du fournisseur peut changer).
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :
