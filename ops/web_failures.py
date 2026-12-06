@@ -10,11 +10,17 @@ ne relance RIEN tout seul.
     python ops/web_failures.py --rerun 7fc8b72b     # À BLANC : ce qui serait relancé
     python ops/web_failures.py --rerun 7fc8b72b --run   # relance la génération
 
-La relance RE-GÉNÈRE le guide SUR SA FICHE (même jeton, même lien envoyé au client) par
-le chemin de ré-enrichissement existant (`api.guest_guides.regenerate_guest_guide` →
-`pipeline.run_with_retries`, puis traduction avec reprise). Aucun e-mail au client ;
-l'exploitant reçoit l'alerte habituelle si des collectes échouent encore. Le jeton peut
+V2-107 — la relance est CIBLÉE (`api.guest_hold.manual_relaunch`), SUR LA FICHE du guide
+(même jeton, même lien) : le pipeline repasse, mais seules les collectes en panne sont
+repayées (les autres sont en mémoire de secteur), et la complétion 4c des fiches déjà
+retenues n'est JAMAIS relancée (l'ancien chemin `regenerate_guest_guide` l'était : Dublin,
+6/12, 560 ct dont ~280 de complétion). Si une COMMANDE est retenue sur ce guide et que la
+relance le rend complet, il est LIVRÉ : publication `complete`, commande terminée,
+courriel « votre guide est prêt » au client. Sinon aucun e-mail au client. Le jeton peut
 être abrégé (8 caractères au moins) s'il est unique.
+
+La liste montre aussi les commandes RETENUES (jeton, pays, âge, essais, prochaine
+relance automatique).
 
 Charge `backend/.env` lui-même (OPS-1). À lancer avec l'utilisateur de l'application :
     sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/web_failures.py
@@ -85,6 +91,32 @@ def find_guide(conn, token: str) -> dict:
     return rows[0]
 
 
+def list_held(conn) -> list[dict]:
+    """Commandes retenues (V2-107), plus anciennes d'abord. Lecture seule."""
+    from api import repo  # noqa: PLC0415
+    return [dict(r) for r in repo.held_guest_orders(conn)]
+
+
+def _print_held(orders: list[dict]) -> None:
+    import datetime as dt  # noqa: PLC0415
+    if not orders:
+        print("Aucune commande retenue.")
+        return
+    now = dt.datetime.now(dt.timezone.utc)
+    print(f"{len(orders)} commande(s) RETENUE(S) (guide incomplet, non livré) :")
+    for o in orders:
+        age = (now - o["held_at"]) if o.get("held_at") else None
+        nxt = (o["hold_next_at"].strftime("%d/%m %H:%M") if o.get("hold_next_at")
+               else "aucune (main à l'exploitant)")
+        print(f"  {(o.get('property_guide_token') or '?')[:8]}  {o.get('city') or '?'} "
+              f"({o.get('country_code') or '?'})  retenue depuis "
+              f"{(str(age).split('.')[0]) if age else '?'}  — {o.get('hold_attempts', 0)} "
+              f"relance(s), prochaine : {nxt}")
+        if o.get("hold_reason"):
+            print(f"      · {o['hold_reason']}")
+    print()
+
+
 def _print_list(guides: list[dict]) -> None:
     if not guides:
         print("Aucun guide voyageur dont la dernière génération a perdu une collecte "
@@ -127,6 +159,7 @@ def main(argv: list[str] | None = None, *, regenerate=None) -> int:
 
     with db.connect() as conn:
         if not args.rerun:
+            _print_held(list_held(conn))
             _print_list(list_failed(conn, args.days))
             return 0
         try:
@@ -145,21 +178,24 @@ def main(argv: list[str] | None = None, *, regenerate=None) -> int:
         print("La dernière génération de ce guide n'a perdu aucune collecte web "
               "(jobs de traduction, copie et revérification ignorés).")
     if not args.run:
-        print("À BLANC : rien n'est relancé. Ajouter --run pour re-générer ce guide sur sa "
-              "fiche (même lien ; aucun e-mail au client).")
+        print("À BLANC : rien n'est relancé. Ajouter --run pour relancer ce guide sur sa "
+              "fiche (même lien ; relance ciblée ; commande retenue livrée s'il devient "
+              "complet).")
         return 0
     if regenerate is None:
-        from api import guest_guides  # noqa: PLC0415
-        regenerate = guest_guides.regenerate_guest_guide
+        from api import guest_hold  # noqa: PLC0415
+        regenerate = guest_hold.manual_relaunch
     summary = regenerate(guide["id"], refresh_sector=args.refresh_sector)
     fails = summary.get("web_failures") or []
+    if summary.get("delivered"):
+        print("✔ guide complet : commande livrée (publication, courriel au client).")
     print(f"✔ relance terminée — job {summary.get('job_id')}, "
           f"coût IA {float(summary.get('cost_cts') or 0):.2f} ct, "
           f"{len(fails)} collecte(s) web encore en échec"
           + (" : " + ", ".join(f["step"] for f in fails) if fails else ""))
     if summary.get("missing_langs"):
         print("  traductions manquantes : " + ", ".join(summary["missing_langs"]))
-    return 1 if fails else 0
+    return 1 if (fails or summary.get("missing_langs")) else 0
 
 
 if __name__ == "__main__":

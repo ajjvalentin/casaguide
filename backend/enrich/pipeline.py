@@ -1807,7 +1807,8 @@ def _two_passes(step1: dict, cost1: float, step2: dict, cost2: float,
 
 def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
                              summary: dict, use_claude: bool, *,
-                             first: dict | None = None) -> None:
+                             first: dict | None = None,
+                             publish_stage: str | None = "complete") -> None:
     """Offre « Guide Voyageur » (V2-54) : arbitre AUTOMATIQUEMENT les POI encore
     `suggested` (`_judge_guest_pois`) puis publie la fiche — un guide FR utile vaut
     mieux qu'un échec. Idempotent (n'agit que sur les 'suggested').
@@ -1815,7 +1816,12 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
     V2-102a : la fiche est publiée à l'étape `complete`. `first` = compte rendu de la
     passe de l'aperçu : alors le signal rural/urbain est RECALCULÉ sur toutes les fiches
     du guide (passe 1 + passe 2, fiches tardives comprises — l'ensemble que le juge
-    d'avant voyait) et le journal porte les deux passes et leurs totaux."""
+    d'avant voyait) et le journal porte les deux passes et leurs totaux.
+
+    V2-107 : `publish_stage` None = le juge arbitre mais NE publie PAS — l'orchestrateur
+    du guide voyageur (`api.guest_guides` / `api.guest_hold`) décide, après la traduction,
+    si le guide est `complete` ou retenu (`preview`). « complete » (défaut) = chemin
+    d'avant."""
     property_id = prop["id"]
     pois = db.load_pois_for_judge(conn, property_id)
     zone = (judge.zone_hint(db.load_pois_for_zone(conn, property_id))
@@ -1834,7 +1840,8 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
     summary["judge_rejected"] = rejected
     summary["judge"] = jrun
     db.job_step(conn, job_id, "judge", step)
-    db.publish_property(conn, property_id, "complete")
+    if publish_stage is not None:
+        db.publish_property(conn, property_id, publish_stage)
     if first is not None:
         # V2-102a (recette) : instant et contenu du guide COMPLET, à côté de l'aperçu.
         clk = steptime.current()
@@ -1851,7 +1858,9 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
               f"(seuil {step['threshold']}) — {step['cost_cts']:.2f} ct ; "
               f"{jrun['calls']} appel(s), {jrun['parallel']} en parallèle, "
               f"{jrun['failed_batches']} lot(s) en échec, {jrun['approved_by_default']} "
-              f"par défaut ; guide publié")
+              f"par défaut ; "
+              + ("guide publié" if publish_stage is not None
+                 else "publication laissée à l'orchestrateur (V2-107)"))
 
 
 # ── V2-100 : collectes web ANTICIPÉES (`enrich/web_ahead.py`) ──────────────────
@@ -2644,7 +2653,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
         anthropic_client: anthropic.Anthropic | None = None,
         overture_fetch: Callable[[float, float, int], list[dict]] | None = None,
         refresh_sector: bool = False, translate_preview: bool = False,
-        preview_lang: str | None = None) -> dict:
+        preview_lang: str | None = None,
+        publish_stage: str | None = "complete",
+        service_complete_only: frozenset | None = None) -> dict:
     """Exécute le pipeline pour un logement. Retourne un résumé.
 
     Si `job_id` est fourni (job 'pending' pré-créé par l'API pour renvoyer un
@@ -2654,6 +2665,13 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
     du guide voyageur) ; l'aperçu peut alors être traduit avant sa publication.
     V2-102a2 : `preview_lang` — langue du client (commande) ; l'aperçu n'est alors
     traduit que vers elle (`CASAGUIDE_GUEST_PREVIEW_TRANSLATE=1`). None : toutes.
+
+    V2-107 : `publish_stage` — étape posée par le juge d'un guide voyageur (« complete »,
+    défaut = chemin d'avant) ; None = l'orchestrateur publie lui-même après la traduction
+    (retenue d'un guide incomplet). `service_complete_only` — RELANCE CIBLÉE : None =
+    complétion 4c normale ; un ensemble = 4c limitée à ces catégories (celles dont la
+    complétion était EN PANNE) ; vide = 4c sautée. Une relance ne paie jamais la
+    complétion des fiches déjà retenues (Dublin, 6/12 : ~280 ct sur 560).
     """
     summary: dict = {"pois": 0, "categories": {}, "area_facts": False,
                      "cost_cts": 0.0, "services_completed": 0, "babysitters": 0,
@@ -3310,6 +3328,10 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 svc_cost = 0.0
                 svc_errors: dict[str, str] = {}
                 for cat in claude_enrich.SERVICE_COMPLETE_CATEGORIES:
+                    # V2-107 : relance ciblée — seules les catégories en panne.
+                    if (service_complete_only is not None
+                            and cat not in service_complete_only):
+                        continue
                     todo = db.pois_needing_completion(
                         conn, property_id, cat, claude_enrich.service_fields(cat),
                         settings.service_complete_max_age_days)
@@ -3363,7 +3385,13 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                   f"{overpass._short(str(sc_exc))}")
                 summary["services_completed"] = completed
                 # 4c au journal : compteurs par catégorie + coût + erreurs éventuelles.
-                if svc_by_cat or svc_errors:
+                if service_complete_only is not None and not (svc_by_cat or svc_errors):
+                    db.job_step(conn, job_id, "service_complete",
+                                {"ok": True, "completed": 0, "cost_cts": 0.0,
+                                 "skipped": "relance ciblée (V2-107)",
+                                 "only": sorted(service_complete_only)})
+                    conn.commit()
+                elif svc_by_cat or svc_errors:
                     db.job_step(conn, job_id, "service_complete",
                                 {"ok": not svc_errors, "by_category": svc_by_cat,
                                  "completed": completed, "cost_cts": round(svc_cost, 2),
@@ -3682,7 +3710,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             if prop.get("guest_guide"):
                 with steptime.phase("judge"):
                     _judge_and_publish_guest(conn, prop, ai, job_id, summary, use_claude,
-                                             first=preview.get("judge"))
+                                             first=preview.get("judge"),
+                                             publish_stage=publish_stage)
 
             # V2-97 (section 6) : la fiche garde les faits que SA génération a retenus —
             # l'affichage les lit tels quels, sans nouvelle recherche.
@@ -3765,13 +3794,18 @@ def run_with_retries(property_id: str, *, use_claude: bool = True,
                      sleep: Callable[[float], None] = time.sleep,
                      refresh_sector: bool = False,
                      translate_preview: bool = False,
-                     preview_lang: str | None = None) -> dict:
+                     preview_lang: str | None = None,
+                     publish_stage: str | None = "complete",
+                     service_complete_only: frozenset | None = None) -> dict:
     """Exécute le pipeline puis, si des catégories ont échoué, les rejoue en
-    différé (mêmes réglages, même job). `sleep` est injectable pour les tests."""
+    différé (mêmes réglages, même job). `sleep` est injectable pour les tests.
+    V2-107 : `publish_stage` / `service_complete_only` passés à `run`."""
     summary = run(property_id, use_claude=use_claude, trigger=trigger, job_id=job_id,
                   only_categories=only_categories, http_client=http_client,
                   anthropic_client=anthropic_client, refresh_sector=refresh_sector,
-                  translate_preview=translate_preview, preview_lang=preview_lang)
+                  translate_preview=translate_preview, preview_lang=preview_lang,
+                  publish_stage=publish_stage,
+                  service_complete_only=service_complete_only)
     job_id = summary["job_id"]
     failed = set((summary.get("failed_categories") or {}).keys())
     attempt = 0

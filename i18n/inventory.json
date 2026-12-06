@@ -307,6 +307,41 @@
     "fr": "Guide propulsé par Holaguia. Bon séjour !",
     "key": "email.footer"
   },
+  "email.guest_hold_button": {
+    "context": "Email d'envoi du guide",
+    "en": "See the preview",
+    "es": "Ver la vista previa",
+    "fr": "Voir l'aperçu",
+    "key": "email.guest_hold_button"
+  },
+  "email.guest_hold_intro": {
+    "context": "Email d'envoi du guide",
+    "en": "your payment has been received, thank you! Preparing your guide is taking longer than expected: we are finalising it. You will receive it by e-mail as soon as it is complete — there is nothing you need to do.",
+    "es": "¡hemos recibido tu pago, gracias! La preparación de tu guía está tardando más de lo previsto: la estamos finalizando. La recibirás por correo en cuanto esté completa — no tienes que hacer nada.",
+    "fr": "votre paiement est bien reçu, merci ! La préparation de votre guide prend plus de temps que prévu : nous le finalisons. Vous le recevrez par e-mail dès qu'il est complet — vous n'avez rien à faire.",
+    "key": "email.guest_hold_intro"
+  },
+  "email.guest_hold_preview": {
+    "context": "Email d'envoi du guide",
+    "en": "In the meantime, the preview of your guide is still available:",
+    "es": "Mientras tanto, la vista previa de tu guía sigue disponible:",
+    "fr": "En attendant, l'aperçu de votre guide reste consultable :",
+    "key": "email.guest_hold_preview"
+  },
+  "email.guest_hold_subject": {
+    "context": "Email d'envoi du guide",
+    "en": "Your Travel Guide — we are finalising it",
+    "es": "Tu Guía de Viaje — la estamos finalizando",
+    "fr": "Votre Guide Voyageur — nous le finalisons",
+    "key": "email.guest_hold_subject"
+  },
+  "email.guest_hold_title": {
+    "context": "Email d'envoi du guide",
+    "en": "We are finalising your guide",
+    "es": "Estamos finalizando tu guía",
+    "fr": "Nous finalisons votre guide",
+    "key": "email.guest_hold_title"
+  },
   "email.guest_intro": {
     "context": "Email d'envoi du guide",
     "en": "thank you! Your guide to the area is ready: shops, restaurants, beaches, emergency numbers — it's all here, available offline. Add it to your home screen to keep it handy throughout your stay.",

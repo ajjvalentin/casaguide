@@ -201,6 +201,9 @@ input,select,textarea{font-family:inherit;font-size:15px;color:var(--ink)}
         padding:11px 14px;font-size:13.5px;margin:12px 0}
 .okbox{background:#EAF4EF;border:1px solid #BEDFCE;color:#1E5E43;border-radius:10px;
        padding:12px 14px;font-size:14px;margin:12px 0}
+/* V2-107 : commande retenue — message calme (ni succès, ni erreur). */
+.infobox{background:#FAF7F2;border:1px solid #E6DCCB;color:#1E2A32;border-radius:10px;
+         padding:12px 14px;font-size:14px;margin:12px 0}
 
 /* Encart informatif (retour de paiement Stripe, V2-05b) */
 .callout{display:flex;gap:11px;align-items:flex-start;border-radius:10px;

@@ -107,6 +107,9 @@ class ApiSettings:
     # interroge `/g/<jeton>/data` toutes les `POLL_S` secondes et passe d'elle-même au
     # guide complet ; au-delà de `POLL_MAX_S`, elle s'arrête et invite à recharger.
     guest_preview_poll_s: int = max(1, int(os.getenv("CASAGUIDE_GUEST_PREVIEW_POLL_S", "5")))
+    # V2-107 : interrogation de la page d'un guide RETENU (s) — sans limite de durée,
+    # la page passe seule au guide complet quand il arrive (relances sur plusieurs heures).
+    guest_hold_poll_s: int = max(5, int(os.getenv("CASAGUIDE_GUEST_HOLD_POLL_S", "60")))
     guest_preview_poll_max_s: int = max(
         1, int(os.getenv("CASAGUIDE_GUEST_PREVIEW_POLL_MAX_S", "1800")))
     # La page d'attente OUVRE l'aperçu d'elle-même (1) ou le PROPOSE seulement (0, choix

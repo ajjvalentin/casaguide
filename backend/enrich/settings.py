@@ -437,6 +437,32 @@ class Settings:
     guest_max_per_ip_per_day: int = int(
         os.getenv("CASAGUIDE_GUEST_MAX_PER_IP_PER_DAY", "10"))
 
+    # V2-107 — UN GUIDE INCOMPLET N'EST JAMAIS LIVRÉ COMME COMPLET (décision d'André,
+    # 6/12). Pannes qui RETIENNENT un guide voyageur : `web` (collecte web en échec au
+    # sens de `web_location.job_failures`) et `translate` (langues manquantes après la
+    # reprise). Défaut : toutes. Variable posée À VIDE = chemin d'avant (le guide est
+    # publié `complete` par le juge et livré quoi qu'il manque). Phase de test : tout
+    # est réglable sans redéploiement de code.
+    guest_hold_on: tuple = tuple(
+        k.strip() for k in os.getenv("CASAGUIDE_GUEST_HOLD_ON", "web,translate").split(",")
+        if k.strip())
+    # Relances automatiques d'une commande retenue (chien de garde) : 1re après
+    # `retry_delay_s`, puis délai × `retry_factor` à chaque essai, `retry_max` au plus.
+    guest_hold_retry_delay_s: int = int(
+        os.getenv("CASAGUIDE_GUEST_HOLD_RETRY_DELAY_S", "600"))
+    guest_hold_retry_factor: float = float(
+        os.getenv("CASAGUIDE_GUEST_HOLD_RETRY_FACTOR", "2"))
+    guest_hold_retry_max: int = int(os.getenv("CASAGUIDE_GUEST_HOLD_RETRY_MAX", "6"))
+    # Bail d'une relance en cours : passé ce délai sans conclusion (processus mort),
+    # la commande redevient relançable.
+    guest_hold_lease_s: int = int(os.getenv("CASAGUIDE_GUEST_HOLD_LEASE_S", "3600"))
+    # UN courriel d'information au client à la première mise en retenue (0 = aucun).
+    guest_hold_email: bool = os.getenv("CASAGUIDE_GUEST_HOLD_EMAIL", "1").strip().lower() in (
+        "1", "true", "yes", "on")
+    # Coupe-circuit par pays : N guides CONSÉCUTIFS d'un pays ouvert retenus après la
+    # relance immédiate → pays `validating` (origine `coupe-circuit`). 0 = éteint.
+    guest_breaker_n: int = int(os.getenv("CASAGUIDE_GUEST_BREAKER_N", "2"))
+
     # Sélection éditoriale « sorties » (V2-56) : passe web-discovery Claude qui
     # découvre les adresses RÉPUTÉES/incontournables du secteur (restaurant/bar/cafe)
     # — OSM est pauvre sur le commercial touristique, Overture est fermé. Réservée

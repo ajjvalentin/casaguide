@@ -616,6 +616,7 @@ psql -d casaguide -f db/migrations/049_guest_guide_clone.sql # une fiche par ach
 psql -d casaguide -f db/migrations/050_poi_has_location.sql # fiche sans emplacement : pois.has_location + rattrapage baby-sitting / repli au point du logement (V2-96f)
 psql -d casaguide -f db/migrations/051_sector_memory_by_place.sql # mémoire de secteur par LIEU : area_facts.geom/density/commune_norm/superseded_at/legacy_key, properties.official_commune/place_label/area_fact_ids, editorial_picks.sector_fact_id (V2-97)
 psql -d casaguide -f db/migrations/055_guest_countries.sql # registre des pays du guide voyageur (guest_countries + journal guest_country_events + demandes guest_country_requests ; ES/CH ouverts une fois) (V2-106)
+psql -d casaguide -f db/migrations/056_guest_order_hold.sql # commande voyageur RETENUE : état held + colonnes held_at/hold_attempts/hold_next_at/hold_reason/hold_email_at/hold_exhausted_at, guest_countries.held_streak (coupe-circuit) (V2-107)
 
 # Backend
 cd backend
@@ -1603,6 +1604,39 @@ exposé, peer auth).
   harnais : répondre à `/countries`. Couvert par `tests/test_guest_countries.py`,
   `test_migrations_replay.py` (055), `test_recette.py`, `frontend-tests/voyageur-registry-
   harness.html`, `countries.test.mjs`. Runbook : `docs/deploiement.md` § 1.24.
+- **Un guide incomplet n'est jamais livré comme complet — retenir, relancer, couper
+  (V2-107, `api/guest_hold.py`, migration 056)** : décision d'André (6/12) après Dublin.
+  *Panne* = collecte web en échec (`web_location.job_failures`) ou langue manquante après
+  la reprise de traduction (`CASAGUIDE_GUEST_HOLD_ON`, défaut `web,translate` ; posée À
+  VIDE = chemin d'avant, le juge publie `complete`, alerte V2-104). Sous la retenue,
+  **le pipeline ne publie plus** (`run(..., publish_stage=None)`) : `guest_hold.settle`
+  publie après la traduction — `complete` sans panne, sinon relance immédiate CIBLÉE
+  (`trigger='guest_retry'`, `service_complete_only` = catégories 4c en échec seules,
+  donc **jamais la complétion 4c des fiches retenues** — le piège de
+  `regenerate_guest_guide`, 280 ct à Dublin ; la mémoire de secteur évite de repayer les
+  collectes réussies), puis `complete` ou `preview` (retenu). Une commande au guide
+  retenu → `status='held'` (pas de contrainte de liste sur cette colonne) : jamais
+  `done`, jamais de courriel « prêt », guide jamais source de copie (la copie exige
+  `complete`), aperçu servi avec le bandeau `preview_banner_held` (7 langues,
+  interrogation `CASAGUIDE_GUEST_HOLD_POLL_S`, sans délai maximal), page d'attente
+  `merci_held` (fr/en/es, sans roue), un courriel d'information (`guest_hold_*`), alerte
+  exploitant. Relances différées par le chien de garde (`recover_held_orders`, bail
+  `CASAGUIDE_GUEST_HOLD_LEASE_S`, 10 min × 2ⁿ, 6 au plus) ; après la dernière, courriel
+  à l'exploitant, `ops/web_failures.py --rerun <jeton> --run` (`manual_relaunch`) livre
+  si le guide devient complet. Journal : `steps.hold` du job `guest` d'origine (pannes,
+  relance immédiate, essais, état). **Coupe-circuit** : `CASAGUIDE_GUEST_BREAKER_N`
+  retenues CONSÉCUTIVES (après relance immédiate) d'un pays ouvert → `validating`
+  (origine `coupe-circuit`, seul écrivain `guest_countries.set_status`), un guide
+  complet au PREMIER passage remet `held_streak` à zéro (une livraison par le chien de
+  garde ne la remet pas) ; réouverture à la main seulement. Plancher vital manquant
+  SANS panne : livré comme avant. Guides de propriétaire : inchangés. Effet de bord
+  assumé : sous la retenue, un guide sans panne passe `complete` APRÈS la traduction.
+  Lecteurs : `repo.guest_guide_held` (dernier job `guest`, `steps.hold.state='held'`),
+  `held_guest_orders`. Recette : « Commandes retenues » et pays coupés → À REGARDER.
+  Couvert par `tests/test_guest_hold.py` (Dublin simulé, chien de garde, coupe-circuit,
+  équivalence), `test_migrations_replay.py` (056), `test_recette.py`,
+  `frontend-tests/voyageur-merci-held-harness.html`, `guide-preview-held-harness.html`.
+  Runbook : `docs/deploiement.md` § 1.25.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue
@@ -2635,6 +2669,10 @@ ils se répètent. Ils ont été payés en incidents réels — chacun porte son
   pas une **absence** — la note de qualité les distingue désormais (« moisson EN ÉCHEC,
   ré-enrichir » vs « introuvables »). « Limite de la donnée » est une conclusion, pas
   une hypothèse (leçon V2-73c, rejouée).
+  **Portée réduite depuis V2-107** : « livrer en le disant » ne vaut plus que pour le
+  plancher vital (une absence possible du monde). Une PANNE de collecte web ou de
+  traduction n'est pas une absence : le guide est retenu et relancé, jamais livré
+  comme complet (`api/guest_hold.py`).
 
 - **Une cible fixe se calibre sur le terrain moyen et rate les extrêmes (V2-81).** La passe
   éditoriale demandait 12-15 adresses partout : 8 retenues à Seminyak (1 033 restaurants/

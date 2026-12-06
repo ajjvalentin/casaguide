@@ -87,7 +87,7 @@ class MapStartOut(BaseModel):
 
 
 class GuestOrderOut(BaseModel):
-    status: str                    # pending|paid|generating|done|failed
+    status: str                    # pending|paid|generating|done|failed|held (V2-107)
     guide_url: str | None = None   # présent seulement quand done
     # V2-102a — APERÇU : lien du guide pendant la génération, dès que l'aperçu est publié
     # (commande encore `generating`) ; absent avant, et absent une fois livrée (`guide_url`
@@ -356,7 +356,8 @@ def get_order(token: str, conn: Conn, request: Request):
     if order["status"] == "done" and order["guide_token"]:
         guide_url = f"{_public_base(request)}/g/{order['guide_token']}"
     preview_url = None
-    if order["status"] == "generating":
+    # V2-107 : une commande RETENUE garde son aperçu (le client garde ce qu'il a).
+    if order["status"] in ("generating", "held"):
         pv = repo.guest_order_preview(conn, order.get("property_id"))
         if pv is not None:
             preview_url = f"{_public_base(request)}/g/{pv['guide_token']}"
@@ -398,8 +399,10 @@ def retry_order(token: str, payload: GuestRetryIn, conn: Conn, request: Request,
     order = repo.get_guest_order_by_token(conn, token)
     if order is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Commande introuvable.")
-    if order["status"] == "done":
-        return OkOut()                 # déjà livrée (idempotent)
+    if order["status"] in ("done", "held"):
+        # déjà livrée (idempotent) ; V2-107 : une commande RETENUE n'a pas de reprise
+        # par le client — son adresse n'est pas en cause, le chien de garde relance.
+        return OkOut()
     if order["status"] not in ("paid", "failed"):
         # pending = paiement non confirmé → pas de génération (invariant paiement).
         raise HTTPException(

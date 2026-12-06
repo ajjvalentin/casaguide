@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Harnais headless de la PAGE D'ATTENTE d'une commande RETENUE (V2-107). Rend le VRAI
+     /frontend/js/views/voyageur.js (renderMerci), fetch simulé :
+       H  generating → held (preview_url) → held → done : message calme, « Voir l'aperçu »,
+          AUCUNE roue ; interrogation ralentie (60 s) ; done → « Ouvrir le guide complet » ;
+       N  held sans preview_url : message calme seul, aucune roue, aucun bouton ;
+       E  held, page en anglais (rendue en dernier : langue globale) : message en anglais.
+     Verdict dans #result. Hors frontend/. -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>voyageur-merci-held-harness</title>
+<script type="importmap">
+{"imports": {"/frontend/js/redirect.js": "data:text/javascript,export function redirect(u){(window.__redirected=window.__redirected||[]).push(u)}"}}
+</script>
+</head>
+<body>
+<div id="appH"></div><div id="appN"></div><div id="appE"></div>
+<pre id="result">PENDING</pre>
+<script>
+  try { sessionStorage.clear(); localStorage.clear(); } catch (_) {}
+  const PV = "https://holaguia.test/g/heldtok";
+  const held = (pv) => ({ status: "held", guide_url: null, preview_url: pv || null,
+                          preview_auto_open: false });
+  window.__script = {
+    tokH: [{ status: "generating", guide_url: null, preview_url: null, preview_auto_open: false },
+           held(PV), held(PV),
+           { status: "done", guide_url: PV, preview_url: null, preview_auto_open: false }],
+    tokN: [held(null)],
+    tokE: [held(PV)],
+  };
+  window.__calls = { tokH: 0, tokN: 0, tokE: 0 };
+  window.fetch = async (path) => {
+    const m = String(path).match(/\/api\/guest-guides\/orders\/(\w+)$/);
+    if (!m) throw new Error("fetch inattendu : " + path);
+    const seq = window.__script[m[1]];
+    const i = Math.min(window.__calls[m[1]]++, seq.length - 1);
+    return new Response(JSON.stringify(seq[i]), { headers: { "Content-Type": "application/json" } });
+  };
+</script>
+<script type="module">
+  import { renderVoyageur } from "/frontend/js/views/voyageur.js";
+  const out = document.getElementById("result");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = []; let pass = true;
+  const chk = (c, m) => { log.push((c ? "✓ " : "✗ ") + m); if (!c) pass = false; return c; };
+  const $ = (id) => document.getElementById(id);
+  const btns = (root) => [...root.querySelectorAll("a.btn, button.btn")].map((b) => b.textContent.trim());
+  const MSG = "La préparation prend plus de temps que prévu. Vous recevrez votre guide par e-mail dès qu'il est complet.";
+  try {
+    renderVoyageur($("appH"), ["merci", "tokH"], new URLSearchParams("lang=fr"));
+    renderVoyageur($("appN"), ["merci", "tokN"], new URLSearchParams("lang=fr"));
+    await wait(300);
+    chk(/Votre guide est en préparation/.test($("appH").textContent),
+      "H generating : texte de préparation (inchangé)");
+    chk($("appN").textContent.includes(MSG), "N held : message calme");
+    chk(!$("appN").querySelector(".spinner-inline") && !btns($("appN")).length,
+      "N held sans aperçu : aucune roue, aucun bouton");
+
+    await wait(5000);                          // 2e réponse de H : held
+    const h = $("appH");
+    chk(h.textContent.includes(MSG), "H held : message calme exact");
+    const see = [...h.querySelectorAll("a.btn")].find((b) => b.textContent.trim() === "Voir l'aperçu");
+    chk(!!see && see.getAttribute("href") === PV, "H held : « Voir l'aperçu » → preview_url");
+    chk(!h.querySelector(".spinner-inline"), "H held : plus de roue qui tourne");
+    chk(!btns(h).includes("Reprendre"), "H held : aucune reprise proposée au client");
+    chk((window.__redirected || []).length === 0, "H held : rien n'est ouvert d'office");
+    const n = window.__calls.tokH;
+    await wait(30000);
+    chk(window.__calls.tokH === n, "H held : interrogation ralentie (rien en 30 s)");
+    await wait(35000);
+    chk(window.__calls.tokH === n + 1, "H held : nouvelle interrogation après 60 s");
+    chk(!h.querySelector(".spinner-inline") && h.textContent.includes(MSG),
+      "H held (2e fois) : écran inchangé, toujours sans roue");
+
+    await wait(62000);                         // 4e réponse de H : done
+    const open = [...h.querySelectorAll("a.btn")].find((b) => b.textContent.trim() === "Ouvrir le guide complet");
+    chk(!!open && open.getAttribute("href") === PV, "H done : « Ouvrir le guide complet » → guide_url");
+    chk(!h.textContent.includes(MSG), "H done : le message de retenue a disparu");
+    const done = window.__calls.tokH;
+    await wait(70000);
+    chk(window.__calls.tokH === done, "H done : interrogation arrêtée");
+
+    // E — page en anglais (la langue de la vue est globale : rendue en dernier).
+    renderVoyageur($("appE"), ["merci", "tokE"], new URLSearchParams("lang=en"));
+    await wait(300);
+    chk(/Preparation is taking longer than expected\. You will receive your guide by e-mail/.test($("appE").textContent),
+      "E held : message dans la langue de la page (en)");
+  } catch (e) {
+    chk(false, "exception : " + (e && e.message ? e.message : e));
+  }
+  out.textContent = (pass ? "PASS\n" : "FAIL\n") + log.join("\n");
+</script>
+</body>
+</html>

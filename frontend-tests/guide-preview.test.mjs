@@ -129,3 +129,16 @@ test("V2-102b : délai maximal : arrêt et « rechargez la page »", async (t) =
   }
 });
 
+
+test("V2-107 : aperçu d'un guide retenu — bandeau calme, aucun délai maximal, bascule au guide complet", async (t) => {
+  const chrome = requireChrome("guide-preview.test.mjs");
+  if (!chrome) { t.skip("aucun navigateur — cf. bandeau final"); return; }
+  const server = await startServer();
+  try {
+    const verdict = await runHarness(chrome, server.address().port, "guide-preview-held-harness.html", 1200000);
+    assert.ok(verdict, "verdict du harnais introuvable dans le DOM dumpé");
+    reportVerdict("guide-preview-held-harness.html", verdict);
+  } finally {
+    server.close();
+  }
+});

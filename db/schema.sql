@@ -190,17 +190,26 @@ CREATE TABLE guest_guide_orders (
     lon               DOUBLE PRECISION,
     -- Ancrage choisi dans le tunnel (V2-96b, migration 048) : address|placed|neighborhood.
     anchor_kind       TEXT CHECK (anchor_kind IN ('address', 'placed', 'neighborhood')),
-    status            TEXT NOT NULL DEFAULT 'pending',  -- pending|paid|generating|done|failed
+    status            TEXT NOT NULL DEFAULT 'pending',  -- pending|paid|generating|done|failed|held (V2-107)
     property_id       UUID REFERENCES properties(id) ON DELETE SET NULL,
     guide_token       TEXT,
     error             TEXT,
     paid_at           TIMESTAMPTZ,
     delivered_at      TIMESTAMPTZ,
     quality_notes     TEXT,                      -- ce qui manque au guide servi (V2-57)
+    -- V2-107 (migration 056) : commande RETENUE (guide incomplet) et ses relances.
+    held_at           TIMESTAMPTZ,               -- première mise en retenue
+    hold_attempts     INT NOT NULL DEFAULT 0,    -- relances différées faites
+    hold_next_at      TIMESTAMPTZ,               -- prochaine relance (NULL = aucune)
+    hold_reason       TEXT,                      -- pannes restantes (exploitant)
+    hold_email_at     TIMESTAMPTZ,               -- courriel d'information envoyé
+    hold_exhausted_at TIMESTAMPTZ,               -- dernier essai fait, main à l'exploitant
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_guest_orders_email ON guest_guide_orders(email, created_at);
+CREATE INDEX IF NOT EXISTS idx_guest_orders_held
+    ON guest_guide_orders (hold_next_at) WHERE status = 'held';
 
 -- Mémoire de secteur des picks éditoriaux « sorties » (V2-56c) : la découverte web
 -- accumule au lieu d'échantillonner. Voir db/migrations/038.
@@ -1007,7 +1016,9 @@ CREATE TABLE IF NOT EXISTS guest_countries (
                   CONSTRAINT guest_countries_status_check
                   CHECK (status IN ('open', 'validating', 'closed')),
     note          TEXT,
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- V2-107 (migration 056) : guides consécutifs retenus (coupe-circuit).
+    held_streak   INT NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS guest_country_events (
     id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

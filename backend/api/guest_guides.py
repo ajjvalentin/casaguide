@@ -19,7 +19,7 @@ from typing import Callable
 from enrich import db, geocode, pipeline, translate
 from enrich.settings import settings
 
-from . import emails, repo
+from . import emails, guest_hold, repo
 from .config import settings as api_settings
 
 log = logging.getLogger("casaguide.guest_guides")
@@ -29,6 +29,9 @@ log = logging.getLogger("casaguide.guest_guides")
 # les apotek et les klinik : la garde calibrée sur l'Europe refusait un guide juste et
 # envoyait au client un e-mail « adresse à préciser » qui le mettait sur une fausse piste.
 # Un guide incomplet, HONNÊTE sur ce qui manque, vaut mieux qu'un client payé sans guide.
+# V2-107 : cette règle ne vaut PLUS que pour le plancher vital (une ABSENCE, pas une
+# panne). Une collecte web en échec ou une traduction manquante RETIENT le guide
+# (`api/guest_hold.py`) : jamais livré comme complet.
 _VITAL_CATEGORIES = ("hospital", "pharmacy", "police")
 _VITAL_LABELS_FR = {"hospital": "hôpital/clinique", "pharmacy": "pharmacie",
                     "police": "police"}
@@ -223,13 +226,20 @@ def generate_guest_guide(*, city: str, country_code: str,
     if on_property is not None:
         on_property(property_id)
     beat()  # fiche créée : la commande entre dans la phase longue (V2-64)
+    # V2-107 : avec la retenue (`CASAGUIDE_GUEST_HOLD_ON` non vide), le pipeline juge
+    # mais NE publie PAS `complete` : la décision vient après la traduction (`settle`).
+    hold_kinds = guest_hold.kinds()
     # (4) Enrichissement complet — le pipeline JUGE, PUBLIE et RE-TENTE en interne
     # les paliers Overpass échoués (M-18 `run_with_retries`, plancher de qualité V2-57).
     summary = pipeline.run_with_retries(
         property_id, use_claude=use_claude, trigger="guest",
-        translate_preview=do_translate, preview_lang=guest_lang)
+        translate_preview=do_translate, preview_lang=guest_lang,
+        publish_stage=None if hold_kinds else "complete")
     # V2-104 : collectes web perdues → l'exploitant le sait (un e-mail par guide).
-    alert_web_failures(property_id, summary, mailer=ops_mailer)
+    # V2-107 : quand les pannes web retiennent le guide, l'alerte est celle de la
+    # retenue (après la relance immédiate, `guest_hold.hold_order`).
+    if "web" not in hold_kinds:
+        alert_web_failures(property_id, summary, mailer=ops_mailer)
     beat()  # moisson terminée, avant la traduction (V2-64)
 
     # (5) Traduction 7 langues avec UNE REPRISE avant publication (V2-57) : la
@@ -251,13 +261,28 @@ def generate_guest_guide(*, city: str, country_code: str,
         if tr_out.get("job_id"):
             summary["translate"]["job_id"] = str(tr_out["job_id"])
 
+    # V2-107 : guide complet → `complete` ; sinon UNE relance immédiate ciblée, puis
+    # `complete` ou RETENU (publié à l'étape `preview`, jamais livré comme complet).
+    hold = None
+    if hold_kinds:
+        hold = guest_hold.settle(property_id, summary, missing_langs, translation_error,
+                                 beat=beat)
+        missing_langs = hold["missing_langs"]
+        translation_error = hold["translation_error"]
+        if hold["pannes"]:
+            summary["web_failures"] = hold["web_failures"]
+
     # V2-80 : ce qui manque côté santé/sécurité, mesuré sur les lieux PUBLIÉS.
     summary["vital_missing"] = _vital_missing(property_id)
     quality = _build_quality(summary, missing_langs, translation_error)
     with db.connect() as conn:
         published = repo.get_published_property_by_id(conn, property_id)
-    return {"property": published, "cached": False, "summary": summary,
-            "quality": quality}
+    out = {"property": published, "cached": False, "summary": summary,
+           "quality": quality}
+    if hold is not None and hold["pannes"]:
+        out["hold"] = hold
+    out["held"] = bool(hold and hold["state"] == "held")
+    return out
 
 
 def alert_web_failures(property_id: str, summary: dict | None, *, mailer=None) -> bool:
@@ -358,7 +383,11 @@ def _translate_with_retry(property_id: str,
 
 def regenerate_guest_guide(property_id: str, *, use_claude: bool = True,
                            refresh_sector: bool = False, mailer=None) -> dict:
-    """V2-104 — RE-GÉNÈRE un guide voyageur existant, SUR SA FICHE (même jeton, même
+    """V2-107 : n'est PLUS le chemin de `ops/web_failures.py --rerun` (relance ciblée
+    `guest_hold.manual_relaunch`) — ce chemin complet relance la complétion 4c de toutes
+    les fiches retenues (Dublin, 6/12 : 560 ct dont ~280 de complétion).
+
+    V2-104 — RE-GÉNÈRE un guide voyageur existant, SUR SA FICHE (même jeton, même
     lien déjà envoyé au client) : le chemin de ré-enrichissement existant
     (`pipeline.run_with_retries`, comme `ops/make_demo_guide.py --force` et le CLI du
     pipeline), puis la traduction avec sa reprise (`_translate_with_retry`). Jamais le
@@ -473,7 +502,10 @@ def on_guest_checkout_paid(conn, event: dict, background, mailer,
 def fulfill_order_bg(order_id: str, mailer, base_url: str) -> None:
     """Tâche de fond : génère le guide d'une commande PAYÉE puis livre le lien par
     e-mail ; sur échec, e-mail de reprise (ajuster le point, sans re-paiement).
-    Idempotente par verrou atomique `paid|failed → generating`."""
+    Idempotente par verrou atomique `paid|failed → generating`.
+
+    V2-107 : guide INCOMPLET après la relance immédiate → commande `held` (aucun
+    courriel « prêt », relances par le chien de garde, `guest_hold.hold_order`)."""
     with db.connect() as conn:
         if not repo.lock_guest_order_for_generation(conn, order_id):
             conn.commit()
@@ -540,6 +572,14 @@ def fulfill_order_bg(order_id: str, mailer, base_url: str) -> None:
     token = (res.get("property") or {}).get("guide_token")
     pid = (res.get("property") or {}).get("id")
     notes = (res.get("quality") or {}).get("notes") or None
+    if res.get("held"):
+        # V2-107 — guide INCOMPLET après la relance immédiate : commande RETENUE, aucun
+        # courriel « prêt » ; relances par le chien de garde. L'aperçu reste servi.
+        guest_hold.hold_order(order, str(pid), res["hold"], mailer=mailer,
+                              base_url=base_url, quality_notes=notes)
+        return
+    if guest_hold.kinds() and not res.get("cached"):
+        guest_hold.breaker_on_complete(order.get("country_code"))
     with db.connect() as conn:
         repo.complete_guest_order(conn, order_id, property_id=str(pid),
                                   guide_token=token, quality_notes=notes)

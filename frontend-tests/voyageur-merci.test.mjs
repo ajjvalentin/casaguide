@@ -85,3 +85,16 @@ test("V2-102b : page d'attente — aperçu proposé, guide complet à la fin", a
     server.close();
   }
 });
+
+test("V2-107 : page d'attente d'une commande retenue — message calme, aperçu, pas de roue, livraison", async (t) => {
+  const chrome = requireChrome("voyageur-merci.test.mjs");
+  if (!chrome) { t.skip("aucun navigateur — cf. bandeau final"); return; }
+  const server = await startServer();
+  try {
+    const verdict = await runHarness(chrome, server.address().port, "voyageur-merci-held-harness.html", 1200000);
+    assert.ok(verdict, "verdict du harnais introuvable dans le DOM dumpé");
+    reportVerdict("voyageur-merci-held-harness.html", verdict);
+  } finally {
+    server.close();
+  }
+});

@@ -288,6 +288,13 @@ def _preview_context(conn, prop: dict) -> dict:
     masquées exclues) et filtrées comme les fiches du guide (tabac, V2-88) ; un fait de
     secteur affiché comme une catégorie (`guide_page.PREVIEW_FACT_CATEGORY`) prend sa
     rubrique ; activités et numéros utiles gardent leur bloc propre."""
+    # V2-107 : guide RETENU (incomplet après la relance immédiate, publié à l'étape
+    # `preview`) — aucune rubrique annoncée « dans une minute ou deux », bandeau de la
+    # retenue, interrogation SANS limite de durée (la page passe seule au guide complet,
+    # même après plusieurs heures de relances).
+    if repo.guest_guide_held(conn, str(prop["id"])):
+        return {"pending": {}, "facts": [], "held": True,
+                "poll_s": settings.guest_hold_poll_s, "poll_max_s": 0}
     raw = repo.guest_preview_pending(conn, str(prop["id"]))
     catalogue = {c["code"]: dict(c) for c in repo.list_categories(conn)}
     tobacco = claude_enrich.tobacco_rubric_applies(prop.get("country_code"))
@@ -656,6 +663,9 @@ def public_guide_data(guide_token: str, conn: Conn, lang: str | None = None):
     preview = _is_preview(prop)
     if preview:
         payload["preview"] = repo.guest_preview_pending(conn, str(prop["id"]))
+        # V2-107 : guide retenu — rien n'est « en préparation » pour une minute ou deux.
+        if repo.guest_guide_held(conn, str(prop["id"])):
+            payload["preview"] = {"categories": [], "facts": [], "held": True}
     return _json(payload, no_store=preview)
 
 

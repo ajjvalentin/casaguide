@@ -756,6 +756,82 @@ demandeurs par cette mission.
 demandes des 30 derniers jours par pays (les cinq premiers). « À REGARDER » si aucun pays
 n'est ouvert.
 
+### 1.25 Un guide incomplet n'est jamais livré comme complet (V2-107)
+
+**Migration 056** (`db/migrations/056_guest_order_hold.sql`), aucune dépendance nouvelle,
+aucune unité systemd nouvelle (le chien de garde `casaguide-recover-orders.timer`, toutes
+les 5 min, porte les relances). Décision d'André (6/12) après Dublin (`7fc8b72b`, neuf
+collectes web perdues, livré « complet »).
+
+**Ce que la migration fait.** Sur `guest_guide_orders` : `held_at`, `hold_attempts`,
+`hold_next_at`, `hold_reason`, `hold_email_at`, `hold_exhausted_at` + un index partiel des
+commandes retenues ; nouvel état de commande **`held`** (la colonne `status` n'a pas de
+contrainte de liste : rien à élargir). Sur `guest_countries` : `held_streak` (série du
+coupe-circuit). `ADD COLUMN IF NOT EXISTS` : rejouable, aucune ligne réécrite.
+
+**La règle.** Une *panne* = une collecte web en échec (`steps.web_failures`) ou une langue
+encore manquante après la reprise de la traduction. Un guide avec au moins une panne :
+1. **relance immédiate** ciblée, une fois : seules les collectes en panne sont rappelées
+   (les autres sont en mémoire de secteur), puis ce qui en dépend (positionnement, juge
+   des fiches nouvelles, descriptions, traduction) ; **jamais** la complétion 4c des
+   fiches déjà retenues ;
+2. réussie → guide `complete`, commande livrée, courriel « prêt » habituel (le client ne
+   voit rien de la panne ; la trace est dans `steps.hold` du job) ;
+3. échouée → **commande retenue** (`held`) : le guide est publié à l'étape **`preview`**
+   (tout ce qui est retenu reste visible, bandeau « La préparation prend plus de temps
+   que prévu… »), jamais `complete`, jamais source de copie pour un voisin ; un
+   courriel d'information au client (une fois), une alerte à l'exploitant ; relances
+   différées par le chien de garde (10, 20, 40, 80, 160, 320 min) ; dès qu'une réussit :
+   `complete`, commande terminée, courriel « prêt » ;
+4. après la dernière relance : la commande reste retenue, un courriel à l'exploitant,
+   la main est à lui (`ops/web_failures.py`, ci-dessous).
+
+Le plancher vital manquant SANS panne n'est pas une panne : livré comme avant (note de
+qualité). Les guides de propriétaire ne sont pas concernés. **Changement de moment** :
+sous la retenue, un guide sans panne passe `complete` après la traduction (avant :
+dès le juge) — le client reçoit son courriel au même moment qu'avant.
+
+**Coupe-circuit.** `N` guides consécutifs d'un pays OUVERT retenus après la relance
+immédiate → le pays passe `validating` (origine `coupe-circuit`, journalisé), courriel à
+l'exploitant. Un guide complet du pays remet la série à zéro. Le pays ne se rouvre
+**jamais** seul. Les commandes déjà payées restent honorées.
+
+**Réglages** (`backend/.env`, sans redéploiement de code ; redémarrer `casaguide-api`) :
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `CASAGUIDE_GUEST_HOLD_ON` | `web,translate` | pannes qui retiennent ; **posée à vide = comportement d'avant V2-107** (le juge publie `complete`, alerte V2-104) |
+| `CASAGUIDE_GUEST_HOLD_RETRY_DELAY_S` | `600` | 1re relance différée |
+| `CASAGUIDE_GUEST_HOLD_RETRY_FACTOR` | `2` | facteur entre deux relances |
+| `CASAGUIDE_GUEST_HOLD_RETRY_MAX` | `6` | relances différées au plus |
+| `CASAGUIDE_GUEST_HOLD_LEASE_S` | `3600` | bail d'une relance en cours (processus mort → relançable) |
+| `CASAGUIDE_GUEST_HOLD_EMAIL` | `1` | courriel d'information au client à la 1re retenue (0 = aucun) |
+| `CASAGUIDE_GUEST_HOLD_POLL_S` | `60` | interrogation de la page d'un guide retenu (sans délai maximal) |
+| `CASAGUIDE_GUEST_BREAKER_N` | `2` | coupe-circuit (0 = éteint) |
+
+Les alertes vont à `CASAGUIDE_OPS_EMAIL` (sans adresse : journal seulement).
+
+**Exploitation.**
+
+```bash
+# Commandes retenues + guides aux collectes perdues (lecture seule)
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/web_failures.py
+# Relancer un guide à la main (à blanc, puis --run) : relance CIBLÉE ; s'il devient
+# complet et qu'une commande y est retenue, elle est LIVRÉE (courriel « prêt »)
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/web_failures.py \
+    --rerun 7fc8b72b --run
+# Relances dues (ce que le timer fait toutes les 5 min) — à blanc
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/recover_orders.py --dry-run
+# Rouvrir un pays coupé (après vérification)
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/guest_countries.py \
+    --open IE --note "fournisseur rétabli, guide vérifié" --run
+```
+
+**Recette.** Section « Commandes retenues (guide voyageur) » : jeton court, pays, âge,
+relances faites, prochaine relance (ou « main à l'exploitant ») — chacune dans
+« À REGARDER ». Section « Pays du guide voyageur » : pays fermés par le coupe-circuit, dans
+« À REGARDER » avec la commande de réouverture.
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

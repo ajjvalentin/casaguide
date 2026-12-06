@@ -459,8 +459,11 @@ def test_guide_without_failure_no_email_nothing_listed(owner, http_client, monke
 
 def test_generate_guest_guide_alerts_once_per_guide(monkeypatch):
     """Le tunnel (`generate_guest_guide`) appelle l'alerte après la génération, avec le
-    mailer de l'application, sans rien changer au reste."""
+    mailer de l'application, sans rien changer au reste. V2-107 : c'est le chemin
+    SANS retenue (`CASAGUIDE_GUEST_HOLD_ON` vide) — avec la retenue, l'alerte est celle
+    du guide retenu (`tests/test_guest_hold.py`)."""
     from api import guest_guides
+    monkeypatch.setattr(settings, "guest_hold_on", ())
     calls = []
     monkeypatch.setattr(guest_guides.repo, "find_recent_guest_guide_near",
                         lambda *a, **k: None)

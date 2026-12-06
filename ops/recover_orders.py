@@ -15,6 +15,10 @@ génération grâce au battement de cœur) et **relance sa génération** (ici, 
 le oneshot exécute lui-même le pipeline). Le verrou atomique de génération garantit
 qu'une même commande n'est jamais générée deux fois (app + ce script).
 
+V2-107 : il relance aussi les commandes RETENUES (guide incomplet) dont la relance
+est due (`api.guest_hold.recover_held_orders` : délai initial 10 min, facteur 2, 6 essais
+au plus — `CASAGUIDE_GUEST_HOLD_RETRY_*`), par le chemin de la relance immédiate.
+
 Mince habillage CLI du cœur testable `api.guest_guides.recover_stuck_orders` (patron
 `send_guides.py` → `guidesend.run_auto_send`).
 
@@ -90,6 +94,14 @@ def main(argv: list[str] | None = None) -> int:
 
     with conn:
         if args.dry_run:
+            held = conn.execute(
+                "SELECT id, city, country_code, hold_attempts, hold_next_at "
+                "FROM guest_guide_orders WHERE status = 'held' "
+                "AND hold_next_at IS NOT NULL AND hold_next_at <= now() "
+                "ORDER BY hold_next_at").fetchall()
+            for r in held:
+                log.info("retenue à relancer : %s — %s (%s), %d essai(s) faits",
+                         r["id"], r["city"], r["country_code"], r["hold_attempts"])
             rows = conn.execute(
                 "SELECT id, email, city, status, updated_at FROM guest_guide_orders "
                 "WHERE status IN ('paid','generating') "
@@ -112,6 +124,19 @@ def main(argv: list[str] | None = None) -> int:
 
     log.info("Terminé : %d commande(s) orpheline(s) reprise(s) (seuil %d s).",
              n, stale_s)
+    # V2-107 : commandes RETENUES (guide incomplet) dont la relance est due — relancées
+    # par le chemin de la relance immédiate (ciblée, sans complétion 4c), ici en
+    # synchrone ; intervalle croissant, dernier essai → alerte à l'exploitant.
+    from api import guest_hold  # noqa: PLC0415
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row) as conn2:
+            h = guest_hold.recover_held_orders(conn2, mailer=mailer, base_url=base_url,
+                                               spawn=lambda fn: fn())
+    except psycopg.errors.UndefinedColumn:
+        log.error("✗ colonnes de la retenue absentes : appliquer la migration 056 "
+                  "(deploy.sh) — commandes retenues non relancées.")
+        return 2
+    log.info("Terminé : %d commande(s) retenue(s) relancée(s).", h)
     return 0
 
 

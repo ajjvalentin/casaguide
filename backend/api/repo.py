@@ -791,7 +791,8 @@ def count_guest_generations(conn, *, email: str | None = None,
 _GUEST_ORDER_COLS = """
     id, token, stripe_session_id, email, lang, ip, city, country_code,
     address_line1, postal_code, region, lat, lon, anchor_kind, status, property_id,
-    guide_token, error, quality_notes, paid_at, delivered_at, created_at, updated_at
+    guide_token, error, quality_notes, paid_at, delivered_at, created_at, updated_at,
+    held_at, hold_attempts, hold_next_at, hold_reason, hold_email_at, hold_exhausted_at
 """
 
 
@@ -982,11 +983,108 @@ def update_guest_order_point(conn, order_id: str, *, lat: float, lon: float,
 
 def complete_guest_order(conn, order_id: str, *, property_id: str,
                          guide_token: str, quality_notes: str | None = None) -> None:
+    """Commande livrée. V2-107 : une commande retenue livrée perd sa prochaine relance
+    (`hold_next_at`) ; `held_at`/`hold_attempts` restent (historique)."""
     conn.execute(
         "UPDATE guest_guide_orders SET status='done', property_id=%s, guide_token=%s, "
-        "quality_notes=%s, error=NULL, delivered_at=now(), updated_at=now() "
-        "WHERE id=%s",
+        "quality_notes=%s, error=NULL, hold_next_at=NULL, delivered_at=now(), "
+        "updated_at=now() WHERE id=%s",
         (property_id, guide_token, quality_notes, order_id))
+
+
+# ── V2-107 : commandes RETENUES (guide incomplet) ────────────────────────────
+
+def hold_guest_order(conn, order_id: str, *, property_id: str, reason: str,
+                     next_in_s: int, quality_notes: str | None = None) -> bool:
+    """Commande `generating` → `held` : son guide est incomplet après la relance
+    immédiate. Première relance automatique dans `next_in_s`. Rend True si c'est la
+    PREMIÈRE mise en retenue de la commande (`held_at` était NULL)."""
+    row = conn.execute(
+        """UPDATE guest_guide_orders o
+              SET status = 'held', property_id = %s, hold_reason = %s,
+                  quality_notes = %s, error = NULL,
+                  held_at = COALESCE(o.held_at, now()), hold_attempts = 0,
+                  hold_next_at = now() + make_interval(secs => %s),
+                  hold_exhausted_at = NULL, updated_at = now()
+             FROM (SELECT held_at FROM guest_guide_orders WHERE id = %s) prev
+            WHERE o.id = %s
+        RETURNING prev.held_at IS NULL AS first""",
+        (property_id, reason[:500], quality_notes, next_in_s, order_id,
+         order_id)).fetchone()
+    return bool(row and row["first"])
+
+
+def claim_held_guest_orders(conn, *, lease_s: int, max_attempts: int) -> list[dict]:
+    """Chien de garde (V2-107) : prend les commandes retenues dont la relance est DUE
+    (`hold_next_at` passé) et qui n'ont pas épuisé leurs essais. Atomique : chaque
+    commande n'est prise qu'une fois ; l'essai est compté et `hold_next_at` reporté d'un
+    BAIL (`lease_s`) — un processus mort en pleine relance la rend relançable après."""
+    return conn.execute(
+        f"""UPDATE guest_guide_orders
+               SET hold_attempts = hold_attempts + 1,
+                   hold_next_at = now() + make_interval(secs => %s), updated_at = now()
+             WHERE status = 'held' AND hold_next_at IS NOT NULL
+               AND hold_next_at <= now() AND hold_attempts < %s
+         RETURNING {_GUEST_ORDER_COLS}""", (lease_s, max_attempts)).fetchall()
+
+
+def reschedule_held_guest_order(conn, order_id: str, *, reason: str,
+                                next_in_s: int | None) -> None:
+    """Commande toujours retenue après une relance : prochaine relance dans
+    `next_in_s`, ou None = plus de relance automatique (dernier essai fait)."""
+    conn.execute(
+        """UPDATE guest_guide_orders
+              SET hold_reason = %s,
+                  hold_next_at = CASE WHEN %s::int IS NULL THEN NULL
+                                      ELSE now() + make_interval(secs => %s::int) END,
+                  hold_exhausted_at = CASE WHEN %s::int IS NULL
+                                           THEN COALESCE(hold_exhausted_at, now())
+                                           ELSE hold_exhausted_at END,
+                  updated_at = now()
+            WHERE id = %s AND status = 'held'""",
+        (reason[:500], next_in_s, next_in_s, next_in_s, order_id))
+
+
+def claim_hold_email(conn, order_id: str) -> bool:
+    """Le courriel d'information de mise en retenue ne part qu'UNE fois par commande :
+    True pour le seul appel qui pose `hold_email_at`."""
+    return conn.execute(
+        "UPDATE guest_guide_orders SET hold_email_at = now() "
+        "WHERE id = %s AND hold_email_at IS NULL RETURNING id",
+        (order_id,)).fetchone() is not None
+
+
+def held_guest_orders(conn) -> list[dict]:
+    """Commandes retenues (exploitant : recette, `ops/web_failures.py`), plus anciennes
+    d'abord, avec le jeton du guide et le pays."""
+    return conn.execute(
+        f"""SELECT {", ".join("o." + c.strip() for c in _GUEST_ORDER_COLS.split(",")
+                             if c.strip())},
+                   p.guide_token AS property_guide_token
+              FROM guest_guide_orders o LEFT JOIN properties p ON p.id = o.property_id
+             WHERE o.status = 'held'
+             ORDER BY o.held_at NULLS LAST""").fetchall()
+
+
+def held_order_for_property(conn, property_id: str) -> dict | None:
+    """La commande retenue rattachée à une fiche (None sinon)."""
+    return conn.execute(
+        f"SELECT {_GUEST_ORDER_COLS} FROM guest_guide_orders "
+        "WHERE property_id = %s AND status = 'held' "
+        "ORDER BY created_at DESC LIMIT 1", (property_id,)).fetchone()
+
+
+def guest_guide_held(conn, property_id) -> bool:
+    """V2-107 : le guide voyageur est-il RETENU ? Vrai si la dernière génération
+    voyageur (job `guest`) porte `steps.hold.state = 'held'` — tenu à jour à chaque
+    relance, que le guide ait une commande ou non (essai en ligne de commande)."""
+    if property_id is None:
+        return False
+    row = conn.execute(
+        """SELECT steps -> 'hold' ->> 'state' AS state FROM enrichment_jobs
+            WHERE property_id = %s AND trigger = 'guest'
+            ORDER BY created_at DESC LIMIT 1""", (property_id,)).fetchone()
+    return bool(row and row["state"] == "held")
 
 
 def fail_guest_order(conn, order_id: str, error: str) -> None:

@@ -277,6 +277,15 @@ _EMAIL: dict[str, dict[str, str]] = {
                                   "préparation (aucun nouveau paiement) ; si cela se "
                                   "reproduit, répondez simplement à cet e-mail.",
         "guest_retry_button_tech": "Relancer la préparation",
+        # V2-107 — guide RETENU (incomplet) : UN courriel d'information, sans action.
+        "guest_hold_subject": "Votre Guide Voyageur — nous le finalisons",
+        "guest_hold_title": "Nous finalisons votre guide",
+        "guest_hold_intro": "votre paiement est bien reçu, merci ! La préparation de "
+                            "votre guide prend plus de temps que prévu : nous le "
+                            "finalisons. Vous le recevrez par e-mail dès qu'il est "
+                            "complet — vous n'avez rien à faire.",
+        "guest_hold_preview": "En attendant, l'aperçu de votre guide reste consultable :",
+        "guest_hold_button": "Voir l'aperçu",
     },
     "en": {
         "stay_subject": "Your guide for {property} — stay from {start} to {end}",
@@ -320,6 +329,16 @@ _EMAIL: dict[str, dict[str, str]] = {
                                   "payment); if it happens again, simply reply to this "
                                   "e-mail.",
         "guest_retry_button_tech": "Restart the preparation",
+        # V2-107 — guide on HOLD (incomplete): ONE information e-mail, no action.
+        "guest_hold_subject": "Your Travel Guide — we are finalising it",
+        "guest_hold_title": "We are finalising your guide",
+        "guest_hold_intro": "your payment has been received, thank you! Preparing "
+                            "your guide is taking longer than expected: we are "
+                            "finalising it. You will receive it by e-mail as soon as "
+                            "it is complete — there is nothing you need to do.",
+        "guest_hold_preview": "In the meantime, the preview of your guide is still "
+                              "available:",
+        "guest_hold_button": "See the preview",
     },
     "es": {
         "stay_subject": "Tu guía para {property} — estancia del {start} al {end}",
@@ -363,6 +382,16 @@ _EMAIL: dict[str, dict[str, str]] = {
                                   "(sin ningún pago nuevo); si vuelve a ocurrir, "
                                   "responde simplemente a este correo.",
         "guest_retry_button_tech": "Reiniciar la preparación",
+        # V2-107 — guía RETENIDA (incompleta): UN correo informativo, sin acción.
+        "guest_hold_subject": "Tu Guía de Viaje — la estamos finalizando",
+        "guest_hold_title": "Estamos finalizando tu guía",
+        "guest_hold_intro": "¡hemos recibido tu pago, gracias! La preparación de tu "
+                            "guía está tardando más de lo previsto: la estamos "
+                            "finalizando. La recibirás por correo en cuanto esté "
+                            "completa — no tienes que hacer nada.",
+        "guest_hold_preview": "Mientras tanto, la vista previa de tu guía sigue "
+                              "disponible:",
+        "guest_hold_button": "Ver la vista previa",
     },
 }
 
@@ -571,3 +600,120 @@ def web_failures_alert_email(*, place: str, country: str, token: str,
     )
     return Email(subject=subject, text=text, html=_shell(
         "Collectes web en échec", body_html))
+
+
+# ── V2-107 : guide voyageur RETENU (incomplet) ───────────────────────────────
+
+def guide_hold_email(*, lang: str = "fr", preview_url: str | None = None) -> Email:
+    """Courriel d'information au client à la PREMIÈRE mise en retenue de sa commande
+    (V2-107) : « nous finalisons votre guide », aucune action demandée, l'aperçu s'il
+    existe. Le courriel « votre guide est prêt » partira, lui, à la livraison."""
+    lead = f"{_et(lang, 'stay_hello_generic')} {_et(lang, 'guest_hold_intro')}"
+    text = f"{lead}\n\n— {_BRAND}"
+    body_html = f'<p style="margin:0 0 12px;">{_html.escape(lead)}</p>'
+    if preview_url:
+        note = _et(lang, "guest_hold_preview")
+        text = f"{lead}\n\n{note}\n{preview_url}\n\n— {_BRAND}"
+        body_html += (f'<p style="margin:0 0 12px;">{_html.escape(note)}</p>'
+                      f"{_button(preview_url, _et(lang, 'guest_hold_button'))}")
+    return Email(subject=_et(lang, "guest_hold_subject"), text=text, html=_shell(
+        _et(lang, "guest_hold_title"), body_html,
+        footer=_html.escape(_et(lang, "footer"))))
+
+
+def _pannes_lines(pannes: list[dict]) -> list[str]:
+    out = []
+    for p in pannes or []:
+        if p.get("kind") == "translate":
+            out.append(f"traduction : langue(s) manquante(s) {', '.join(p.get('langs') or [])}"
+                       + (f" ({p['reason']})" if p.get("reason") else ""))
+        else:
+            out.append(f"{p.get('step')} : {p.get('reason')}")
+    return out
+
+
+def _ops_email(subject: str, title: str, paragraphs: list[str],
+               items: list[str], cmd: str | None) -> Email:
+    """Alerte d'exploitation sobre (patron `web_failures_alert_email`)."""
+    text = "Bonjour,\n\n" + "\n".join(paragraphs) + "\n"
+    if items:
+        text += "".join(f"  - {i}\n" for i in items)
+    if cmd:
+        text += f"\nRelance à la main :\n  {cmd}        (à blanc ; ajouter --run)\n"
+    text += f"\n— Supervision {_BRAND}"
+    body = '<p style="margin:0 0 12px;">Bonjour,</p>' + "".join(
+        f'<p style="margin:0 0 12px;">{_html.escape(p)}</p>' for p in paragraphs)
+    if items:
+        body += (f'<ul style="margin:0 0 16px;padding:12px 14px 12px 32px;'
+                 f'background:{_SAND};border-radius:8px;font-size:14px;color:{_INK};">'
+                 + "".join(f"<li>{_html.escape(i)}</li>" for i in items) + "</ul>")
+    if cmd:
+        body += (f'<p style="margin:0;font-size:14px;color:{_MUTED};">Relance à la main '
+                 f"(à blanc, puis <code>--run</code>) : <code>{_html.escape(cmd)}</code></p>")
+    return Email(subject=subject, text=text, html=_shell(title, body))
+
+
+def _rerun_cmd(short: str) -> str:
+    return (f"sudo -u casaguide /opt/casaguide/.venv/bin/python "
+            f"/opt/casaguide/ops/web_failures.py --rerun {short}")
+
+
+def guide_held_alert_email(*, place: str, country: str, token: str,
+                           pannes: list[dict], next_in_min: int | None,
+                           immediate: dict | None = None) -> Email:
+    """Alerte d'exploitation (V2-107) : un guide voyageur est RETENU après la relance
+    immédiate — non publié comme complet, commande non terminée, aucun courriel « prêt »
+    au client. UN e-mail à la mise en retenue (remplace, pour ce guide, l'alerte V2-104)."""
+    short = (token or "?")[:8]
+    imm = immediate or {}
+    paras = [f"Le guide voyageur {short} ({place}, {country}) est RETENU : il reste "
+             f"incomplet après la relance immédiate "
+             f"({float(imm.get('cost_cts') or 0):.2f} ct, "
+             f"{float(imm.get('duration_s') or 0):.0f} s).",
+             "Il n'est pas publié comme complet, la commande n'est pas terminée et le "
+             "client n'a pas reçu le courriel « votre guide est prêt » (l'aperçu reste "
+             "consultable). Pannes restantes :"]
+    after = ([f"Prochaine relance automatique dans {next_in_min} min (chien de garde)."]
+             if next_in_min is not None else ["Aucune relance automatique prévue."])
+    email = _ops_email(f"{_BRAND} — guide {short} ({place}, {country}) RETENU : "
+                       f"{len(pannes)} panne(s)", "Guide voyageur retenu",
+                       paras, _pannes_lines(pannes), _rerun_cmd(short))
+    # le paragraphe « prochaine relance » après la liste
+    extra = " ".join(after)
+    return Email(subject=email.subject,
+                 text=email.text.replace("\nRelance à la main", f"\n{extra}\n\nRelance à la main", 1),
+                 html=email.html.replace('<p style="margin:0;font-size:14px;',
+                                         f'<p style="margin:0 0 12px;">{_html.escape(extra)}</p>'
+                                         '<p style="margin:0;font-size:14px;', 1))
+
+
+def guide_hold_exhausted_email(*, place: str, country: str, token: str,
+                               pannes: list[dict], attempts: int) -> Email:
+    """Alerte d'exploitation (V2-107) : dernière relance automatique faite, le guide est
+    toujours incomplet — la commande RESTE retenue, plus aucune relance automatique."""
+    short = (token or "?")[:8]
+    paras = [f"Le guide voyageur {short} ({place}, {country}) est toujours incomplet "
+             f"après {attempts} relance(s) automatique(s). La commande reste retenue ; "
+             "plus aucune relance automatique. Pannes restantes :"]
+    return _ops_email(f"{_BRAND} — guide {short} ({place}, {country}) : relances "
+                      "épuisées, à reprendre à la main", "Relances épuisées",
+                      paras, _pannes_lines(pannes), _rerun_cmd(short))
+
+
+def country_breaker_email(*, country: str, n: int, tokens: list[str]) -> Email:
+    """Alerte d'exploitation (V2-107) : coupe-circuit — `n` guides consécutifs du pays
+    retenus après la relance immédiate ; le pays passe `validating` (plus vendu). Les
+    commandes déjà payées restent honorées. Réouverture : `ops/guest_countries.py`."""
+    cmd = (f"sudo -u casaguide /opt/casaguide/.venv/bin/python "
+           f"/opt/casaguide/ops/guest_countries.py --open {country} --run")
+    paras = [f"Coupe-circuit : {n} guide(s) consécutif(s) en {country} retenu(s) après "
+             f"la relance immédiate. Le pays {country} passe en validation : il n'est "
+             "plus proposé à la vente. Les commandes déjà payées restent honorées.",
+             "Dernier(s) guide(s) retenu(s) :"]
+    email = _ops_email(f"{_BRAND} — coupe-circuit : {country} fermé à la vente",
+                       "Coupe-circuit pays", paras, [t[:8] for t in tokens], None)
+    tail = f"Réouverture (à la main, jamais automatique) : {cmd}"
+    return Email(subject=email.subject,
+                 text=email.text.replace(f"\n— Supervision", f"\n{tail}\n\n— Supervision", 1),
+                 html=email.html.replace("</ul>", f"</ul><p style=\"margin:0;\">"
+                                         f"{_html.escape(tail)}</p>", 1))

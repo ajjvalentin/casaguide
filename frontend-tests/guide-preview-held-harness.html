@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- Harnais headless de l'APERÇU d'un guide RETENU (V2-107) — bandeau « La préparation
+     prend plus de temps que prévu… » (rendu SSR : classe preview-held, interrogation
+     lente data-poll-s=60, SANS délai maximal data-poll-max-s=0). Pilote le VRAI
+     /frontend/guide/app.js : la page attend calmement (jamais « rechargez la page »),
+     puis bascule d'elle-même vers le guide complet dès que /data le dit.
+     Hors frontend/ (jamais servi publiquement). -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>guide-preview-held-harness</title></head>
+<body data-api-base="/g/tokh" data-lang="fr" data-guest-guide="1">
+<script>
+  try { Object.defineProperty(navigator, "serviceWorker", { value: undefined }); } catch (_) {}
+  window.__fetches = [];
+  window.__reloads = 0;
+  window._previewReload = () => { window.__reloads += 1; };
+  try { sessionStorage.clear(); } catch (_) {}
+  const J = (o) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } });
+  // 12 réponses « retenu » (12 min : bien au-delà de tout délai maximal), puis complet.
+  window.__data = (n) => n <= 12
+    ? J({ property: { guest_stage: "preview" }, preview: { categories: [], facts: [], held: true } })
+    : J({ property: { guest_stage: "complete" } });
+  window.fetch = async (path, opts = {}) => {
+    const p = String(path);
+    window.__fetches.push({ path: p, cache: opts.cache || null, t: Date.now() });
+    if (/\/secrets$/.test(p)) return J({});
+    if (p === "/g/tokh/data") return window.__data(window.__fetches.filter((f) => f.path === p).length);
+    throw new Error("fetch inattendu : " + p);
+  };
+</script>
+<div class="wrap">
+  <div class="preview-banner preview-held" id="preview-banner" role="status" aria-live="polite"
+       data-poll-s="60" data-poll-max-s="0" data-done="Votre guide est complet."
+       data-reload="La préparation prend plus de temps que prévu : rechargez la page dans quelques minutes."
+       data-gone="Cet aperçu n&#x27;est plus disponible : la préparation de votre guide a rencontré un souci. Un e-mail vous permet de la reprendre, sans repayer."
+       data-gone-link="Revenir à ma commande"><span class="pb-text">La préparation prend plus de temps que prévu. Vous recevrez votre guide par e-mail dès qu&#x27;il est complet.</span></div>
+  <header class="guide-head"><h1>Grangegorman</h1></header>
+  <main id="content"><section class="tab-panel tab-active" data-tab="around" id="tab-around">
+    <div class="cat" data-cat="supermarket"><h4 class="cat-title">Supermarché · 1</h4></div>
+  </section></main>
+</div>
+<pre id="result">PENDING</pre>
+<script id="guide-data" type="application/json">{"property":{"name":"Grangegorman"},"pois":[]}</script>
+<script type="module">
+  await import("/frontend/guide/app.js");
+  const log = []; let pass = true;
+  const chk = (c, m) => { if (!c) pass = false; log.push((c ? "✓ " : "✗ ") + m); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const q = (s) => document.querySelector(s);
+  const MSG = "La préparation prend plus de temps que prévu. Vous recevrez votre guide par e-mail dès qu'il est complet.";
+  const calls = () => window.__fetches.filter((f) => f.path === "/g/tokh/data").length;
+  try {
+    chk(q("#preview-banner").textContent.trim() === MSG, "bandeau de la retenue : message calme exact");
+    chk(!/minute ou deux/.test(q("#preview-banner").textContent + q("#content").textContent),
+      "aucune promesse « une minute ou deux »");
+    await wait(30000);
+    chk(calls() === 0, "interrogation lente : rien avant 60 s");
+    await wait(35000);
+    chk(calls() === 1 && window.__reloads === 0, "1re interrogation à 60 s, toujours retenu : pas de rechargement");
+    await wait(11 * 60000);
+    chk(calls() === 12 && window.__reloads === 0, "12 min retenu : 12 interrogations, aucun rechargement — vu " + calls());
+    chk(!/rechargez la page/.test(q("#preview-banner").textContent),
+      "aucun délai maximal : jamais « rechargez la page »");
+    chk(q("#preview-banner").textContent.trim() === MSG, "bandeau inchangé pendant l'attente");
+    await wait(61000);
+    chk(window.__reloads === 1, "guide complet : la page bascule d'elle-même (rechargement, une fois)");
+    const saved = JSON.parse(sessionStorage.getItem("casaguide:preview-done") || "null");
+    chk(saved && saved.text === "Votre guide est complet.", "la confirmation attend la page rechargée");
+    const n = calls();
+    await wait(130000);
+    chk(calls() === n, "aucune interrogation après la bascule");
+  } catch (e) { pass = false; log.push("✗ exception : " + (e && e.message ? e.message : e)); }
+  document.getElementById("result").textContent = (pass ? "PASS\n" : "FAIL\n") + log.join("\n");
+</script>
+</body>
+</html>

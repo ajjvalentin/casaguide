@@ -105,6 +105,23 @@ _UI7: dict[str, dict[str, str]] = {
         "nl": "Voorbeeld van uw gids. De volledige gids volgt binnen een minuut of twee.",
         "sq": "Pamje paraprake e udhëzuesit tuaj. Udhëzuesi i plotë vjen për një a dy "
               "minuta."},
+    # V2-107 — guide RETENU (incomplet après la relance immédiate) : plus de promesse
+    # « une minute ou deux ».
+    "preview_banner_held": {
+        "fr": "La préparation prend plus de temps que prévu. Vous recevrez votre guide "
+              "par e-mail dès qu'il est complet.",
+        "en": "Preparation is taking longer than expected. You will receive your guide "
+              "by e-mail as soon as it is complete.",
+        "es": "La preparación está tardando más de lo previsto. Recibirás tu guía por "
+              "correo en cuanto esté completa.",
+        "it": "La preparazione richiede più tempo del previsto. Riceverai la tua guida "
+              "via e-mail non appena sarà completa.",
+        "de": "Die Vorbereitung dauert länger als erwartet. Sie erhalten Ihren Guide per "
+              "E-Mail, sobald er vollständig ist.",
+        "nl": "De voorbereiding duurt langer dan verwacht. U ontvangt uw gids per e-mail "
+              "zodra hij compleet is.",
+        "sq": "Përgatitja po zgjat më shumë se sa pritej. Do ta merrni udhëzuesin tuaj "
+              "me e-mail sapo të jetë i plotë."},
     "preview_pending": {
         "fr": "En préparation — arrive dans une minute ou deux.",
         "en": "Being prepared — arriving in a minute or two.",
@@ -2866,7 +2883,9 @@ def _preview_banner(labels: list[str], preview: dict, lang: str) -> str:
     """Bandeau d'aperçu (non refermable, hors des onglets → visible sur chacun). Ses
     `data-*` portent les textes des états suivants (complet, délai dépassé, dépublié)
     et le rythme d'interrogation : `app.js initPreview` les LIT, aucune chaîne en dur."""
-    if labels:
+    if preview.get("held"):                       # V2-107 : guide retenu
+        text = _t7(lang, "preview_banner_held")
+    elif labels:
         text = _t7(lang, "preview_banner").replace("{list}", ", ".join(labels))
     else:
         text = _t7(lang, "preview_banner_nolist")
@@ -2879,7 +2898,8 @@ def _preview_banner(labels: list[str], preview: dict, lang: str) -> str:
         "data-gone-link": _t7(lang, "preview_gone_link"),
     }
     attr_html = "".join(f' {k}="{_esc(v)}"' for k, v in attrs.items())
-    return (f'<div class="preview-banner" id="preview-banner" role="status" '
+    held_cls = " preview-held" if preview.get("held") else ""
+    return (f'<div class="preview-banner{held_cls}" id="preview-banner" role="status" '
             f'aria-live="polite"{attr_html}><span class="pb-text">{_esc(text)}</span></div>')
 
 

@@ -525,6 +525,62 @@ def check_guest_countries(ctx: Context) -> Section:
     if not opened:
         s.alerts.append("pays du guide voyageur : AUCUN pays ouvert — l'offre ne se vend "
                         "plus nulle part (ops/guest_countries.py)")
+    # V2-107 : pays fermés par le COUPE-CIRCUIT (dernier événement du pays, pays encore
+    # en validation) — ils ne se rouvrent jamais seuls.
+    has_events = ctx.db.execute(
+        "SELECT to_regclass('guest_country_events') IS NOT NULL AS ok").fetchone()["ok"]
+    cut = [] if not has_events else ctx.db.execute(
+        """SELECT DISTINCT ON (e.country_code) e.country_code, e.at, e.reason, e.origin
+             FROM guest_country_events e
+             JOIN guest_countries c ON c.country_code = e.country_code
+            WHERE c.status = 'validating'
+            ORDER BY e.country_code, e.at DESC""").fetchall()
+    for r in cut:
+        if r["origin"] != "coupe-circuit":
+            continue
+        line = (f"{r['country_code']} fermé par le coupe-circuit le {_fmt_dt(r['at'])} — "
+                f"{r['reason'] or '?'}")
+        s.lines.append(line)
+        s.alerts.append("coupe-circuit : " + line + " (réouverture : "
+                        f"ops/guest_countries.py --open {r['country_code']} --run)")
+    return s
+
+
+@check("Commandes retenues (guide voyageur)")
+def check_held_orders(ctx: Context) -> Section:
+    """V2-107 : commandes dont le guide est RETENU (incomplet après la relance immédiate
+    — non livré comme complet). Jeton court, pays, âge, essais faits, prochaine relance
+    automatique ; chacune rejoint « À REGARDER »."""
+    s = Section()
+    has_col = ctx.db.execute(
+        """SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                           WHERE table_name = 'guest_guide_orders'
+                             AND column_name = 'hold_next_at') AS ok""").fetchone()["ok"]
+    if not has_col:
+        s.lines.append("colonnes absentes (migration 056 non appliquée)")
+        return s
+    rows = ctx.db.execute(
+        """SELECT o.country_code, o.city, o.held_at, o.hold_attempts, o.hold_next_at,
+                  o.hold_reason, p.guide_token
+             FROM guest_guide_orders o LEFT JOIN properties p ON p.id = o.property_id
+            WHERE o.status = 'held' ORDER BY o.held_at NULLS LAST""").fetchall()
+    if not rows:
+        s.lines.append("aucune")
+        return s
+    now = ctx.now
+    for r in rows:
+        age = human_age(now - r["held_at"]) if r["held_at"] else "?"
+        nxt = (_fmt_dt(r["hold_next_at"]) if r["hold_next_at"]
+               else "aucune — main à l'exploitant")
+        line = (f"{(r['guide_token'] or '?')[:8]} — {r['city'] or '?'}, "
+                f"{r['country_code'] or '?'} — retenue depuis {age}, "
+                f"{r['hold_attempts']} relance(s), prochaine : {nxt}")
+        s.lines.append(line)
+        if r["hold_reason"]:
+            s.lines.append(f"    {r['hold_reason']}")
+        s.alerts.append("commande retenue : " + line)
+    s.lines.append("relance à la main : ops/web_failures.py --rerun <jeton> (à blanc, "
+                   "puis --run)")
     return s
 
 

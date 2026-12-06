@@ -51,6 +51,7 @@ const STRINGS = {
     merci_title: "Paiement reçu, merci !",
     merci_prep: "Votre guide est en préparation. Vous le recevrez aussi par e-mail dès qu'il est prêt.",
     merci_slow: "La préparation peut prendre 20 à 30 minutes selon la région. Votre guide arrivera par e-mail — vous pouvez fermer cette page en toute tranquillité.",
+    merci_held: "La préparation prend plus de temps que prévu. Vous recevrez votre guide par e-mail dès qu'il est complet.",
     merci_ready: "Votre guide est prêt !",
     merci_open: "Ouvrir le guide complet", merci_install: "Installer votre guide",
     merci_preview_ready: "Un aperçu de votre guide est prêt",
@@ -108,6 +109,7 @@ const STRINGS = {
     merci_title: "Payment received, thank you!",
     merci_prep: "Your guide is being prepared. You'll also receive it by e-mail as soon as it's ready.",
     merci_slow: "Preparation can take 20 to 30 minutes depending on the area. Your guide will arrive by e-mail — you can safely close this page.",
+    merci_held: "Preparation is taking longer than expected. You will receive your guide by e-mail as soon as it is complete.",
     merci_ready: "Your guide is ready!",
     merci_open: "Open the complete guide", merci_install: "Install your guide",
     merci_preview_ready: "A preview of your guide is ready",
@@ -165,6 +167,7 @@ const STRINGS = {
     merci_title: "¡Pago recibido, gracias!",
     merci_prep: "Tu guía se está preparando. También la recibirás por correo electrónico en cuanto esté lista.",
     merci_slow: "La preparación puede tardar de 20 a 30 minutos según la zona. Tu guía llegará por correo — puedes cerrar esta página con tranquilidad.",
+    merci_held: "La preparación está tardando más de lo previsto. Recibirás tu guía por correo en cuanto esté completa.",
     merci_ready: "¡Tu guía está lista!",
     merci_open: "Abrir la guía completa", merci_install: "Instalar tu guía",
     merci_preview_ready: "Una vista previa de tu guía está lista",
@@ -678,6 +681,22 @@ function renderMerci(root, token) {
       el("p", { class: "muted small" }, tr("merci_install_hint")));
     refreshIcons();
   };
+  // V2-107 — commande RETENUE (guide incomplet après la relance immédiate) : message
+  // calme, plus de roue qui tourne ; « Voir l'aperçu » s'il existe. La page continue
+  // d'interroger (lentement) : la livraison complète l'emporte dès qu'elle arrive.
+  let heldShown = null;
+  const held = (order) => {
+    const key = order.preview_url || "";
+    if (heldShown === key) return;
+    heldShown = key;
+    const parts = [el("div", { class: "infobox voyageur-held" }, tr("merci_held"))];
+    if (order.preview_url) {
+      parts.push(el("a", { class: "btn btn-primary btn-block", href: order.preview_url },
+        tr("merci_preview_open")));
+    }
+    mount(status, ...parts);
+    refreshIcons();
+  };
   const failed = () => {
     stopped = true;
     mount(status,
@@ -696,10 +715,15 @@ function renderMerci(root, token) {
       const o = await api.guestOrder(token);
       if (o.status === "done" && o.guide_url) return ready(o);
       if (o.status === "failed") return failed();
+      if (o.status === "held") {
+        held(o);
+        setTimeout(poll, 60000);
+        return;
+      }
       if (o.status === "generating" && o.preview_url) previewReady(o);
     } catch (_) { /* transitoire : on re-tente */ }
     if (stopped) return;
-    if (!shownSlow && Date.now() - startedAt > SLOW_AFTER_MS) {
+    if (!shownSlow && heldShown === null && Date.now() - startedAt > SLOW_AFTER_MS) {
       shownSlow = true;
       preparing(true);
     }

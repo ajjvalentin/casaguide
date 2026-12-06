@@ -467,3 +467,52 @@ def test_055_guest_countries_opens_es_ch_once_and_never_overwrites(scratch_db):
         assert r.returncode == 0, r.stderr[-800:]
         assert snapshot() == changed
     assert changed[0] == [("ES", "closed", "à la main")]
+
+
+def test_056_guest_order_hold_replays_without_touching_held_orders(scratch_db):
+    """V2-107 (migration 056) : état `held` d'une commande (colonne `status` SANS
+    contrainte de liste — rien à élargir) et colonnes de la retenue ; série du
+    coupe-circuit sur `guest_countries`. Base portant une commande dans CHAQUE état
+    (dont `held`, relances en cours) et une série non nulle : le rejeu COMPLET des
+    migrations passe, puis 056 rejouée deux fois de plus ne change rien."""
+    for f in (ROOT / "db" / "schema.sql", ROOT / "db" / "seed.sql"):
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    with psycopg.connect(scratch_db) as conn:
+        for st in ("pending", "paid", "generating", "done", "failed", "held"):
+            conn.execute(
+                "INSERT INTO guest_guide_orders (email, city, country_code, status, "
+                " held_at, hold_attempts, hold_next_at, hold_reason) "
+                "VALUES ('rejeu@example.invalid', 'Sion', 'CH', %s, "
+                " CASE WHEN %s = 'held' THEN now() END, CASE WHEN %s = 'held' THEN 3 "
+                " ELSE 0 END, CASE WHEN %s = 'held' THEN now() + interval '1 hour' END, "
+                " CASE WHEN %s = 'held' THEN 'markets : x' END)", (st, st, st, st, st))
+        conn.execute("INSERT INTO guest_countries (country_code, status, held_streak) "
+                     "VALUES ('IE', 'open', 1)")
+        conn.commit()
+
+    def snapshot():
+        with psycopg.connect(scratch_db) as conn:
+            return (conn.execute(
+                "SELECT status, held_at, hold_attempts, hold_next_at, hold_reason, "
+                "hold_email_at, hold_exhausted_at FROM guest_guide_orders "
+                "ORDER BY status").fetchall(),
+                conn.execute("SELECT country_code, status, held_streak FROM "
+                             "guest_countries ORDER BY 1").fetchall(),
+                conn.execute("SELECT indexname FROM pg_indexes WHERE tablename = "
+                             "'guest_guide_orders' ORDER BY 1").fetchall())
+
+    for f in MIGRATIONS:
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    first = snapshot()
+    assert [r[0] for r in first[0]] == ["done", "failed", "generating", "held",
+                                        "paid", "pending"]
+    held = [r for r in first[0] if r[0] == "held"][0]
+    assert held[2] == 3 and held[4] == "markets : x" and held[3] is not None
+    assert ("IE", "open", 1) in first[1]
+    assert ("idx_guest_orders_held",) in first[2]
+    for _ in range(2):
+        r = _psql(scratch_db, ROOT / "db" / "migrations" / "056_guest_order_hold.sql")
+        assert r.returncode == 0, r.stderr[-800:]
+        assert snapshot() == first

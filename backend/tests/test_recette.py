@@ -817,3 +817,84 @@ def test_guest_countries_check_absent_table_is_said(world):
     _seed(world.db)
     text, alerts = world.report()
     assert "table absente (migration 055 non appliquée)" in text
+
+
+# ── V2-107 : commandes retenues, coupe-circuit ───────────────────────────────
+
+def _held_tables(dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("""CREATE TABLE guest_guide_orders (id uuid PRIMARY KEY, status text,
+                         property_id uuid, country_code text, city text,
+                         held_at timestamptz, hold_attempts int DEFAULT 0,
+                         hold_next_at timestamptz, hold_reason text)""")
+
+
+def test_held_orders_listed_under_a_regarder(world):
+    """Chaque commande retenue : jeton court, pays, âge, essais, prochaine relance (ou
+    « main à l'exploitant » après le dernier essai) — dans « À REGARDER ». Une
+    commande livrée n'y est pas."""
+    _seed(world.db)
+    _held_tables(world.db)
+    p1, p2 = uuid.uuid4(), uuid.uuid4()
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("INSERT INTO properties VALUES (%s, 'IE', TRUE, 'Grangegorman', "
+                  "'published', '7fc8b72b00aa')", (p1,))
+        c.execute("INSERT INTO properties VALUES (%s, 'ES', TRUE, 'Valencia', "
+                  "'published', 'abcdef012345')", (p2,))
+        c.execute("INSERT INTO guest_guide_orders VALUES (%s, 'held', %s, 'IE', "
+                  "'Grangegorman', now() - interval '3 hours', 2, "
+                  "'2026-12-06 20:40+00', 'markets : refus')", (uuid.uuid4(), p1))
+        c.execute("INSERT INTO guest_guide_orders VALUES (%s, 'held', %s, 'ES', "
+                  "'Valencia', now() - interval '2 days', 6, NULL, NULL)",
+                  (uuid.uuid4(), p2))
+        c.execute("INSERT INTO guest_guide_orders VALUES (%s, 'done', %s, 'IE', "
+                  "'Grangegorman', NULL, 1, NULL, NULL)", (uuid.uuid4(), p1))
+    text, alerts = world.report()
+    sec = text.split("── Commandes retenues (guide voyageur)", 1)[1].split("\n──", 1)[0]
+    assert "7fc8b72b — Grangegorman, IE — retenue depuis" in sec
+    assert "2 relance(s), prochaine :" in sec and "markets : refus" in sec
+    assert "abcdef01 — Valencia, ES" in sec and "6 relance(s)" in sec
+    assert "aucune — main à l'exploitant" in sec
+    assert "web_failures.py --rerun" in sec
+    held = [a for a in alerts if a.startswith("commande retenue")]
+    assert len(held) == 2
+    assert "commande retenue : 7fc8b72b" in _block(text)
+
+
+def test_held_orders_none_and_missing_migration(world):
+    _seed(world.db)
+    text, alerts = world.report()
+    assert "colonnes absentes (migration 056 non appliquée)" in text
+    _held_tables(world.db)
+    text, alerts = world.report()
+    sec = text.split("── Commandes retenues (guide voyageur)", 1)[1].split("\n──", 1)[0]
+    assert "aucune" in sec
+    assert not any(a.startswith("commande retenue") for a in alerts)
+
+
+def test_breaker_closed_country_listed_and_alerted(world):
+    """Pays passé en validation par le coupe-circuit (dernier événement) : listé et
+    rejoint « À REGARDER » avec la commande de réouverture. Un pays mis en validation À
+    LA MAIN, ou rouvert depuis, n'y est pas."""
+    _seed(world.db)
+    _countries_tables(world.db)
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("""CREATE TABLE guest_country_events (id bigserial PRIMARY KEY,
+                         country_code char(2), old_status text, new_status text,
+                         origin text, reason text, at timestamptz DEFAULT now())""")
+        c.execute("INSERT INTO guest_countries (country_code, status) VALUES "
+                  "('IE','validating'), ('ES','open'), ('PT','validating')")
+        c.execute("INSERT INTO guest_country_events (country_code, old_status, new_status,"
+                  " origin, reason, at) VALUES "
+                  "('IE','open','validating','coupe-circuit','coupe-circuit : 2 guide(s)',"
+                  " now() - interval '1 hour'),"
+                  "('ES','open','validating','coupe-circuit','x', now() - interval '2 days'),"
+                  "('ES','validating','open','ops','rouvert', now() - interval '1 day'),"
+                  "('PT','open','validating','ops','à la main', now())")
+    text, alerts = world.report()
+    cut = [a for a in alerts if a.startswith("coupe-circuit")]
+    assert len(cut) == 1 and cut[0].startswith("coupe-circuit : IE fermé par le "
+                                               "coupe-circuit")
+    assert "ops/guest_countries.py --open IE --run" in cut[0]
+    assert "IE fermé par le coupe-circuit" in text
+    assert "ES fermé" not in text and "PT fermé" not in text
