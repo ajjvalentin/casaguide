@@ -71,6 +71,18 @@ document.getElementById("root").innerHTML = `
             <div class="market-day"><span class="market-badge">Samstag</span></div></div></div>
         </div>
       </div>
+      <div class="cat" data-cat="sight" id="autour/sight">
+        <h4 class="cat-title">Sehenswürdigkeiten · 1</h4>
+        <div class="poi-group">
+          <div class="poi-card"><div class="poi-body"><h4>Sumo Museum</h4>
+            <div class="copy-row poi-local" data-speak><span class="cr-val" data-copy-value>相撲博物館</span><button class="copy-btn" type="button" data-copy="相撲博物館">Kopieren</button></div></div></div>
+        </div>
+      </div>
+    </section>
+    <section class="tab-panel" data-tab="arrive">
+      <div class="transport"><div class="trip"><div class="trip-head"><b>Santorini International Airport</b><span class="trip-dur">25 Min.</span></div>
+        <div class="copy-row poi-local" data-speak><span class="cr-val" data-copy-value>Διεθνής Αερολιμένας Σαντορίνης</span><button class="copy-btn" type="button" data-copy="x">Kopieren</button></div>
+        <div class="trip-btns"><a class="trip-btn gmaps" href="#">Route</a></div></div></div>
     </section>
   </main>`;
 
@@ -143,6 +155,24 @@ try {
   await type("4242");
   chk(!!q(".gs-results .gs-note"),
     "secret introuvable : le code de boîte à clés ne donne aucune correspondance franche");
+
+  // V2-105 : une fiche se trouve par son nom latin ET par son nom local (écriture
+  // d'origine), y compris un trajet de l'onglet « Arriver » (hors section).
+  await type("santorini");
+  chk(labels().some((l) => /Santorini International Airport/.test(l)),
+    "V2-105 : le trajet d'aéroport de l'onglet « Arriver » est trouvable (nom latin)");
+  await type("Σαντορίνης");
+  chk(labels().some((l) => /Santorini International Airport/.test(l)) && !q(".gs-results .gs-note"),
+    "V2-105 : trouvé FRANCHEMENT par son nom grec (second)");
+  await type("σαντορινης");
+  chk(labels().some((l) => /Santorini International Airport/.test(l)),
+    "V2-105 : nom grec tapé sans accent ni majuscule");
+  await type("相撲博物館");
+  chk(labels().some((l) => /Sumo Museum/.test(l)) && !q(".gs-results .gs-note"),
+    "V2-105 : une fiche de lieu trouvée par son nom local (japonais)");
+  await type("Kopieren");
+  chk(!labels().some((l) => /Sumo Museum|Santorini/.test(l)) || !!q(".gs-results .gs-note"),
+    "V2-105 : le libellé du bouton « Copier » n'est pas indexé");
 
   // 5) Résultat approché JAMAIS vide : une requête absurde propose des approches.
   await type("xqzptvw");

@@ -127,6 +127,6 @@ test("V2-102b : un aperçu (no-store) n'entre pas en cache ; un guide complet re
     "aperçu puis complet : hors ligne, c'est le guide complet");
 
   // 5. Le nom du cache a changé (les caches v58 qui ont pu garder un aperçu sont purgés).
-  chk(/casaguide-guide-v59-/.test(SW_SRC), "VERSION du cache incrémentée (v59)");
+  chk(/casaguide-guide-v60-/.test(SW_SRC), "VERSION du cache incrémentée (v60)");
   console.log("PASS\n" + log.join("\n"));
 });

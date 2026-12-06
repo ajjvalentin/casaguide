@@ -1539,6 +1539,28 @@ exposé, peer auth).
   acceptés / refusés / dernier sondage, rappel au-delà de 30 j. Couvert par
   `tests/test_web_location_parent.py` et `tests/test_recette.py`. Runbook :
   `docs/deploiement.md` § 1.23.
+- **Un nom que le client peut lire, toujours en tête (V2-105)** : constat Oía (6/12),
+  l'aéroport s'affichait « Διεθνής Αερολιμένας Σαντορίνης » en grec seul dans « Arriver » —
+  `guide_page._render_transport` lisait `p["name"]` sans passer par la règle V2-68 p5.
+  **UNE fonction décide** tête / second : `content_rules.name_order` (pure) ;
+  `poi_name_order` rassemble les entrées d'une fiche (candidats latins : nom OurAirports
+  retrouvé par `_airport.iata` — `airport_source_name` — puis `name_latin` ; nom local ;
+  saisie humaine). La passe d'affichage pose `name_pair` (`prepare_guide_pois`, AVANT de
+  retirer `human_fields`) ; `_poi_display_name`, `_render_poi_local`, `_render_transport`
+  et `_station_label` (gare/métro de l'aéroport) la lisent. Correction d'AFFICHAGE : toutes
+  les fiches en base en profitent sans rattrapage, rien n'est écrit, rien ne change dans
+  ce qui part au juge ou aux descriptions. Un nom saisi par un humain n'est JAMAIS
+  remplacé (corrige aussi une fiche OSM renommée par son propriétaire, que `name_latin`
+  écrasait). Sans nom latin : l'original seul, jamais de translittération. Bloc de trajet :
+  la tête seule (aucun suffixe « station la plus proche » ni libellé de catégorie ajouté)
+  + la ligne locale (`_render_poi_local(addr=False, echo=False)`, choix d'André 6/12) ;
+  pays latin = rendu de 197330e à l'octet (`tests/fixtures/name_order_latin_airports_
+  197330e.json`). **Recherche** : `matchcore.normalize(s, allScripts)` — le guide
+  (`search.js`, `allScripts: true`) garde les lettres non latines (avant, tout nom grec ou
+  japonais était effacé et introuvable) ; l'aide ⌘K garde le défaut, inchangé à l'octet.
+  Les trajets de l'onglet « Arriver » (hors section) sont indexés. SW v60. Mesure en
+  lecture seule : `ops/non_latin_names.py` (règle mesurée = celle du code installé).
+  Couvert par `tests/test_name_order.py` et `frontend-tests/guide-search.test.mjs`.
 - **Pays du parcours voyageur choisi par son NOM (V2-103)** : `#/voyageur/adresse` n'a plus
   de zone de texte de deux caractères préremplie `ES` mais un sélecteur avec recherche
   (`js/components/countrypicker.js`, combobox ARIA sans bibliothèque) sur la liste PURE

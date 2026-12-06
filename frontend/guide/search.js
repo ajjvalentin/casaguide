@@ -26,6 +26,14 @@ function txt(node) {
   return node ? node.textContent.replace(/\s+/g, " ").trim() : "";
 }
 
+// V2-105 : nom en écriture d'origine montré en second (« Διεθνής Αερολιμένας
+// Σαντορίνης » sous « Santorini International Airport ») — la fiche se trouve par l'un
+// ou l'autre nom. Valeur seule, jamais le bouton « Copier ».
+function localNames(node) {
+  return Array.from(node.querySelectorAll(".poi-local[data-speak] [data-copy-value]"))
+    .map(txt).join(" ");
+}
+
 // Texte public d'une section : on CLONE puis on retire les secrets et les contrôles
 // (boutons, slots de secrets, formulaire « demander ce service ») avant de moissonner
 // — le mot de passe wifi / le code de boîte à clés ne peuvent pas fuiter dans l'index.
@@ -53,9 +61,20 @@ function collectEntries(root) {
     entries.push({
       type: "poi", title: name, el: card,
       context: catTitle,
-      parts: [name, txt(card.querySelector(".fav")), txt(card.querySelector(".prose")),
-        txt(card.querySelector(".hours")), txt(card.querySelector(".market-day")), catTitle],
+      parts: [name, localNames(card), txt(card.querySelector(".fav")),
+        txt(card.querySelector(".prose")), txt(card.querySelector(".hours")),
+        txt(card.querySelector(".market-day")), catTitle],
     });
+  });
+  // V2-105 : trajets de l'onglet « Arriver » du guide voyageur (aéroports, gares) —
+  // hors de toute section, ils n'étaient pas indexés. Ceux d'une section d'arrivée le
+  // sont déjà par le texte de la section.
+  root.querySelectorAll(".trip").forEach((trip) => {
+    if (trip.closest(".sec-card[id]")) return;
+    const name = txt(trip.querySelector(".trip-head b"));
+    if (!name) return;
+    entries.push({ type: "poi", title: name, el: trip,
+      parts: [name, localNames(trip), ...Array.from(trip.querySelectorAll(".trip-fact")).map(txt)] });
   });
   return entries;
 }
@@ -100,7 +119,7 @@ export function initSearch() {
   const entries = collectEntries(main);
   if (!entries.length) return;
 
-  const index = buildIndex(entries, { textOf: (e) => e.parts });
+  const index = buildIndex(entries, { textOf: (e) => e.parts, allScripts: true });
 
   const d = document.body.dataset;
   const placeholder = d.searchPh || "Rechercher dans le guide";
@@ -145,7 +164,7 @@ export function initSearch() {
     const q = query.trim();
     clearBtn.hidden = !q;
     if (q.length < MIN_QUERY) { close(); return; }
-    const { results: found, confident } = search(index, q, { limit: 8 });
+    const { results: found, confident } = search(index, q, { limit: 8, allScripts: true });
     hits = found;
     results.replaceChildren();
     if (!found.length) { close(); return; }   // index vide (jamais en pratique)

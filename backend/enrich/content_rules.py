@@ -346,6 +346,81 @@ def clear_name(name: str | None, category_code: str | None, label: str | None,
     return apply_clear_kind(name, clear_kind(name, category_code, places), label)
 
 
+# ── 5. Ordre des noms (V2-105) ───────────────────────────────────────────────
+# Constat (Oía, 6/12) : l'aéroport de Santorin s'affichait « Διεθνής Αερολιμένας
+# Σαντορίνης », en grec seul, dans l'onglet « Arriver » — le bloc de trajet lisait `name`
+# sans passer par la règle des lieux OSM (V2-68 p5). Règle : un nom en écriture non latine
+# n'est JAMAIS affiché seul quand un nom latin est connu ; le latin en tête, l'original en
+# second. `name_order` est LA fonction qui en décide (fiches, trajets, gares/métros de
+# l'aéroport) ; `poi_name_order` ne fait que rassembler les entrées d'une fiche. Aucune
+# translittération : sans nom latin dans les sources, l'original reste seul.
+
+def is_non_latin(s: str | None) -> bool:
+    """Vrai si `s` porte au moins une lettre hors écriture latine (même règle que
+    `overpass._is_non_latin`)."""
+    return bool(scripts_of(s))
+
+
+def name_order(name: str | None, *, latin: Iterable[str | None] = (),
+               local: str | None = None, human: bool = False,
+               original_ok: bool = False, local_row: bool = False
+               ) -> tuple[str, str | None]:
+    """(nom en TÊTE, nom en SECOND ou None). PURE.
+
+    - tête : le premier candidat `latin` réellement latin quand `name` est en écriture
+      non latine — sauf si un humain a saisi le nom (`human` : jamais écrasé) ; sinon
+      `name` ;
+    - second : `local` (nom en écriture d'origine connu) s'il n'est pas déjà dans la
+      tête ; à défaut, quand la tête a remplacé l'original, l'original lui-même si
+      `original_ok` (il a sa place comme nom local) ; à défaut, V2-66b cas (b) : nom
+      non latin sans aucun nom latin → le même nom en second (copie / écoute) si
+      `local_row`."""
+    name = (name or "").strip()
+    loc = (local or "").strip()
+    latins = [c.strip() for c in latin if c and c.strip() and not is_non_latin(c)]
+    head = latins[0] if latins and not human and is_non_latin(name) else name
+    if loc:
+        return head, (loc if loc != head and loc not in head else None)
+    if head != name:
+        return head, (name if original_ok else None)
+    if local_row and not latins and is_non_latin(name):
+        return head, name
+    return head, None
+
+
+def airport_source_name(p: Mapping[str, Any]) -> str | None:
+    """Nom de l'aéroport dans sa SOURCE de choix (OurAirports, écriture latine), retrouvé
+    par le code IATA que la fiche garde (`completion_meta._airport.iata`). None hors
+    aéroport, sans code, ou si le fichier ne le connaît plus."""
+    if p.get("category_code") != "airport":
+        return None
+    meta = p.get("airport_meta")
+    if meta is None:
+        meta = (p.get("completion_meta") or {}).get("_airport")
+    iata = (meta.get("iata") or "").strip().upper() if isinstance(meta, Mapping) else ""
+    if not iata:
+        return None
+    from enrich import airports   # noqa: PLC0415 — fichier versionné, lu une fois
+    try:
+        return next((a.name for a in airports.load_airports() if a.iata == iata), None)
+    except OSError:
+        return None
+
+
+def poi_name_order(p: Mapping[str, Any], country_code: str | None = None
+                   ) -> tuple[str, str | None]:
+    """`name_order` d'une fiche : candidats latins (aéroport : nom OurAirports d'abord,
+    puis `name_latin` = `int_name`/`name:en`/romanisation OSM), nom local, saisie
+    humaine (`human_fields` ou `name_human` posé par `prepare_guide_pois`)."""
+    human = bool(p.get("name_human")) or "name" in (p.get("human_fields") or ())
+    name = p.get("name")
+    return name_order(
+        name, latin=(airport_source_name(p), p.get("name_latin")),
+        local=p.get("name_local"), human=human,
+        original_ok=local_name_allowed(name, country_code),
+        local_row=not p.get("no_local_row"))
+
+
 # ── Passe d'affichage (guide, /data, back-office) ────────────────────────────
 
 def prepare_guide_pois(pois: list[dict], *, country_code: str | None,
@@ -376,7 +451,12 @@ def prepare_guide_pois(pois: list[dict], *, country_code: str | None,
             p["no_local_row"] = True
         p["phone"] = shown_phone(p.get("phone"), human, country_code,
                                  p.get("category_code"))
-        base = (p.get("name_latin") or p.get("name") or "").strip()
+        # V2-105 : l'ordre des noms se décide ICI, une fois (saisie humaine encore
+        # connue, pays connu) ; le rendu lit `name_pair`.
+        if "name" in human:
+            p["name_human"] = True
+        p["name_pair"] = poi_name_order(p, country_code)
+        base = p["name_pair"][0]
         p["clear_kind"] = clear_kind(base, p.get("category_code"), places)
         if label_for:
             p["display_name"] = apply_clear_kind(base, p["clear_kind"], label_for(p))

@@ -1417,7 +1417,15 @@ def _is_non_latin(s: str) -> bool:
     return False
 
 
-def _render_poi_local(p: dict, lang: str) -> str:
+def _name_pair(p: dict) -> tuple[str, str | None]:
+    """(tête, second) d'une fiche : posé par la passe d'affichage (`prepare_guide_pois`,
+    pays et saisie humaine connus), sinon recalculé par la même règle."""
+    pair = p.get("name_pair")
+    return tuple(pair) if pair else _content_rules.poi_name_order(p)
+
+
+def _render_poi_local(p: dict, lang: str, *, addr: bool = True, echo: bool = True,
+                      disp: str | None = None) -> str:
     """Nom (et adresse) LOCAUX en écriture d'origine, sous le nom affiché — pour MONTRER
     au chauffeur (« 浅草寺 »), coller (V2-66) ou faire PRONONCER (V2-67). SSR seul.
 
@@ -1426,19 +1434,19 @@ def _render_poi_local(p: dict, lang: str) -> str:
       · V2-66b cas (b) — le nom AFFICHÉ est lui-même en écriture NON latine et il n'existe
         aucune variante latine : c'est CE nom qu'on montrera au chauffeur → on offre quand
         même copie + 🔊 dessus (sinon aucun bouton, alors que c'est le cas le plus utile).
-    Pays latin (`name_local` absent, nom affiché latin) → rien (aucune régression)."""
-    disp = _poi_display_name(p, lang)
+    Pays latin (`name_local` absent, nom affiché latin) → rien (aucune régression).
+    Bloc de trajet (V2-105) : `addr=False` (pas d'adresse locale), `echo=False` (pas de
+    cas (b) : la ligne n'y montre qu'un nom DIFFÉRENT de la tête), `disp` = la tête."""
+    if disp is None:
+        disp = _poi_display_name(p, lang)
     rows: list[str] = []
-    name_local = (p.get("name_local") or "").strip()
-    raw = (p.get("name") or "").strip()
-    # V2-70 bonus : rien si le nom local est DÉJÀ contenu dans le nom affiché
-    # (« Janu Mercato (ジャヌ メルカート) » porte déjà l'écriture d'origine).
-    if name_local and name_local != disp and name_local not in disp:
-        rows.append(_local_copy_row(name_local, lang, speakable=True))
-    elif not name_local and not (p.get("name_latin") or "").strip() and _is_non_latin(raw) \
-            and not p.get("no_local_row"):     # V2-98 : jamais en pays d'écriture latine
-        rows.append(_local_copy_row(raw, lang, speakable=True))     # cas (b)
-    addr_local = (p.get("addr_local") or "").strip()
+    # V2-105 : le nom en second vient de LA règle (`content_rules.name_order`) ; V2-70
+    # bonus : rien s'il est DÉJÀ contenu dans le nom affiché (« Janu Mercato (ジャヌ
+    # メルカート) »), sauf cas (b) où c'est le nom affiché lui-même (copie / écoute).
+    head, second = _name_pair(p)
+    if second and ((echo and second == head) or (second != disp and second not in disp)):
+        rows.append(_local_copy_row(second, lang, speakable=True))
+    addr_local = (p.get("addr_local") or "").strip() if addr else ""
     if addr_local:
         rows.append(_local_copy_row(addr_local, lang))
     return "".join(rows)
@@ -1539,11 +1547,9 @@ def _airport_meta(p: dict) -> dict:
 def _station_label(st: dict) -> str:
     """Nom de la gare : le nom local, précédé de sa forme latine s'il est dans une autre
     écriture (« Narita Airport Terminal 2·3 (空港第2ビル) »)."""
-    name = (st.get("name") or "").strip()
-    name_en = (st.get("name_en") or "").strip()
-    if name_en and name_en != name and _is_non_latin(name):
-        return f"{name_en} ({name})"
-    return name
+    head, second = _content_rules.name_order(st.get("name"), latin=(st.get("name_en"),),
+                                             original_ok=True)
+    return f"{head} ({second})" if second else head
 
 
 def _render_from_airport(p: dict, home: str, lang: str) -> str:
@@ -1592,7 +1598,11 @@ def _render_transport(pois: list[dict], home_lat: Any, home_lon: Any,
     # V2-96b : ordre EXPLICITE des catégories (aéroports, gares, gares routières), puis
     # aéroports par motif (V2-96d : principal avant second…).
     for p in order_transport(pois):
-        name = _esc(p["name"])
+        # V2-105 : LA règle des noms (Oía : « Διεθνής Αερολιμένας Σαντορίνης » était lu
+        # tel quel ici) — latin en tête, l'original en second, copiable/écoutable.
+        name = _esc(_name_pair(p)[0])
+        local_html = _render_poi_local(p, lang, addr=False, echo=False,
+                                       disp=_name_pair(p)[0])
         drive = p.get("drive_min")
         dur = (f'<span class="trip-dur">{_esc(str(drive))} {_esc(_t(lang, "drive"))}</span>'
                if drive is not None else "")
@@ -1608,7 +1618,7 @@ def _render_transport(pois: list[dict], home_lat: Any, home_lon: Any,
         from_airport = (_render_from_airport(p, home, lang)
                         if p.get("category_code") == "airport" else "")
         trips.append(
-            f'<div class="trip"><div class="trip-head"><b>{name}</b>{dur}</div>'
+            f'<div class="trip"><div class="trip-head"><b>{name}</b>{dur}</div>{local_html}'
             f'<div class="trip-btns">{btn}</div>{from_airport}</div>')
     aria = _t7(lang, "nav_take_me_area") if area else _t(lang, "nav_to_home")
     return (f'<div class="transport" aria-label="{_esc(aria)}">'
@@ -2293,7 +2303,7 @@ def _poi_display_name(p: dict, lang: str) -> str:
     V2-68 pièce 5 : quand le nom principal est en écriture NON latine et qu'un nom LATIN
     lisible existe (`name_latin`), on l'affiche EN PREMIER (le voyageur ne peut ni lire ni
     prononcer みんなのぱんや) ; l'original passe en 2e ligne (`_render_poi_local`)."""
-    name = (p.get("name_latin") or p.get("name") or "").strip()
+    name = _name_pair(p)[0]
     # V2-98 : nom peu parlant (« Pharmacy », « Dehesa de Campoamor » pour un tabac) →
     # libellé de catégorie dans la langue du guide (`content_rules.clear_kind`, posé par
     # `prepare_display_pois`). Le champ `name` n'est jamais modifié.

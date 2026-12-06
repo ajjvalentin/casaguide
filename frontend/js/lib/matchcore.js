@@ -17,6 +17,7 @@
  * PARAMÉTRABLE : l'appelant fournit `stopwords` (à `buildIndex` ET `search`), le
  * texte indexable de chaque entrée (`textOf`), et les seuils (`goodScore`,
  * `fallback`). Le comportement par défaut reproduit EXACTEMENT celui du 3a.
+ * `allScripts` (V2-105, guide voyageur seulement) garde les lettres non latines.
  */
 
 // Jeu de mots-outils vide par défaut (le guide multilingue n'en impose aucun).
@@ -24,15 +25,24 @@ export const NO_STOPWORDS = new Set();
 
 /** Normalise : minuscules, ß→ss (sinon perdu par le filtre), accents retirés,
  *  ponctuation → espaces, compactage. Couvre fr/es/it/nl/sq (NFD) + de (ß→ss). */
-export function normalize(s) {
-  return String(s == null ? "" : s)
+export function normalize(s, allScripts = false) {
+  const base = String(s == null ? "" : s)
     .toLowerCase()
     .replace(/ß/g, "ss")                       // eszett : NFD ne le décompose pas
-    .normalize("NFD").replace(/[̀-ͯ]/g, "")   // diacritiques
-    .replace(/[^a-z0-9]+/g, " ")
+    .normalize("NFD").replace(/[̀-ͯ]/g, "");  // diacritiques
+  if (!allScripts) {
+    return base.replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+  }
+  // V2-105 (guide voyageur) : les lettres des AUTRES écritures (grec, japonais, thaï…)
+  // sont gardées — une fiche se trouve aussi par son nom local. Le latin hors a-z, la
+  // ponctuation et les marques combinantes communes suivent la règle par défaut.
+  return base.normalize("NFC")
+    .replace(/[^a-z0-9]/gu, (c) => (KEEP_OTHER.test(c) && !NOT_OTHER.test(c) ? c : " "))
     .trim()
     .replace(/\s+/g, " ");
 }
+const KEEP_OTHER = /[\p{L}\p{M}\p{N}]/u;
+const NOT_OTHER = /[\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u;
 
 /** Tokens signifiants (mots-outils fournis et unités < 2 caractères écartés). */
 export function tokenize(norm, stopwords = NO_STOPWORDS) {
@@ -62,9 +72,9 @@ function dice(a, b) {
  * @param textOf   (entry) → tableau de chaînes à indexer (titre, mots-clés, corps…)
  * @param stopwords Set de mots-outils à ignorer dans les tokens
  */
-export function buildIndex(entries, { textOf, stopwords = NO_STOPWORDS } = {}) {
+export function buildIndex(entries, { textOf, stopwords = NO_STOPWORDS, allScripts = false } = {}) {
   return entries.map((entry) => {
-    const parts = textOf(entry).map(normalize);
+    const parts = textOf(entry).map((t) => normalize(t, allScripts));
     const hay = parts.join(" ");
     const toks = [...new Set(parts.flatMap((p) => tokenize(p, stopwords)))];
     return { entry, hay, tokens: toks.map((t) => ({ t, tri: trigrams(t) })) };
@@ -106,9 +116,9 @@ export function scoreEntry(qNorm, qTokens, prepared) {
  * @returns {{ results: Array<{entry, score}>, confident: boolean, top: number }}
  */
 export function search(index, query, {
-  stopwords = NO_STOPWORDS, limit = 8, goodScore = 0.45, fallback = 5,
+  stopwords = NO_STOPWORDS, limit = 8, goodScore = 0.45, fallback = 5, allScripts = false,
 } = {}) {
-  const qNorm = normalize(query);
+  const qNorm = normalize(query, allScripts);
   const qTokens = tokenize(qNorm, stopwords).map((t) => ({ t, tri: trigrams(t) }));
   const scored = index
     .map((p) => ({ entry: p.entry, score: scoreEntry(qNorm, qTokens, p) }))
