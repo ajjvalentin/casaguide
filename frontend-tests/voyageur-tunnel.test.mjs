@@ -127,3 +127,17 @@ test("V2-80 : la reprise s'ouvre sur la commande, dit le bon motif, n'invente au
     server.close();
   }
 });
+
+test("V2-103 : le pays se choisit par son nom, sans préchoix, code ISO envoyé aux trois appels", async (t) => {
+  const chrome = requireChrome("voyageur-tunnel.test.mjs");   // pas de navigateur → LÈVE (V2-76)
+  if (!chrome) { t.skip("aucun navigateur — cf. bandeau final"); return; }   // hatch explicite
+  const server = await startServer();
+  try {
+    const verdict = await runHarness(chrome, server.address().port,
+                                     "voyageur-country-harness.html");
+    assert.ok(verdict, "verdict du harnais introuvable dans le DOM dumpé");
+    reportVerdict("voyageur-country-harness.html", verdict);
+  } finally {
+    server.close();
+  }
+});

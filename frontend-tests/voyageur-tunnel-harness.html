@@ -91,7 +91,7 @@
         return l && l.querySelector("input");
       };
       inputFor("Ville").value = "Tokyo";
-      inputFor("Pays").value = "JP";
+      app.querySelector("input[role=combobox]").value = "JP";   // V2-103 : code exact = choix
       inputFor("e-mail").value = "t@example.com";
 
       step = "locate";

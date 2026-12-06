@@ -1,0 +1,183 @@
+<!doctype html>
+<!-- Harnais headless du SÉLECTEUR DE PAYS du tunnel voyageur (V2-103). Rend le VRAI
+     /frontend/js/views/voyageur.js (renderAdresse) avec fetch simulé + Leaflet stubé.
+     Vérifie : aucun pays préchoisi (plus de « ES »), invite « Choisir un pays » ; sans
+     pays, la commande est refusée avec le message existant et AUCUN appel à l'API ; la
+     recherche par nom (« irl », « etats ») filtre la liste « Nom (CODE) » ; choix au
+     clavier (Entrée) et à la souris ; modifier le texte annule le choix ; le code envoyé
+     est « IE » aux TROIS appels (géocodage, quartiers, commande) ; noms en anglais
+     (« ire » → Ireland) et en espagnol (« espa » → España). Hors frontend/. -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>voyageur-country-harness</title>
+<script type="importmap">
+{"imports": {"/frontend/js/redirect.js": "data:text/javascript,export function redirect(u){window.__redirected=u}"}}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="app-en"></div>
+<div id="app-es"></div>
+<pre id="result">PENDING</pre>
+<script>
+  window.L = {
+    map: () => ({ setView() { return this; }, on() { return this; }, invalidateSize() {}, remove() {} }),
+    tileLayer: () => ({ addTo() { return this; } }),
+    marker: () => ({ on() { return this; }, setLatLng() { return this; },
+                     getLatLng: () => ({ lat: 53.34, lng: -6.26 }), addTo() { return this; } }),
+  };
+  // Appels à l'API capturés (hors prix de l'offre) : chemin + corps.
+  window.__calls = [];
+  window.fetch = async (path, opts = {}) => {
+    const p = String(path);
+    const json = (b) => new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } });
+    if (p.endsWith("/api/guest-guides/offer")) return json({ price_cts: 290, currency: "eur" });
+    window.__calls.push({ path: p, body: JSON.parse(opts.body || "{}") });
+    if (p.endsWith("/api/guest-guides/geocode"))
+      return json({ found: true, accuracy: "city", mismatch: false, lat: 53.3498, lon: -6.2603 });
+    if (p.endsWith("/api/guest-guides/neighborhoods"))
+      return json([{ name: "Temple Bar", lat: 53.3455, lon: -6.2645 }]);
+    if (p.endsWith("/api/guest-guides/checkout"))
+      return json({ url: "https://checkout.example/s", token: "tok" });
+    return json({});
+  };
+</script>
+
+<script type="module">
+  import { renderVoyageur } from "/frontend/js/views/voyageur.js";
+  const out = document.getElementById("result");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const vis = (n) => n && !n.classList.contains("hidden");
+  (async () => {
+    let step = "start";
+    const log = []; let pass = true;
+    const chk = (c, m) => { log.push((c ? "✓ " : "✗ ") + m); if (!c) pass = false; return c; };
+    const done = () => { out.textContent = (pass ? "PASS\n" : "FAIL\n") + log.join("\n"); };
+    const key = (inp, k) => inp.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    const type = (inp, v) => { inp.value = v; inp.dispatchEvent(new Event("input", { bubbles: true })); };
+    const options = (root) => [...root.querySelectorAll(".combo-list li[role=option]")];
+    try {
+      step = "render";
+      const app = document.getElementById("app");
+      renderVoyageur(app, ["adresse"], new URLSearchParams("lang=fr"));
+      await wait(20);
+      const cc = app.querySelector("input[role=combobox]");
+      if (!chk(!!cc, "le champ Pays est un combobox")) return done();
+      const lbl = app.querySelector(`label[for="${cc.id}"]`);
+      chk(!!lbl && lbl.textContent === "Pays", "libellé « Pays » relié au champ (label for)");
+      chk(cc.value === "", "aucun pays préchoisi (valeur vide, plus de « ES »)");
+      chk(cc.getAttribute("placeholder") === "Choisir un pays", "invite « Choisir un pays »");
+      chk(cc.hasAttribute("required"), "champ obligatoire");
+      chk(!cc.hasAttribute("maxlength"), "plus de limite à deux caractères");
+
+      const inputFor = (l) => {
+        const x = [...app.querySelectorAll("label.field")]
+          .find((n) => n.querySelector("span").textContent.includes(l));
+        return x && x.querySelector("input");
+      };
+      inputFor("Ville").value = "Dublin";
+      inputFor("e-mail").value = "a@example.com";
+      const locate = [...app.querySelectorAll("button")].find((b) => b.textContent === "Situer sur la carte");
+
+      // (1) Rien de choisi → refus, message existant, aucun appel API.
+      step = "empty";
+      locate.click();
+      await wait(40);
+      const err = app.querySelector(".errbox");
+      chk(vis(err) && err.textContent === "Renseignez l'adresse, la ville, le pays et un e-mail valide.",
+        "sans pays : message de champs manquants existant");
+      chk(window.__calls.length === 0, "sans pays : aucun appel à l'API (vu " + window.__calls.length + ")");
+      chk(cc.classList.contains("input-error"), "sans pays : le champ Pays est signalé");
+
+      // (2) Saisie partielle non choisie (« irl ») → toujours refusée, jamais devinée.
+      step = "partial";
+      cc.focus();
+      type(cc, "irl");
+      await wait(10);
+      const list = app.querySelector(".combo-list");
+      chk(vis(list) && cc.getAttribute("aria-expanded") === "true", "la liste s'ouvre à la saisie");
+      const o1 = options(app);
+      chk(o1.length === 1 && o1[0].textContent === "Irlande (IE)",
+        "« irl » → « Irlande (IE) » seul (vu " + o1.map((o) => o.textContent).join(", ") + ")");
+      chk(cc.getAttribute("aria-activedescendant") === o1[0].id && o1[0].getAttribute("aria-selected") === "true",
+        "première proposition active (aria-activedescendant)");
+
+      // (3) Souris : « etats » → clic sur États-Unis.
+      step = "mouse";
+      type(cc, "ETATS");
+      await wait(10);
+      const o2 = options(app);
+      chk(o2[0] && o2[0].textContent === "États-Unis (US)", "« ETATS » (casse, sans accent) → États-Unis en tête");
+      o2[0].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      o2[0].click();
+      await wait(10);
+      chk(cc.value === "États-Unis (US)" && !vis(list), "clic : « États-Unis (US) » choisi, liste refermée");
+
+      // (4) Modifier le texte annule le choix.
+      step = "edit";
+      type(cc, "États-Unis (U");
+      key(cc, "Escape");
+      await wait(10);
+      chk(!vis(list), "Échap referme la liste");
+      locate.click();
+      await wait(40);
+      chk(window.__calls.length === 0, "texte modifié après choix : choix annulé, aucun appel");
+
+      // (5) Clavier : « IE » → code exact en tête, ↓ ↑ puis Entrée.
+      step = "keyboard";
+      type(cc, "IE");
+      await wait(10);
+      const o3 = options(app);
+      chk(o3[0] && o3[0].textContent === "Irlande (IE)", "« IE » (code) → Irlande en tête");
+      key(cc, "ArrowDown"); key(cc, "ArrowUp");
+      key(cc, "Enter");
+      await wait(10);
+      chk(cc.value === "Irlande (IE)" && !vis(list), "clavier ↓ ↑ Entrée : « Irlande (IE) » choisi");
+
+      // (6) Les trois appels reçoivent « IE ».
+      step = "send";
+      locate.click();
+      await wait(80);
+      chk(!vis(err), "pays choisi : plus de message d'erreur");
+      const geo = window.__calls.find((c) => c.path.endsWith("/geocode"));
+      const hood = window.__calls.find((c) => c.path.endsWith("/neighborhoods"));
+      chk(geo && geo.body.country_code === "IE", "géocodage : country_code = « IE » (vu " + JSON.stringify(geo && geo.body.country_code) + ")");
+      chk(hood && hood.body.country_code === "IE", "quartiers : country_code = « IE » (vu " + JSON.stringify(hood && hood.body.country_code) + ")");
+      const chip = app.querySelector(".hood-chip");
+      if (!chk(!!chip, "quartier proposé")) return done();
+      chip.click();
+      await wait(20);
+      [...app.querySelectorAll(".voyageur-recap button")].pop().click();
+      await wait(40);
+      const co = window.__calls.find((c) => c.path.endsWith("/checkout"));
+      chk(co && co.body.country_code === "IE", "commande : country_code = « IE » (vu " + JSON.stringify(co && co.body.country_code) + ")");
+
+      // (7) Langue de la page : anglais, espagnol.
+      step = "langs";
+      const en = document.getElementById("app-en");
+      renderVoyageur(en, ["adresse"], new URLSearchParams("lang=en"));
+      await wait(20);
+      const ccEn = en.querySelector("input[role=combobox]");
+      chk(ccEn.getAttribute("placeholder") === "Choose a country", "anglais : invite « Choose a country »");
+      ccEn.focus(); type(ccEn, "ire"); await wait(10);
+      chk(options(en)[0] && options(en)[0].textContent === "Ireland (IE)", "anglais : « ire » → « Ireland (IE) »");
+      ccEn.blur();
+      const es = document.getElementById("app-es");
+      renderVoyageur(es, ["adresse"], new URLSearchParams("lang=es"));
+      await wait(20);
+      const ccEs = es.querySelector("input[role=combobox]");
+      chk(ccEs.getAttribute("placeholder") === "Elige un país", "espagnol : invite « Elige un país »");
+      ccEs.focus(); type(ccEs, "espa"); await wait(10);
+      chk(options(es)[0] && options(es)[0].textContent === "España (ES)", "espagnol : « espa » → « España (ES) »");
+      type(ccEs, "qqqq"); await wait(10);
+      chk(options(es).length === 0 && /Ningún país coincide/.test(es.querySelector(".combo-list").textContent),
+        "aucune correspondance : message, jamais une liste vide muette");
+
+      done();
+    } catch (e) {
+      chk(false, "[" + step + "] " + ((e && e.message) || String(e)));
+      done();
+    }
+  })();
+</script>
+</body>
+</html>

@@ -1517,6 +1517,18 @@ exposé, peer auth).
   (ou un `web_location.scope`) et figurer dans `web_location.WEB_STEPS`. La livraison au
   client n'a PAS changé (décision d'André attendue). Couvert par `tests/test_web_location.py`
   (rejeu de Dublin) et `tests/test_recette.py`. Runbook : `docs/deploiement.md` § 1.22.
+- **Pays du parcours voyageur choisi par son NOM (V2-103)** : `#/voyageur/adresse` n'a plus
+  de zone de texte de deux caractères préremplie `ES` mais un sélecteur avec recherche
+  (`js/components/countrypicker.js`, combobox ARIA sans bibliothèque) sur la liste PURE
+  `js/lib/countries.js` : 249 codes ISO 3166-1 alpha-2 + `XK`, noms d'`Intl.DisplayNames` dans
+  la langue de la page (aucune table de traductions ; sans DisplayNames → code seul).
+  **Aucun pays préchoisi** ; `picker.code` = code choisi, ou une saisie EXACTE (code, nom,
+  libellé), jamais un début de nom. L'API reçoit toujours le code ISO (contrat inchangé). La
+  liste ne lit JAMAIS la mémoire des pays refusés (V2-104) : affichage identique pour tous.
+  Les harnais du tunnel posent le pays par son code exact dans `input[role=combobox]`.
+  NB mesure : Chrome headless sur macOS ne descend pas sous 500 px de fenêtre — vérifier
+  une largeur de téléphone dans une iframe de 390 px. Le back-office propriétaire garde son
+  `select` de 12 pays (`constants.js COUNTRIES`, défaut ES) — non traité.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

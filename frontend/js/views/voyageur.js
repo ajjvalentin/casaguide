@@ -15,6 +15,7 @@ import { api, ApiError } from "../api.js";
 import { el, icon, mount, clear, toast, refreshIcons } from "../ui.js";
 import { navigate } from "../nav.js";
 import { redirect } from "../redirect.js";
+import { countryPicker } from "../components/countrypicker.js";
 
 // ── i18n ─────────────────────────────────────────────────────────────────────
 const STRINGS = {
@@ -27,6 +28,7 @@ const STRINGS = {
     addr_intro: "Une adresse, un quartier ou un point sur la carte — le guide couvre ses environs.",
     f_address: "Adresse ou lieu", f_postal: "Code postal", f_city: "Ville / commune",
     f_country: "Pays", f_email: "Votre e-mail",
+    country_ph: "Choisir un pays", country_none: "Aucun pays ne correspond",
     locate: "Situer sur la carte",
     map_hint: "Déplacez le point (ou touchez la carte) pour marquer précisément le lieu.",
     map_mismatch: "Emplacement incertain — vérifiez et déplacez le point sur le lieu voulu.",
@@ -70,6 +72,7 @@ const STRINGS = {
     addr_intro: "An address, a neighbourhood or a point on the map — the guide covers its surroundings.",
     f_address: "Address or place", f_postal: "Postcode", f_city: "Town / city",
     f_country: "Country", f_email: "Your e-mail",
+    country_ph: "Choose a country", country_none: "No matching country",
     locate: "Locate on the map",
     map_hint: "Drag the point (or tap the map) to mark the place precisely.",
     map_mismatch: "Location uncertain — check and move the point to the place you mean.",
@@ -113,6 +116,7 @@ const STRINGS = {
     addr_intro: "Una dirección, un barrio o un punto en el mapa — la guía cubre sus alrededores.",
     f_address: "Dirección o lugar", f_postal: "Código postal", f_city: "Ciudad / municipio",
     f_country: "País", f_email: "Tu correo electrónico",
+    country_ph: "Elige un país", country_none: "Ningún país coincide",
     locate: "Situar en el mapa",
     map_hint: "Mueve el punto (o toca el mapa) para marcar el lugar con precisión.",
     map_mismatch: "Ubicación incierta — comprueba y mueve el punto al lugar deseado.",
@@ -261,10 +265,12 @@ function renderAdresse(root) {
     address_line1: el("input", { type: "text", autocomplete: "street-address" }),
     postal_code: el("input", { type: "text", autocomplete: "postal-code" }),
     city: el("input", { type: "text", required: true }),
-    country_code: el("input", { type: "text", value: "ES", maxlength: "2",
-      style: "text-transform:uppercase" }),
     email: el("input", { type: "email", required: true, autocomplete: "email" }),
   };
+  // V2-103 : pays choisi par son NOM (liste filtrée, langue de la page), aucun préchoix ;
+  // l'API reçoit toujours le code ISO à deux lettres (`country.code`).
+  const country = countryPicker({ lang: LANG, placeholder: tr("country_ph"),
+                                  noMatch: tr("country_none") });
   const errBox = el("div", { class: "errbox hidden" });
   const mapWrap = el("div", { class: "voyageur-mapwrap hidden" });
   const hoodsBox = el("div", { class: "voyageur-hoods hidden" });
@@ -283,7 +289,8 @@ function renderAdresse(root) {
   locateBtn.onclick = async () => {
     hideErr();
     const city = fields.city.value.trim();
-    const cc = fields.country_code.value.trim().toUpperCase();
+    const cc = country.code;
+    country.input.classList.toggle("input-error", !cc);
     const email = fields.email.value.trim();
     if (!city || cc.length !== 2 || !/.+@.+\..+/.test(email)) {
       return showErr(tr("err_fields"));
@@ -428,7 +435,11 @@ function renderAdresse(root) {
     el("div", { class: "field-row" },
       field("postal_code", tr("f_postal")), field("city", tr("f_city"))),
     el("div", { class: "field-row" },
-      field("country_code", tr("f_country")), field("email", tr("f_email"))),
+      // <div>, pas <label> englobant : un clic dans la liste ne doit pas « recliquer » le champ
+      el("div", { class: "field" },
+        el("label", { class: "combo-label", for: country.input.id }, tr("f_country")),
+        country.node),
+      field("email", tr("f_email"))),
     locateBtn,
     mapWrap,
     backLink("#/voyageur"),
