@@ -535,7 +535,9 @@ def web_failures_alert_email(*, place: str, country: str, token: str,
     if location:
         loc_txt = (f"\nPays retiré de la recherche web : {location.get('country')} — "
                    f"{location.get('calls_without_location')} appel(s) partis sans lui, "
-                   f"{location.get('retried_after_refusal')} relancé(s) après refus.\n")
+                   f"{location.get('retried_after_refusal')} relancé(s) après refus"
+                   + (f" ; pays de rattachement utilisé : {location.get('parent')}"
+                      if location.get("parent") else "") + ".\n")
     cmd = (f"sudo -u casaguide /opt/casaguide/.venv/bin/python "
            f"/opt/casaguide/ops/web_failures.py --rerun {short}")
     text = (

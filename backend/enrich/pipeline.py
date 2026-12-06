@@ -2092,8 +2092,10 @@ def _record_web_health(conn, prop: dict, job_id: str, summary: dict) -> None:
         if loc:
             with steptime.phase("web_location"):
                 for name, e in sorted(job_log.by_step.items()):
-                    db.job_step_merge(conn, job_id, name,
-                                      {"location_dropped": e["country"]})
+                    mark = {"location_dropped": e["country"]}
+                    if e.get("parent"):          # V2-104b : pays de rattachement
+                        mark["location_parent"] = e["parent"]
+                    db.job_step_merge(conn, job_id, name, mark)
                 db.job_step(conn, job_id, "web_location", loc)
             summary["web_location"] = loc
         with steptime.phase("web_failures"):

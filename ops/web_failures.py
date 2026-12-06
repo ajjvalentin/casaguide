@@ -5,7 +5,7 @@ Constat du 6/12 (guide 7fc8b72b, Grangegorman, Dublin) : neuf collectes web refu
 (« Country code IE is not supported »), guide livré comme un guide normal. Ce script
 ne relance RIEN tout seul.
 
-    python ops/web_failures.py                      # liste (dernier job de chaque guide)
+    python ops/web_failures.py                      # liste (dernière génération de chaque guide)
     python ops/web_failures.py --days 30            # limité aux jobs des 30 derniers jours
     python ops/web_failures.py --rerun 7fc8b72b     # À BLANC : ce qui serait relancé
     python ops/web_failures.py --rerun 7fc8b72b --run   # relance la génération
@@ -38,9 +38,13 @@ MIN_TOKEN_PREFIX = 8
 
 
 def list_failed(conn, days: int | None = None) -> list[dict]:
-    """Guides voyageur (copies exclues : elles n'ont fait aucun appel) dont le DERNIER
-    job a au moins une collecte web en échec. `[{property_id, token, city, country,
-    status, started_at, failures}]`, plus récent d'abord. Lecture seule."""
+    """Guides voyageur (copies exclues : elles n'ont fait aucun appel) dont le dernier
+    job de GÉNÉRATION a au moins une collecte web en échec. `[{property_id, token, city,
+    country, status, started_at, failures}]`, plus récent d'abord. Lecture seule.
+
+    V2-104b : la traduction (et la copie, la revérification, un rattrapage) crée un job
+    PLUS RÉCENT sans aucune étape de collecte — le prendre rendait la liste aveugle pour
+    tout guide traduit. Seuls les jobs hors `web_location.NON_GENERATION_TRIGGERS`."""
     from enrich import web_location  # noqa: PLC0415
     rows = conn.execute(
         """SELECT DISTINCT ON (j.property_id) j.property_id::text AS property_id,
@@ -48,9 +52,10 @@ def list_failed(conn, days: int | None = None) -> list[dict]:
                   p.country_code
              FROM enrichment_jobs j JOIN properties p ON p.id = j.property_id
             WHERE p.guest_guide AND NOT p.demo AND p.cloned_from IS NULL
+              AND j.trigger <> ALL(%s)
               AND (%s::int IS NULL OR j.started_at > now() - make_interval(days => %s))
             ORDER BY j.property_id, j.started_at DESC NULLS LAST""",
-        (days, days)).fetchall()
+        (list(web_location.NON_GENERATION_TRIGGERS), days, days)).fetchall()
     out = []
     for r in rows:
         fails = web_location.job_failures(r["steps"])
@@ -82,9 +87,11 @@ def find_guide(conn, token: str) -> dict:
 
 def _print_list(guides: list[dict]) -> None:
     if not guides:
-        print("Aucun guide voyageur dont le dernier job a perdu une collecte web.")
+        print("Aucun guide voyageur dont la dernière génération a perdu une collecte "
+              "web.")
         return
-    print(f"{len(guides)} guide(s) voyageur dont le dernier job a perdu une collecte web :")
+    print(f"{len(guides)} guide(s) voyageur dont la dernière génération a perdu une "
+          "collecte web :")
     for g in guides:
         when = g["started_at"].strftime("%d/%m/%Y %H:%M") if g["started_at"] else "?"
         print(f"  {(g['token'] or '?')[:8]}  {g['city'] or '?'} ({g['country'] or '?'})  "
@@ -132,10 +139,11 @@ def main(argv: list[str] | None = None, *, regenerate=None) -> int:
     print(f"Guide {guide['guide_token'][:8]} — {guide['city']} ({guide['country_code']}), "
           f"fiche {guide['id']}, {guide['status']}/{guide['guest_stage'] or '-'}")
     if g:
-        print("Collectes perdues au dernier job : "
+        print("Collectes perdues à la dernière génération : "
               + ", ".join(f["step"] for f in g["failures"]))
     else:
-        print("Le dernier job de ce guide n'a perdu aucune collecte web.")
+        print("La dernière génération de ce guide n'a perdu aucune collecte web "
+              "(jobs de traduction, copie et revérification ignorés).")
     if not args.run:
         print("À BLANC : rien n'est relancé. Ajouter --run pour re-générer ce guide sur sa "
               "fiche (même lien ; aucun e-mail au client).")

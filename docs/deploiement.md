@@ -617,8 +617,10 @@ tout va bien) liste les collectes web en échec avec un motif court ; chaque col
 relances après refus). Un guide voyageur terminé avec au moins une collecte web en échec
 envoie **un** e-mail à `CASAGUIDE_OPS_EMAIL` (même canal que le watchdog et la copie hors
 site ; absent → journalisé seulement). La recette liste, sous « À REGARDER », les guides
-des 7 derniers jours au dernier job ayant perdu une collecte (section « Collectes web en
-échec (7 jours) » ; lit aussi les jobs d'avant V2-104 — le guide de Dublin y apparaîtra).
+des 7 derniers jours dont la dernière GÉNÉRATION a perdu une collecte (section « Collectes
+web en échec (7 jours) » ; lit aussi les jobs d'avant V2-104 — le guide de Dublin y
+apparaîtra ; les jobs de traduction, copie, revérification et rattrapage sont ignorés depuis
+V2-104b, cf. § 1.23).
 Ce que reçoit le client ne change pas (statut, publication, courriel).
 
 **Rattrapage** (rien ne part tout seul) :
@@ -652,6 +654,58 @@ plafond d'entrée retenu (3 000 jetons au tarif de `claude-sonnet-4-6`), soit �
 maximum ; un refus ne coûte rien ; durée ≈ 12 min.** Coût réel affiché à la fin. La clé
 `ANTHROPIC_API_KEY` est lue dans `backend/.env`, jamais affichée. Le sondage ne remplace
 pas la relance à la volée (la liste du fournisseur peut changer).
+
+### 1.23 Pays refusé : le nommer, et le pays de rattachement (V2-104b)
+
+**Aucune migration, aucune dépendance nouvelle** (Babel était déjà là, V2-33/V2-59).
+Sondage du 6/12 : le fournisseur n'accepte `user_location.country` que pour 36 pays sur
+249. Les prompts des collectes situent le lieu par « {commune} ({code}) » : sans le champ
+`country`, un code de deux lettres seul (ambigu : GE, AL, CO, LA, PA, MD, ME, IL sont aussi
+des États américains) situait la recherche.
+
+**Pays accepté : rien ne change** (requête et prompt identiques à `a26dfc2`, à l'octet —
+test contre le fichier du commit). Aucune version de prompt ni de schéma ne change, aucune
+mémoire n'est invalidée.
+
+**Pays retiré → nommé.** Un appel avec recherche web parti sans `country` (refus mémorisé
+ou relance après refus) situe le lieu par « {commune} ({nom}, {code}) » : « Grangegorman,
+Dublin (Irlande, IE) ». Nom français CLDR par Babel (la source de « Irlande » dans le
+guide, `api/guide_page._country_name`). Code sans nom : prompt d'avant, journalisé une
+fois. Appels sans recherche (descriptions, juge, traduction, `area_facts`) inchangés. Seul
+le TEXTE change : les collectes reçoivent toujours le code d'origine (clés de la mémoire de
+secteur, règles par pays).
+
+**Territoire → pays de rattachement.** Territoire refusé dont le pays de rattachement est
+connu ACCEPTÉ par la mémoire (sondage) : `country` = ce pays, le prompt nomme le
+territoire (« Saint-Denis (La Réunion, RE) » avec `country: "FR"`). Table en dur
+(géographie) : `enrich/web_location.PARENT_COUNTRY` — GP MQ GF RE YT PM BL MF WF PF NC TF →
+FR ; PR GU VI AS MP UM → US ; GG JE IM GI BM KY VG TC AI MS FK SH PN GS → GB ; AW CW SX BQ →
+NL ; FO GL → DK ; AX → FI ; SJ BV → NO ; CX CC NF HM → AU ; CK NU TK → NZ ; MO → CN. IO
+écarté (souveraineté des Chagos en cours de rétrocession). Refus du pays de rattachement :
+relance sans pays, une fois, et il est mémorisé refusé. Rattachement inconnu ou refusé :
+comportement de V2-104. **`CASAGUIDE_WEB_SEARCH_PARENT_COUNTRY`** (1 par défaut ; 0 =
+requête de V2-104, le prompt nomme toujours le pays retiré). Journal :
+`location_parent: "FR"` sur l'étape, à côté de `location_dropped: "RE"` ;
+`steps.web_location.parent` ; l'e-mail à l'exploitant le mentionne.
+
+**« Dernier job » corrigé.** `ops/web_failures.py` (liste et `--rerun`) et la recette
+examinent le dernier job de GÉNÉRATION de la fiche : la traduction crée un job plus récent,
+sans collecte, qui rendait l'outil aveugle (le 6/12 : « Le dernier job de ce guide n'a
+perdu aucune collecte web » pour `7fc8b72b`, neuf collectes perdues). Jobs ignorés :
+`trigger` ∈ `translate`, `refresh`, `clone`, `backfill` (`web_location.
+NON_GENERATION_TRIGGERS`, la liste des enrichissements hors quota). L'e-mail n'était pas
+touché (il lit le job de la génération qui vient de finir).
+
+**Recette.** Dernière ligne de « Collectes web en échec (7 jours) » : « pays de la
+recherche web : 36 accepté(s), 213 refusé(s) — dernier sondage 06/12 … (N j) » ; rappel
+sous « À REGARDER » si le sondage a plus de 30 jours ou n'a jamais eu lieu.
+
+**Après déploiement.** Rien à reposer : la mémoire du 6/12 (36 / 213) sert telle quelle.
+`ops/web_failures.py` liste à nouveau les guides traduits dont la dernière génération a
+perdu des collectes ; une relance d'un guide irlandais part sans pays avec « (Irlande,
+IE) ». Les faits de secteur déjà mémorisés pour un pays refusé (Dublin, régénéré le 6/12
+avec « (IE) ») restent servis jusqu'à leur échéance habituelle : ni leur clé ni leur
+version ne changent ; `--refresh-sector` à la relance pour les repayer si on le veut.
 
 ## 2. Déploiement courant (à chaque mise à jour)
 

@@ -22,6 +22,18 @@ RÈGLE.
 
 Pays accepté : la requête est celle d'avant V2-104, à l'octet près (aucune clé ajoutée).
 
+V2-104b (6/12, sondage complet : 36 pays acceptés sur 249).
+  4. NOMMER. Les prompts des collectes situent le lieu par « {city} ({code}) ». Quand un
+     appel part sans `user_location.country` — ou avec le pays de rattachement —, le
+     prompt dit « {city} ({nom du pays}, {code}) » (`place_text`, noms CLDR en français
+     par Babel, la source de `api.guide_page._country_name`). Seul le TEXTE change :
+     les fonctions `fetch_*` reçoivent toujours le code d'origine (clés de mémoire,
+     règles par pays inchangées).
+  5. RATTACHER. Un territoire refusé (RE, PR, GG…) dont le pays de rattachement
+     (`PARENT_COUNTRY`, géographie en dur) est connu comme ACCEPTÉ part avec ce pays
+     dans `user_location.country` au lieu de rien (`parent_for`).
+     `CASAGUIDE_WEB_SEARCH_PARENT_COUNTRY=0` : comportement de V2-104.
+
 Les fils de collecte anticipée (V2-100) n'écrivent rien en base ; ils peuvent écrire ICI
 (fichier + mémoire du processus, sous verrou) : un refus doit profiter aux appels
 suivants sans attendre la fin du job.
@@ -225,6 +237,119 @@ def reset_process_memory() -> None:
     with _lock:
         _process.clear()
         _cache.update(path=None, mtime=None, data=None)
+        _unnamed_logged.clear()
+
+
+def is_accepted(country_code: str | None) -> bool:
+    """Vrai si la mémoire connaît ce pays comme ACCEPTÉ (sondage ou `remember`) et
+    qu'aucun refus plus récent ne l'a remplacé. Pas d'échéance : un refus constaté plus
+    tard écrit une entrée plus récente, qui gagne."""
+    if not country_code:
+        return False
+    e = _entry(country_code)
+    return bool(e) and e.get("status") == "accepted"
+
+
+def memory_stats(data: dict | None = None) -> dict:
+    """Pour la recette : `{accepted, refused, last_probe}` — nombre de pays connus
+    acceptés / refusés dans la mémoire (toutes sources) et date (datetime UTC) de la
+    dernière entrée écrite par le sondage (`source == "probe"`), None si jamais sondé.
+    `data` : contenu du fichier déjà lu (sinon `load()`). Pur hors `load()`."""
+    countries = (data if data is not None else load()).get("countries") or {}
+    acc = sum(1 for e in countries.values()
+              if isinstance(e, dict) and e.get("status") == "accepted")
+    ref = sum(1 for e in countries.values()
+              if isinstance(e, dict) and e.get("status") == "refused")
+    probes = [_parse(e.get("at")) for e in countries.values()
+              if isinstance(e, dict) and e.get("source") == "probe"]
+    probes = [d for d in probes if d]
+    return {"accepted": acc, "refused": ref, "last_probe": max(probes) if probes else None}
+
+
+# ── 3 bis. Le pays nommé et le pays de rattachement (V2-104b) ───────────────
+
+# Territoire → pays de rattachement. GÉOGRAPHIE, pas la liste du fournisseur : elle ne
+# sert que si le pays de rattachement est connu ACCEPTÉ par la mémoire (`parent_for`).
+# Écarté (souveraineté incertaine) : IO (Territoire britannique de l'océan Indien —
+# accord de rétrocession des Chagos à Maurice signé en mai 2025, ratification non
+# vérifiée). Nuances gardées : CK, NU (États associés, Royaume de Nouvelle-Zélande),
+# MO (R.A.S. de Chine), GG, JE, IM (dépendances de la Couronne, hors Royaume-Uni).
+PARENT_COUNTRY: dict[str, str] = {
+    **dict.fromkeys(("GP", "MQ", "GF", "RE", "YT", "PM", "BL", "MF", "WF", "PF", "NC",
+                     "TF"), "FR"),
+    **dict.fromkeys(("PR", "GU", "VI", "AS", "MP", "UM"), "US"),
+    **dict.fromkeys(("GG", "JE", "IM", "GI", "BM", "KY", "VG", "TC", "AI", "MS", "FK",
+                     "SH", "PN", "GS"), "GB"),
+    **dict.fromkeys(("AW", "CW", "SX", "BQ"), "NL"),
+    **dict.fromkeys(("FO", "GL"), "DK"),
+    "AX": "FI",
+    **dict.fromkeys(("SJ", "BV"), "NO"),
+    **dict.fromkeys(("CX", "CC", "NF", "HM"), "AU"),
+    **dict.fromkeys(("CK", "NU", "TK"), "NZ"),
+    "MO": "CN",
+}
+
+
+def parent_for(country_code: str | None) -> str | None:
+    """Pays à mettre dans `user_location.country` à la place d'un territoire refusé :
+    son pays de rattachement s'il est connu ACCEPTÉ (et pas refusé depuis), réglage
+    `web_search_parent_country` allumé. None sinon (→ sans pays, comme V2-104)."""
+    if not settings.web_search_parent_country:
+        return None
+    parent = PARENT_COUNTRY.get((country_code or "").upper())
+    if parent and is_accepted(parent) and not is_refused(parent):
+        return parent
+    return None
+
+
+def with_country(tool: dict, country: str) -> dict:
+    """Copie de l'outil avec `user_location.country = country` (le reste intact)."""
+    out = copy.deepcopy(tool)
+    loc = dict(out.get("user_location") or {"type": "approximate"})
+    loc["country"] = country
+    out["user_location"] = loc
+    return out
+
+
+try:  # Babel/CLDR : la source de `api.guide_page._country_name` (« Irlande » du guide)
+    from babel import Locale as _BabelLocale
+    _FR_TERRITORIES = _BabelLocale.parse("fr").territories
+except Exception:  # noqa: BLE001 — Babel est une dépendance déclarée (requirements.txt)
+    _FR_TERRITORIES = {}
+
+_unnamed_logged: set[str] = set()
+
+
+def _private_use(cc: str) -> bool:
+    """Codes à usage privé d'ISO 3166-1 (AA, QM-QZ, XA-XZ, ZZ — CLDR nomme ZZ « région
+    indéterminée ») : jamais un pays. XK (Kosovo, code d'usage) reste nommé."""
+    return (cc in ("AA", "ZZ") or (cc[0] == "Q" and cc[1] >= "M")
+            or (cc[0] == "X" and cc != "XK"))
+
+
+def country_name_fr(country_code: str | None) -> str | None:
+    """Nom français du pays (CLDR via Babel : « Irlande », « La Réunion »), None si
+    inconnu."""
+    cc = (country_code or "").upper()
+    if len(cc) != 2 or not cc.isalpha() or _private_use(cc):
+        return None
+    name = _FR_TERRITORIES.get(cc)
+    return name if isinstance(name, str) and name else None
+
+
+def place_text(country_code: str) -> str:
+    """Ce qui remplace `{country_code}` dans le prompt d'une collecte partie sans le
+    pays (ou avec le pays de rattachement) : « Irlande, IE ». Code sans nom connu : le
+    code tel quel (prompt d'avant), journalisé une fois par code."""
+    name = country_name_fr(country_code)
+    if name:
+        return f"{name}, {(country_code or '').upper()}"
+    cc = (country_code or "").upper()
+    if cc not in _unnamed_logged:
+        _unnamed_logged.add(cc)
+        log.warning("Recherche web : aucun nom français connu pour le pays %r — le "
+                    "prompt garde le code seul", country_code)
+    return country_code
 
 
 # ── 4. Journal : quelle collecte est partie sans pays ───────────────────────
@@ -237,23 +362,30 @@ class JobLog:
         self._lock = threading.Lock()
         self.by_step: dict[str, dict] = {}
 
-    def add(self, step: str, country: str, *, retried: bool) -> None:
+    def add(self, step: str, country: str, *, retried: bool,
+            parent: str | None = None) -> None:
         with self._lock:
             e = self.by_step.setdefault(step, {"country": country.upper(), "calls": 0,
                                                "retried": 0})
             e["calls"] += 1
             e["retried"] += int(retried)
+            if parent:                                   # V2-104b : pays de rattachement
+                e["parent"] = parent.upper()
 
     def summary(self) -> dict | None:
         with self._lock:
             if not self.by_step:
                 return None
             countries = sorted({e["country"] for e in self.by_step.values()})
-            return {"country": countries[0] if len(countries) == 1 else countries,
-                    "calls_without_location": sum(e["calls"] for e in self.by_step.values()),
-                    "retried_after_refusal": sum(e["retried"]
-                                                 for e in self.by_step.values()),
-                    "steps": sorted(self.by_step)}
+            out = {"country": countries[0] if len(countries) == 1 else countries,
+                   "calls_without_location": sum(e["calls"] for e in self.by_step.values()),
+                   "retried_after_refusal": sum(e["retried"]
+                                                for e in self.by_step.values()),
+                   "steps": sorted(self.by_step)}
+            parents = sorted({e["parent"] for e in self.by_step.values() if e.get("parent")})
+            if parents:                                  # V2-104b, absent sinon
+                out["parent"] = parents[0] if len(parents) == 1 else parents
+            return out
 
 
 _scope: contextvars.ContextVar[tuple[JobLog, str] | None] = contextvars.ContextVar(
@@ -273,10 +405,10 @@ def scope(job_log: JobLog | None, step: str):
         _scope.reset(token)
 
 
-def note(country: str, *, retried: bool) -> None:
+def note(country: str, *, retried: bool, parent: str | None = None) -> None:
     cur = _scope.get()
     if cur is not None:
-        cur[0].add(cur[1], country, retried=retried)
+        cur[0].add(cur[1], country, retried=retried, parent=parent)
 
 
 # ── 5. Collectes web en échec d'un job (pur) ────────────────────────────────
@@ -287,6 +419,13 @@ WEB_STEPS = ("reputed_sorties", "markets", "activities", "food_delivery", "renta
              "babysitter", "estancos", "shisha_bars", "tobacco_shops", "local_commerces",
              "service_complete")
 WEB_STEP_PREFIXES = ("service_rules_",)
+
+
+# Jobs qui ne sont PAS des générations : ils ne portent aucune étape de collecte. Même
+# liste que les enrichissements hors quota (`api.repo.count_jobs_current_month`). La
+# liste des collectes perdues et la recette examinent le dernier job de GÉNÉRATION
+# (V2-104b : la traduction crée un job plus récent, sans collecte, qui les aveuglait).
+NON_GENERATION_TRIGGERS = ("translate", "refresh", "clone", "backfill")
 
 
 def is_web_step(name: str) -> bool:

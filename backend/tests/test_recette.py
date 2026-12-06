@@ -149,7 +149,17 @@ def world(tmp_path, db):
     def disk_usage(_p):
         return Usage(100 * 2**30, disk["pct"] * 2**30, (100 - disk["pct"]) * 2**30)
 
+    # V2-104b : mémoire des pays de la recherche web, sondée la veille (36 / 213).
+    wsc = tmp_path / "web_search_countries.json"
+    probe_at = (NOW - dt.timedelta(days=1)).astimezone(dt.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+    wsc.write_text(json.dumps({"v": 1, "countries": {
+        **{f"A{i:02d}": {"status": "accepted", "at": probe_at, "source": "probe"}
+           for i in range(36)},
+        **{f"R{i:03d}": {"status": "refused", "at": probe_at, "source": "probe"}
+           for i in range(213)}}}))
     env = {"CASAGUIDE_DB": db, "CASAGUIDE_BACKUP_DIR": str(bdir),
+           "CASAGUIDE_WEB_SEARCH_COUNTRIES_FILE": str(wsc),
            "CASAGUIDE_OFFSITE_REMOTE": "fake:bucket",
            "CASAGUIDE_OFFSITE_STATE": str(state),
            "CASAGUIDE_WATCHDOG_HISTORY": str(tmp_path / "watchdog.jsonl"),
@@ -712,3 +722,45 @@ def test_web_failures_quiet_when_all_went_well(world):
     text, alerts = world.report()
     assert "── Collectes web en échec (7 jours)\n  aucune sur 1 guide(s) voyageur" in text
     assert alerts == []
+
+
+# ── V2-104b : dernière GÉNÉRATION ; ligne de la mémoire des pays ─────────────
+
+def test_web_failures_seen_through_a_later_translation_job(world):
+    """Constat du 6/12 : la traduction crée un job PLUS RÉCENT sans étape de collecte ;
+    la section ne doit pas s'y arrêter (guide de Dublin, neuf collectes perdues)."""
+    _seed(world.db)
+    refused = "Error code: 400 - … Country code IE is not supported."
+    _seed_web_failures(world.db, {"markets": {"ok": False, "error": refused}})
+    with psycopg.connect(world.db, autocommit=True) as c:
+        pid = c.execute("SELECT id FROM properties WHERE guide_token = '7fc8b72b00aa'"
+                        ).fetchone()[0]
+        for trig in ("translate", "clone", "refresh", "backfill"):
+            c.execute("INSERT INTO enrichment_jobs VALUES (%s, %s, %s, 'done', '{}', "
+                      "NULL, now() - interval '1 hour', now())", (uuid.uuid4(), pid, trig))
+    text, alerts = world.report()
+    assert "7fc8b72b — Grangegorman, IE — 1 collecte(s) perdue(s)" in _block(text)
+    assert sum("collectes web perdues" in a for a in alerts) == 1
+
+
+def test_web_search_countries_line(world):
+    _seed(world.db)
+    text, alerts = world.report()
+    assert ("pays de la recherche web : 36 accepté(s), 213 refusé(s) — dernier sondage "
+            in text) and "(1 j)" in text
+    assert not any("sondage" in a or "sondés" in a for a in alerts)
+    # sondage de plus de 30 jours : rappel
+    path = Path(world.env["CASAGUIDE_WEB_SEARCH_COUNTRIES_FILE"])
+    old = (NOW - dt.timedelta(days=45)).astimezone(dt.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+    path.write_text(json.dumps({"v": 1, "countries": {
+        "FR": {"status": "accepted", "at": old, "source": "probe"},
+        "IE": {"status": "refused", "at": old, "source": "probe"}}}))
+    text, alerts = world.report()
+    assert "1 accepté(s), 1 refusé(s)" in text and "(45 j) — plus de 30 j" in text
+    assert any("sondage des pays de la recherche web vieux de 45 j" in a for a in alerts)
+    # jamais sondé
+    path.unlink()
+    text, alerts = world.report()
+    assert "0 accepté(s), 0 refusé(s) — aucun sondage" in text
+    assert any("jamais sondés" in a for a in alerts)

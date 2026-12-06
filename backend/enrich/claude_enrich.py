@@ -426,7 +426,7 @@ def _one_web_call(client: anthropic.Anthropic, prompt: str, tool: dict,
             getattr(final, "stop_reason", None))
 
 
-def _ask_web_search_json(client: anthropic.Anthropic, prompt: str, *,
+def _ask_web_search_json(client: anthropic.Anthropic, prompt, *,
                          city: str, country_code: str,
                          max_searches: int | None = None,
                          max_tokens: int | None = None) -> tuple[dict, dict]:
@@ -438,7 +438,13 @@ def _ask_web_search_json(client: anthropic.Anthropic, prompt: str, *,
     surcharge le plafond de SORTIE (marchés : réponse longue). Sur JSON invalide, on
     **régénère UNE fois** la réponse (pas un re-parse de la même — bornée par
     `web_search_max_attempts`) ; l'échec final lève `WebSearchJSONError` PORTANT le
-    coût de chaque essai et le `stop_reason` (troncature `max_tokens` = smoking gun)."""
+    coût de chaque essai et le `stop_reason` (troncature `max_tokens` = smoking gun).
+
+    `prompt` : le texte, ou (V2-104b) un GABARIT — fonction du texte qui situe le pays
+    (`{country_code}` des prompts) : appelée avec `country_code` tel quel quand le pays
+    part dans `user_location` (texte identique à celui d'avant), avec « Irlande, IE »
+    (`web_location.place_text`) quand il en est retiré ou remplacé par le pays de
+    rattachement. Les collectes passent toutes un gabarit."""
     tool = {
         "type": WEB_SEARCH_TOOL_TYPE, "name": "web_search",
         "max_uses": max_searches or settings.food_delivery_max_searches,
@@ -447,36 +453,77 @@ def _ask_web_search_json(client: anthropic.Anthropic, prompt: str, *,
     }
     # V2-104 : un pays que le fournisseur refuse dans `user_location` (mémorisé) part
     # directement sans lui ; un refus constaté ici est relancé UNE fois sans lui. Pays
-    # accepté : `tool` est celui d'avant V2-104, à l'octet près.
-    state = {"tool": tool, "dropped": None}
+    # accepté : `tool` ET prompt sont ceux d'avant V2-104, à l'octet près.
+    # V2-104b : (a) pays retiré → le prompt le NOMME (« Irlande, IE ») quand `prompt` est
+    # un gabarit (fonction du texte qui remplace `{country_code}`) ; (b) territoire refusé
+    # dont le pays de rattachement est connu accepté → `country` = ce pays.
+    cc = (country_code or "").upper()
+    state = {"tool": tool, "dropped": None, "parent": None, "retried": False}
+
+    def relocate() -> None:
+        """Le pays d'origine est refusé : pays de rattachement si possible, sinon rien."""
+        parent = web_location.parent_for(cc)
+        if parent:
+            state["tool"] = web_location.with_country(tool, parent)
+        else:
+            state["tool"] = web_location.without_country(tool)
+        state["parent"] = parent
+        state["dropped"] = cc
+
     if web_location.is_refused(country_code):
-        state["tool"] = web_location.without_country(tool)
-        state["dropped"] = (country_code or "").upper()
-        web_location.note(state["dropped"], retried=False)
+        relocate()
+
+    def text() -> str:
+        if not callable(prompt):
+            return prompt
+        if state["dropped"]:
+            return prompt(web_location.place_text(country_code))
+        return prompt(country_code)
 
     def one(m: int):
         try:
-            return _one_web_call(client, prompt, state["tool"], m)
+            return _one_web_call(client, text(), state["tool"], m)
         except Exception as exc:
             refused = web_location.refused_country(exc)
             if refused is None or not web_location.has_country(state["tool"]):
                 raise   # toute autre erreur : traitement d'avant V2-104
             web_location.remember_refusal(refused)
-            state["tool"] = web_location.without_country(state["tool"])
-            state["dropped"] = (country_code or refused).upper()
-            web_location.note(state["dropped"], retried=True)
-            return _one_web_call(client, prompt, state["tool"], m)
+            state["retried"] = True
+            if state["dropped"] is None:
+                relocate()                       # rattachement possible, sinon sans pays
+                if state["parent"] is None:
+                    return _one_web_call(client, text(), state["tool"], m)
+                try:
+                    return _one_web_call(client, text(), state["tool"], m)
+                except Exception as exc2:
+                    refused2 = web_location.refused_country(exc2)
+                    if refused2 is None:
+                        raise
+                    web_location.remember_refusal(refused2)
+            # Le pays de rattachement refusé à son tour : sans pays, une fois (V2-104).
+            state["tool"] = web_location.without_country(tool)
+            state["parent"] = None
+            state["dropped"] = state["dropped"] or cc or refused
+            return _one_web_call(client, text(), state["tool"], m)
 
     mt = max_tokens or settings.anthropic_max_tokens
     try:
         data, meta = _json_retry(one, label="web_search", max_tokens=mt)
     except Exception as exc:
         if state["dropped"]:
+            web_location.note(state["dropped"], retried=state["retried"],
+                              parent=state["parent"])
             with contextlib.suppress(Exception):
                 exc.location_dropped = state["dropped"]
+                if state["parent"]:
+                    exc.location_parent = state["parent"]
         raise
     if state["dropped"]:
+        web_location.note(state["dropped"], retried=state["retried"],
+                          parent=state["parent"])
         meta["location_dropped"] = state["dropped"]
+        if state["parent"]:
+            meta["location_parent"] = state["parent"]
     return data, meta
 
 
@@ -491,7 +538,7 @@ def fetch_food_delivery(city: str, country_code: str,
     today = today or _dt.date.today().isoformat()
     data, meta = _ask_web_search_json(
         client,
-        _FOOD_DELIVERY_PROMPT.format(city=city, country_code=country_code, today=today),
+        lambda cc: _FOOD_DELIVERY_PROMPT.format(city=city, country_code=cc, today=today),
         city=city, country_code=country_code)
     if not isinstance(data, dict):
         raise ValueError("Réponse IA invalide : objet JSON attendu.")
@@ -625,9 +672,12 @@ def complete_service_pois(category: str, category_label: str, pois: list[dict],
         miss = ", ".join(_FIELD_LABELS.get(f, f) for f in p.get("missing", []))
         addr = (p.get("address") or "").strip() or "adresse inconnue"
         lines.append(f'- {p["id"]} — {p["name"]} — {addr} — manquant : {miss}')
-    prompt = _SERVICE_COMPLETE_PROMPT.format(
-        city=city, country_code=country_code, category_label=category_label,
-        phone_hint=phone_hint, today=today, poi_list="\n".join(lines))
+    poi_list = "\n".join(lines)
+
+    def prompt(cc: str) -> str:   # V2-104b : gabarit, `cc` = texte du lieu
+        return _SERVICE_COMPLETE_PROMPT.format(
+            city=city, country_code=cc, category_label=category_label,
+            phone_hint=phone_hint, today=today, poi_list=poi_list)
     data, meta = _ask_web_search_json(
         client, prompt, city=city, country_code=country_code,
         max_searches=settings.service_complete_max_searches)
@@ -699,7 +749,7 @@ def fetch_babysitters(city: str, country_code: str,
     assumé »). Réponse malformée → ValueError (aucune écriture)."""
     today = today or _dt.date.today().isoformat()
     data, meta = _ask_web_search_json(
-        client, _BABYSITTER_PROMPT.format(city=city, country_code=country_code,
+        client, lambda cc: _BABYSITTER_PROMPT.format(city=city, country_code=cc,
                                           today=today),
         city=city, country_code=country_code,
         max_searches=settings.babysitter_max_searches)
@@ -766,7 +816,7 @@ def qualify_services(category: str, label: str, pois: list[dict], city: str,
     today = today or _dt.date.today().isoformat()
     poi_list = "\n".join(f'- {p["name"]}' for p in pois)
     data, meta = _ask_web_search_json(
-        client, _QUALIFY_PROMPT.format(city=city, country_code=country_code,
+        client, lambda cc: _QUALIFY_PROMPT.format(city=city, country_code=cc,
                                        label=label, poi_list=poi_list),
         city=city, country_code=country_code,
         max_searches=settings.service_complete_max_searches)
@@ -880,7 +930,7 @@ def fetch_rentals(city: str, country_code: str,
     (aucune écriture) — robustesses V2-37 héritées de `_ask_web_search_json`."""
     today = today or _dt.date.today().isoformat()
     data, meta = _ask_web_search_json(
-        client, _RENTAL_PROMPT.format(city=city, country_code=country_code,
+        client, lambda cc: _RENTAL_PROMPT.format(city=city, country_code=cc,
                                       today=today),
         city=city, country_code=country_code,
         max_searches=settings.rental_web_max_searches)
@@ -1016,7 +1066,7 @@ def fetch_reputed_places(city: str, country_code: str,
     # (recherches, jetons) — une réponse longue tronquée serait perdue entière.
     searches, tokens = settings.reputed_budget(target)
     data, meta = _ask_web_search_json(
-        client, _REPUTED_PROMPT.format(city=city, country_code=country_code,
+        client, lambda cc: _REPUTED_PROMPT.format(city=city, country_code=cc,
                                        today=today, lang_name=lang_name,
                                        target_lo=target, target_hi=target + 3),
         city=city, country_code=country_code,
@@ -1224,7 +1274,7 @@ def fetch_estancos(city: str, country_code: str, client: anthropic.Anthropic,
     estanco sans adresse n'est pas plaçable). Preuve ou rien ; liste vide valide."""
     today = today or _dt.date.today().isoformat()
     data, meta = _ask_web_search_json(
-        client, _ESTANCO_PROMPT.format(city=city, country_code=country_code, today=today),
+        client, lambda cc: _ESTANCO_PROMPT.format(city=city, country_code=cc, today=today),
         city=city, country_code=country_code,
         max_searches=settings.estanco_max_searches,
         max_tokens=settings.estanco_max_tokens)
@@ -1242,7 +1292,7 @@ def fetch_shisha_bars(city: str, country_code: str, client: anthropic.Anthropic,
     Preuve ou rien ; liste vide valide."""
     today = today or _dt.date.today().isoformat()
     data, meta = _ask_web_search_json(
-        client, _SHISHA_PROMPT.format(city=city, country_code=country_code, today=today),
+        client, lambda cc: _SHISHA_PROMPT.format(city=city, country_code=cc, today=today),
         city=city, country_code=country_code,
         max_searches=settings.shisha_max_searches,
         max_tokens=settings.shisha_max_tokens)
@@ -1292,7 +1342,7 @@ def fetch_tobacco_shops(city: str, country_code: str, client: anthropic.Anthropi
     Adresse EXIGÉE (destination à placer). Preuve ou rien ; liste vide valide."""
     today = today or _dt.date.today().isoformat()
     data, meta = _ask_web_search_json(
-        client, _TOBACCO_SHOP_PROMPT.format(city=city, country_code=country_code, today=today),
+        client, lambda cc: _TOBACCO_SHOP_PROMPT.format(city=city, country_code=cc, today=today),
         city=city, country_code=country_code,
         max_searches=settings.tobacco_shop_max_searches,
         max_tokens=settings.tobacco_shop_max_tokens)
@@ -1406,7 +1456,7 @@ def fetch_markets(city: str, country_code: str, client: anthropic.Anthropic,
     réponse malformée → ValueError (aucune écriture — « n'invente jamais »)."""
     today = today or _dt.date.today().isoformat()
     data, meta = _ask_web_search_json(
-        client, _MARKET_PROMPT.format(city=city, country_code=country_code,
+        client, lambda cc: _MARKET_PROMPT.format(city=city, country_code=cc,
                                       today=today),
         city=city, country_code=country_code,
         max_searches=settings.market_max_searches,
@@ -1539,7 +1589,7 @@ def fetch_activities(city: str, country_code: str, client: anthropic.Anthropic,
     today = today or _dt.date.today().isoformat()
     lang_name = _REPUTED_LANG_NAMES.get(lang, "français")
     data, meta = _ask_web_search_json(
-        client, _ACTIVITIES_PROMPT.format(city=city, country_code=country_code,
+        client, lambda cc: _ACTIVITIES_PROMPT.format(city=city, country_code=cc,
                                           today=today, lang_name=lang_name),
         city=city, country_code=country_code,
         max_searches=settings.activities_max_searches,
@@ -1698,7 +1748,7 @@ def fetch_local_commerces(city: str, country_code: str, client: anthropic.Anthro
     cats = "\n".join(f"- `{c}` : {_LOCAL_COMMERCE_LABELS[c]}"
                      for c in LOCAL_COMMERCE_CATEGORIES + VITAL_WEB_CATEGORIES)
     data, meta = _ask_web_search_json(
-        client, _LOCAL_COMMERCE_PROMPT.format(city=city, country_code=country_code,
+        client, lambda cc: _LOCAL_COMMERCE_PROMPT.format(city=city, country_code=cc,
                                               today=today, cats=cats),
         city=city, country_code=country_code,
         max_searches=settings.local_commerce_max_searches,

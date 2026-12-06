@@ -480,6 +480,8 @@ def check_guest_generation(ctx: Context) -> Section:
 
 
 WEB_FAILURES_WINDOW_D = 7
+# V2-104b : au-delà, la recette rappelle de relancer le sondage des pays.
+WEB_SEARCH_PROBE_MAX_AGE_D = 30
 
 
 def _web_location():
@@ -493,10 +495,13 @@ def _web_location():
 
 @check("Collectes web en échec (7 jours)")
 def check_web_failures(ctx: Context) -> Section:
-    """V2-104 : guides voyageur dont le DERNIER job des 7 derniers jours a perdu au moins
-    une collecte web (Dublin, 6/12 : neuf collectes perdues, guide livré sans un mot).
-    Lu dans `steps` (règle `web_location.web_failures`, valable aussi pour les jobs
-    d'avant V2-104) ; chaque guide rejoint « À REGARDER »."""
+    """V2-104 : guides voyageur dont la dernière GÉNÉRATION des 7 derniers jours a perdu
+    au moins une collecte web (Dublin, 6/12 : neuf collectes perdues, guide livré sans un
+    mot). Lu dans `steps` (règle `web_location.web_failures`, valable aussi pour les jobs
+    d'avant V2-104) ; chaque guide rejoint « À REGARDER ». V2-104b : les jobs de
+    traduction, copie, revérification et rattrapage (`NON_GENERATION_TRIGGERS`) sont
+    ignorés — la traduction, postérieure, rendait la section aveugle ; dernière ligne :
+    la mémoire des pays de la recherche web (acceptés, refusés, dernier sondage)."""
     s = Section()
     wl = _web_location()
     rows = ctx.db.execute(
@@ -504,9 +509,10 @@ def check_web_failures(ctx: Context) -> Section:
                   j.started_at, p.guide_token, p.city, p.country_code
              FROM enrichment_jobs j JOIN properties p ON p.id = j.property_id
             WHERE p.guest_guide
+              AND j.trigger <> ALL(%s)
               AND j.started_at > now() - make_interval(days => %s)
             ORDER BY j.property_id, j.started_at DESC""",
-        (WEB_FAILURES_WINDOW_D,)).fetchall()
+        (list(wl.NON_GENERATION_TRIGGERS), WEB_FAILURES_WINDOW_D)).fetchall()
     bad = []
     for r in rows:
         fails = wl.job_failures(r["steps"])
@@ -514,6 +520,7 @@ def check_web_failures(ctx: Context) -> Section:
             bad.append((r, fails))
     if not bad:
         s.lines.append(f"aucune sur {len(rows)} guide(s) voyageur")
+        _web_search_countries_line(ctx, s, wl)
         return s
     bad.sort(key=lambda t: t[0]["started_at"], reverse=True)
     for r, fails in bad:
@@ -525,7 +532,42 @@ def check_web_failures(ctx: Context) -> Section:
         s.lines.append(line)
         s.alerts.append("collectes web perdues : " + line)
     s.lines.append("relance : ops/web_failures.py --rerun <jeton> (à blanc, puis --run)")
+    _web_search_countries_line(ctx, s, wl)
     return s
+
+
+def _web_search_countries_line(ctx: Context, s: Section, wl) -> None:
+    """V2-104b : UNE ligne — pays acceptés / refusés connus de la mémoire partagée
+    (`CASAGUIDE_WEB_SEARCH_COUNTRIES_FILE`), date du dernier sondage ; rappel (« À
+    REGARDER ») si aucun sondage ou s'il a plus de `WEB_SEARCH_PROBE_MAX_AGE_D` jours."""
+    path = Path(ctx.get("CASAGUIDE_WEB_SEARCH_COUNTRIES_FILE",
+                        str(ctx.app_dir / "backend" / "var" / "web_search_countries.json")))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data.get("countries"), dict):
+            raise ValueError("countries absent")
+    except FileNotFoundError:
+        data = {"countries": {}}
+    except (OSError, ValueError) as exc:
+        s.lines.append(f"pays de la recherche web : mémoire illisible ({exc})")
+        s.alerts.append(f"mémoire des pays de la recherche web illisible : {path}")
+        return
+    st = wl.memory_stats(data)
+    cmd = "ops/probe_web_search_countries.py --run"
+    if st["last_probe"] is None:
+        s.lines.append(f"pays de la recherche web : {st['accepted']} accepté(s), "
+                       f"{st['refused']} refusé(s) — aucun sondage ({cmd})")
+        s.alerts.append(f"pays de la recherche web jamais sondés : {cmd}")
+        return
+    age_d = (ctx.now - st["last_probe"]).total_seconds() / 86400
+    line = (f"pays de la recherche web : {st['accepted']} accepté(s), "
+            f"{st['refused']} refusé(s) — dernier sondage {_fmt_dt(st['last_probe'])}"
+            f" ({age_d:.0f} j)")
+    if age_d > WEB_SEARCH_PROBE_MAX_AGE_D:
+        line += f" — plus de {WEB_SEARCH_PROBE_MAX_AGE_D} j : relancer {cmd}"
+        s.alerts.append(f"sondage des pays de la recherche web vieux de {age_d:.0f} j : "
+                        f"relancer {cmd}")
+    s.lines.append(line)
 
 
 @check("Mémoire par lieu")

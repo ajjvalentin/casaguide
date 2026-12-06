@@ -1517,6 +1517,28 @@ exposé, peer auth).
   (ou un `web_location.scope`) et figurer dans `web_location.WEB_STEPS`. La livraison au
   client n'a PAS changé (décision d'André attendue). Couvert par `tests/test_web_location.py`
   (rejeu de Dublin) et `tests/test_recette.py`. Runbook : `docs/deploiement.md` § 1.22.
+- **Pays refusé : nommé, et pays de rattachement (V2-104b)** : sondage du 6/12, 36 pays
+  acceptés sur 249. Un appel avec recherche web parti SANS `user_location.country` situe le
+  lieu par « {commune} ({nom}, {code}) » (« (Irlande, IE) ») : les collectes passent à
+  `_ask_web_search_json` un GABARIT (`lambda cc: _X_PROMPT.format(…, country_code=cc)`),
+  appelé avec le code tel quel si le pays part (texte identique, test à l'octet contre le
+  `claude_enrich.py` de `a26dfc2`), avec `web_location.place_text` sinon (noms CLDR/Babel,
+  codes à usage privé exclus — CLDR nomme ZZ « région indéterminée »). **Seul le TEXTE
+  change** : les `fetch_*` reçoivent toujours le code d'origine (clés de mémoire, règles
+  par pays). Un territoire refusé dont le pays de rattachement (`web_location.
+  PARENT_COUNTRY`, géographie en dur, IO écarté) est connu ACCEPTÉ (`is_accepted` : la
+  mémoire, écrite par le sondage — jamais par un appel réussi, pour qu'un pays accepté
+  n'écrive rien) part avec ce pays ; refusé à son tour → sans pays, une fois.
+  `CASAGUIDE_WEB_SEARCH_PARENT_COUNTRY=0` = requête de V2-104. `location_parent` sur
+  l'étape. Une nouvelle collecte web passe un gabarit, jamais une chaîne formatée, et
+  aucun gabarit n'emploie `{country_code}` hors de « {city} ({country_code}) ».
+  **« Dernier job » = dernière GÉNÉRATION** : la traduction crée un job plus récent sans
+  collecte ; liste, `--rerun` et recette filtrent `web_location.NON_GENERATION_TRIGGERS`
+  (translate, refresh, clone, backfill). Leçon : un test qui pose UN job par fiche ne voit
+  pas ce que voit la production, où chaque guide en a au moins deux. Recette : ligne
+  acceptés / refusés / dernier sondage, rappel au-delà de 30 j. Couvert par
+  `tests/test_web_location_parent.py` et `tests/test_recette.py`. Runbook :
+  `docs/deploiement.md` § 1.23.
 - **Pays du parcours voyageur choisi par son NOM (V2-103)** : `#/voyageur/adresse` n'a plus
   de zone de texte de deux caractères préremplie `ES` mais un sélecteur avec recherche
   (`js/components/countrypicker.js`, combobox ARIA sans bibliothèque) sur la liste PURE

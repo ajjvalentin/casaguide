@@ -362,6 +362,12 @@ class Settings:
     # sondage (`--run`, appel de contrôle « commune seule ») la voit refusée.
     web_search_keep_city_without_country: bool = os.getenv(
         "CASAGUIDE_WEB_SEARCH_KEEP_CITY", "1").strip().lower() in ("1", "true", "yes", "on")
+    # V2-104b — un territoire refusé (RE, PR, GG…) dont le pays de rattachement est connu
+    # ACCEPTÉ part avec ce pays dans `user_location.country` au lieu de rien
+    # (`web_location.PARENT_COUNTRY`). 0 = comportement de V2-104 (sans pays).
+    web_search_parent_country: bool = os.getenv(
+        "CASAGUIDE_WEB_SEARCH_PARENT_COUNTRY", "1").strip().lower() in (
+            "1", "true", "yes", "on")
     # V2-101 — occuper l'attente des adresses réputées : tant que leur appel anticipé n'est
     # pas consommé, la boucle de moisson traite d'abord les catégories qui ne partagent
     # AUCUN élément avec les « sorties » (première génération seulement). 0 = ordre de
