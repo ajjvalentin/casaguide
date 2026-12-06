@@ -1,0 +1,237 @@
+<!doctype html>
+<!-- Harnais headless du REGISTRE DES PAYS côté écran (V2-106). Rend le VRAI
+     /frontend/js/views/voyageur.js avec fetch simulé + Leaflet stubé. Vérifie :
+     (1) le sélecteur ne propose QUE les pays ouverts lus sur le serveur (ES, CH) ;
+     (2) un seul pays ouvert → préchoisi ; (3) « Mon pays n'est pas dans la liste » →
+     formulaire (tous les pays, lieu, e-mail) → demande envoyée, message, aucune commande ;
+     un pays déjà ouvert n'est pas « demandé » (choisi dans le tunnel) ; (4) refus
+     `country_not_open` du serveur au géocodage PUIS au paiement → message expliqué +
+     formulaire prérempli, carte retirée, jamais d'erreur brute ; (5) la page de l'offre
+     dit où le guide est disponible, dans la langue de la page (fr, en, es) ; (6) liste
+     injoignable → message, demande toujours possible. Hors frontend/. -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>voyageur-registry-harness</title>
+<script type="importmap">
+{"imports": {"/frontend/js/redirect.js": "data:text/javascript,export function redirect(u){window.__redirected=u}"}}
+</script>
+</head>
+<body>
+<div id="a1"></div><div id="a2"></div><div id="a3"></div><div id="a4"></div>
+<div id="a5"></div><div id="o-fr"></div><div id="o-en"></div><div id="o-es"></div>
+<div id="a6"></div>
+<pre id="result">PENDING</pre>
+<script>
+  window.L = {
+    map: () => ({ setView() { return this; }, on() { return this; }, invalidateSize() {}, remove() {} }),
+    tileLayer: () => ({ addTo() { return this; } }),
+    marker: () => ({ on() { return this; }, setLatLng() { return this; },
+                     getLatLng: () => ({ lat: 38.35, lng: -0.48 }), addTo() { return this; } }),
+  };
+  // Réglages du faux serveur, modifiables par scénario.
+  window.__open = ["ES", "CH"];
+  window.__countriesFail = false;
+  window.__geoNotOpen = false;
+  window.__checkoutNotOpen = false;
+  window.__calls = [];
+  const NOT_OPEN = { detail: { code: "country_not_open",
+                               message: "Le guide n'est pas encore disponible dans ce pays." } };
+  window.fetch = async (path, opts = {}) => {
+    const p = String(path);
+    const json = (b, status = 200) => new Response(JSON.stringify(b),
+      { status, headers: { "Content-Type": "application/json" } });
+    if (p.endsWith("/api/guest-guides/offer")) return json({ price_cts: 290, currency: "eur" });
+    if (p.endsWith("/api/guest-guides/countries")) {
+      if (window.__countriesFail) return json({ detail: "boom" }, 500);
+      return json({ countries: window.__open });
+    }
+    window.__calls.push({ path: p, body: JSON.parse(opts.body || "{}") });
+    if (p.endsWith("/api/guest-guides/geocode")) {
+      if (window.__geoNotOpen) return json(NOT_OPEN, 422);
+      return json({ found: true, accuracy: "rooftop", mismatch: false, lat: 38.35, lon: -0.48 });
+    }
+    if (p.endsWith("/api/guest-guides/checkout")) {
+      if (window.__checkoutNotOpen) return json(NOT_OPEN, 422);
+      return json({ url: "https://checkout.example/s", token: "tok" });
+    }
+    if (p.endsWith("/api/guest-guides/country-requests")) return json({ ok: true });
+    return json([]);
+  };
+</script>
+
+<script type="module">
+  import { renderVoyageur } from "/frontend/js/views/voyageur.js";
+  const out = document.getElementById("result");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const vis = (n) => !!n && !n.classList.contains("hidden") && !n.closest(".hidden");
+  (async () => {
+    let step = "start";
+    const log = []; let pass = true;
+    const chk = (c, m) => { log.push((c ? "✓ " : "✗ ") + m); if (!c) pass = false; return c; };
+    const done = () => { out.textContent = (pass ? "PASS\n" : "FAIL\n") + log.join("\n"); };
+    const type = (inp, v) => { inp.value = v; inp.dispatchEvent(new Event("input", { bubbles: true })); };
+    const options = (scope) => [...scope.querySelectorAll(".combo-list li[role=option]")];
+    const btn = (scope, txt) => [...scope.querySelectorAll("button")].find((b) => b.textContent.trim() === txt);
+    const inputFor = (scope, l) => {
+      const x = [...scope.querySelectorAll("label.field")]
+        .find((n) => n.querySelector("span") && n.querySelector("span").textContent.includes(l));
+      return x && x.querySelector("input");
+    };
+    const render = async (id, seg, lang = "fr") => {
+      const app = document.getElementById(id);
+      await renderVoyageur(app, seg, new URLSearchParams("lang=" + lang));
+      await wait(30);
+      return app;
+    };
+    // Le sélecteur PRINCIPAL (hors formulaire de demande).
+    const mainPicker = (app) => [...app.querySelectorAll("input[role=combobox]")]
+      .find((i) => !i.closest(".voyageur-request"));
+    try {
+      // (1) Liste limitée aux pays ouverts, aucun préchoix avec deux pays.
+      step = "list";
+      const a1 = await render("a1", ["adresse"]);
+      const cc = mainPicker(a1);
+      chk(cc && cc.value === "", "deux pays ouverts : aucun préchoix");
+      cc.focus(); type(cc, ""); await wait(10);
+      const all = options(cc.closest(".combo")).map((o) => o.textContent);
+      chk(JSON.stringify(all) === JSON.stringify(["Espagne (ES)", "Suisse (CH)"]),
+        "le sélecteur ne propose QUE les pays ouverts (vu " + all.join(", ") + ")");
+      type(cc, "irl"); await wait(10);
+      chk(options(cc.closest(".combo")).length === 0, "« irl » : l'Irlande, fermée, n'est pas proposée");
+      cc.blur();
+
+      // (3) « Mon pays n'est pas dans la liste » → formulaire → demande.
+      step = "request";
+      const link = btn(a1, "Mon pays n'est pas dans la liste");
+      if (!chk(!!link, "lien « Mon pays n'est pas dans la liste » sous le champ")) return done();
+      chk(link.closest(".field") && link.closest(".field").contains(cc), "le lien est dans le bloc du champ Pays");
+      const box = a1.querySelector(".voyageur-request");
+      chk(box && !vis(box), "formulaire fermé au départ");
+      link.click(); await wait(20);
+      chk(vis(box) && link.getAttribute("aria-expanded") === "true", "le lien ouvre le formulaire (aria-expanded)");
+      chk(/Prévenez-moi quand mon pays sera disponible/.test(box.textContent), "titre du formulaire");
+      const rcc = box.querySelector("input[role=combobox]");
+      rcc.focus(); type(rcc, "irl"); await wait(10);
+      const ro = options(box);
+      chk(ro.length === 1 && ro[0].textContent === "Irlande (IE)", "le formulaire propose TOUS les pays (« irl » → Irlande)");
+      ro[0].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      ro[0].click(); await wait(10);
+      // Sans e-mail → message, aucun envoi.
+      btn(box, "Me prévenir").click(); await wait(20);
+      chk(vis(box.querySelector(".errbox")) && window.__calls.length === 0,
+        "sans e-mail : message, aucune demande envoyée");
+      inputFor(box, "Lieu souhaité").value = "Dublin, Temple Bar";
+      inputFor(box, "e-mail").value = "moi@example.com";
+      btn(box, "Me prévenir").click(); await wait(40);
+      const rq = window.__calls.find((c) => c.path.endsWith("/country-requests"));
+      chk(rq && rq.body.country_code === "IE" && rq.body.place === "Dublin, Temple Bar"
+          && rq.body.email === "moi@example.com" && rq.body.lang === "fr",
+        "demande envoyée : IE, lieu, e-mail, langue (vu " + JSON.stringify(rq && rq.body) + ")");
+      const ok = box.querySelector(".okbox");
+      chk(vis(ok) && ok.textContent === "Nous vous préviendrons dès que ce pays sera disponible.",
+        "message « Nous vous préviendrons dès que ce pays sera disponible »");
+      chk(!vis(box.querySelector("form")), "formulaire refermé après l'envoi");
+      chk(!window.__calls.some((c) => /checkout|geocode/.test(c.path)), "aucune commande, aucun géocodage");
+
+      // Un pays déjà OUVERT n'est pas demandé : il est choisi dans le tunnel.
+      step = "already";
+      window.__calls = [];
+      const a5 = await render("a5", ["adresse"]);
+      btn(a5, "Mon pays n'est pas dans la liste").click(); await wait(20);
+      const box5 = a5.querySelector(".voyageur-request");
+      const rcc5 = box5.querySelector("input[role=combobox]");
+      type(rcc5, "ES"); rcc5.blur(); await wait(10);
+      inputFor(box5, "e-mail").value = "moi@example.com";
+      btn(box5, "Me prévenir").click(); await wait(30);
+      chk(window.__calls.length === 0, "pays déjà ouvert : aucune demande envoyée");
+      chk(/déjà disponible/.test(box5.querySelector(".okbox").textContent) && mainPicker(a5).value === "Espagne (ES)",
+        "pays déjà ouvert : dit, et choisi dans le sélecteur du tunnel");
+
+      // (2) Un seul pays ouvert → préchoisi.
+      step = "single";
+      window.__open = ["ES"];
+      const a2 = await render("a2", ["adresse"]);
+      chk(mainPicker(a2).value === "Espagne (ES)", "un seul pays ouvert : préchoisi (« Espagne (ES) »)");
+      inputFor(a2, "Ville").value = "Alicante";
+      inputFor(a2, "e-mail").value = "a@example.com";
+      window.__calls = [];
+      btn(a2, "Situer sur la carte").click(); await wait(40);
+      const g2 = window.__calls.find((c) => c.path.endsWith("/geocode"));
+      chk(g2 && g2.body.country_code === "ES", "pays préchoisi envoyé au géocodage (ES)");
+      window.__open = ["ES", "CH"];
+
+      // (4a) Refus du serveur au GÉOCODAGE (liste périmée) → message + formulaire.
+      step = "notopen-geo";
+      const a3 = await render("a3", ["adresse"]);
+      const cc3 = mainPicker(a3);
+      type(cc3, "ES"); cc3.blur(); await wait(10);
+      inputFor(a3, "Ville").value = "Alicante";
+      inputFor(a3, "e-mail").value = "b@example.com";
+      window.__geoNotOpen = true;
+      btn(a3, "Situer sur la carte").click(); await wait(60);
+      window.__geoNotOpen = false;
+      const err3 = a3.querySelector(".errbox");
+      chk(vis(err3) && /pas encore disponible dans ce pays/.test(err3.textContent)
+          && !/Erreur serveur|422/.test(err3.textContent), "géocodage refusé : message expliqué, aucune erreur brute");
+      const box3 = a3.querySelector(".voyageur-request");
+      chk(vis(box3) && box3.querySelector("input[role=combobox]").value === "Espagne (ES)",
+        "géocodage refusé : formulaire ouvert, pays prérempli");
+      chk(inputFor(box3, "e-mail").value === "b@example.com", "e-mail déjà saisi repris dans la demande");
+      chk(!vis(a3.querySelector(".voyageur-mapwrap")), "géocodage refusé : pas de carte, pas de paiement");
+      chk(btn(a3, "Situer sur la carte").disabled === false, "bouton « Situer » réarmé");
+
+      // (4b) Refus du serveur au PAIEMENT.
+      step = "notopen-pay";
+      const a4 = await render("a4", ["adresse"]);
+      const cc4 = mainPicker(a4);
+      type(cc4, "CH"); cc4.blur(); await wait(10);
+      inputFor(a4, "Ville").value = "Ardon";
+      inputFor(a4, "e-mail").value = "c@example.com";
+      btn(a4, "Situer sur la carte").click(); await wait(60);
+      window.__checkoutNotOpen = true;
+      const pay = [...a4.querySelectorAll(".voyageur-recap button")].pop();
+      chk(pay && !pay.disabled, "adresse précise : paiement proposé");
+      pay.click(); await wait(60);
+      window.__checkoutNotOpen = false;
+      chk(!window.__redirected, "paiement refusé : aucune redirection vers Stripe");
+      const err4 = a4.querySelector(".errbox");
+      chk(vis(err4) && /pas encore disponible dans ce pays/.test(err4.textContent),
+        "paiement refusé : message expliqué");
+      const box4 = a4.querySelector(".voyageur-request");
+      chk(vis(box4) && box4.querySelector("input[role=combobox]").value === "Suisse (CH)",
+        "paiement refusé : formulaire ouvert, pays prérempli");
+
+      // (5) La page de l'offre dit où le guide est disponible, dans la langue de la page.
+      step = "offer";
+      const ofr = await render("o-fr", []);
+      const wfr = ofr.querySelector(".voyageur-where");
+      chk(wfr && wfr.textContent.trim() === "Disponible aujourd'hui : Espagne et Suisse.",
+        "offre fr : « " + (wfr && wfr.textContent.trim()) + " »");
+      const oen = await render("o-en", [], "en");
+      const wen = oen.querySelector(".voyageur-where");
+      chk(wen && wen.textContent.trim() === "Available today: Spain and Switzerland.",
+        "offre en : « " + (wen && wen.textContent.trim()) + " »");
+      const oes = await render("o-es", [], "es");
+      const wes = oes.querySelector(".voyageur-where");
+      chk(wes && wes.textContent.trim() === "Disponible hoy: España y Suiza.",
+        "offre es : « " + (wes && wes.textContent.trim()) + " »");
+      chk([...oen.querySelectorAll("button")].some((b) => b.textContent.startsWith("Create my guide")),
+        "offre : CTA intact");
+
+      // (6) Liste injoignable → message ; la demande reste possible. Libellés en/es.
+      step = "fail";
+      window.__countriesFail = true;
+      const a6 = await render("a6", ["adresse"], "es");
+      window.__countriesFail = false;
+      chk(/No se ha podido cargar la lista de países/.test(a6.querySelector(".errbox").textContent),
+        "liste injoignable : message (es)");
+      chk(!!btn(a6, "Mi país no está en la lista"), "lien de demande présent (es)");
+
+      done();
+    } catch (e) {
+      chk(false, "[" + step + "] " + ((e && e.message) || String(e)));
+      done();
+    }
+  })();
+</script>
+</body>
+</html>

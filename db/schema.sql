@@ -996,3 +996,42 @@ CREATE TABLE IF NOT EXISTS editorial_pick_translations (
 CREATE INDEX IF NOT EXISTS idx_pois_editorial_pick
     ON pois ((completion_meta->'_editorial'->>'pick_id'))
  WHERE completion_meta->'_editorial' ? 'pick_id';
+
+-- V2-106 (migration 055) : registre des pays du guide voyageur (on ne vend que là où
+-- l'on sait livrer), son journal, et les demandes « Mon pays n'est pas dans la liste ».
+-- Les pays ouverts au départ (ES, CH) sont inscrits par la migration. Détail : la migration.
+CREATE TABLE IF NOT EXISTS guest_countries (
+    country_code  CHAR(2) PRIMARY KEY
+                  CONSTRAINT guest_countries_code_check CHECK (country_code ~ '^[A-Z]{2}$'),
+    status        TEXT NOT NULL
+                  CONSTRAINT guest_countries_status_check
+                  CHECK (status IN ('open', 'validating', 'closed')),
+    note          TEXT,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS guest_country_events (
+    id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    country_code  CHAR(2) NOT NULL,
+    at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    old_status    TEXT,
+    new_status    TEXT NOT NULL,
+    reason        TEXT,
+    origin        TEXT NOT NULL
+                  CONSTRAINT guest_country_events_origin_check
+                  CHECK (origin IN ('ops', 'migration', 'qualification', 'coupe-circuit'))
+);
+CREATE INDEX IF NOT EXISTS guest_country_events_country_idx
+    ON guest_country_events (country_code, at DESC);
+CREATE TABLE IF NOT EXISTS guest_country_requests (
+    id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    country_code  CHAR(2) NOT NULL,
+    place         TEXT,
+    email         TEXT NOT NULL,
+    lang          TEXT,
+    ip            TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS guest_country_requests_once_idx
+    ON guest_country_requests (country_code, lower(email));
+CREATE INDEX IF NOT EXISTS guest_country_requests_ip_idx
+    ON guest_country_requests (ip, created_at);

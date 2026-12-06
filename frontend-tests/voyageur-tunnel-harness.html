@@ -50,6 +50,9 @@
     if (p.endsWith("/api/guest-guides/neighborhoods"))
       return json([{ name: "Shibuya", lat: 35.6619, lon: 139.7041 },
                    { name: "Ginza", lat: 35.6717, lon: 139.7650 }]);
+    // V2-106 : pays OUVERTS simulés (le Japon doit l'être pour exercer le tunnel).
+    if (p.endsWith("/api/guest-guides/countries"))
+      return json({ countries: ["CH", "ES", "JP"] });
     if (p.endsWith("/api/guest-guides/offer"))
       return json({ price_cts: 290, currency: "eur" });
     return new Response("{}", { headers: { "Content-Type": "application/json" } });

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ISO_ALPHA2, COUNTRY_CODES, countryList, searchCountries, exactCountry, normalize,
+  countryNamesList,
 } from "../frontend/js/lib/countries.js";
 
 const first = (lang, q) => searchCountries(countryList(lang), q)[0];
@@ -81,4 +82,26 @@ test("la liste ne lit jamais la mémoire des pays refusés (V2-104)", async () =
     + fs.readFileSync(new URL("../frontend/js/components/countrypicker.js", import.meta.url), "utf8");
   assert.ok(!/fetch\(|\bapi\.|refus|web_search|import\s.*api\.js/i.test(src.replace(/\/\*[\s\S]*?\*\//g, "")),
     "aucun appel ni grisage dans le sélecteur");
+});
+
+// ── V2-106 : liste restreinte aux pays OUVERTS, énumération des noms ─────────
+
+test("V2-106 : `codes` restreint la liste (casse, doublons et codes invalides ignorés)", () => {
+  const l = countryList("fr", { codes: ["es", "CH", "ES", "", "IRL", null] });
+  assert.deepEqual(l.map((c) => c.code), ["ES", "CH"]);           // triés par NOM : Espagne, Suisse
+  assert.deepEqual(l.map((c) => c.label), ["Espagne (ES)", "Suisse (CH)"]);
+  assert.equal(countryList("fr", { codes: [] }).length, 0);
+  assert.equal(countryList("fr").length, COUNTRY_CODES.length);    // sans `codes` : tous
+  assert.equal(searchCountries(l, "irl").length, 0);
+  assert.equal(exactCountry(l, "IE"), null);                       // un pays fermé n'est jamais choisi
+});
+
+test("V2-106 : « Espagne et Suisse » dans la langue de la page", () => {
+  assert.equal(countryNamesList(["ES", "CH"], "fr"), "Espagne et Suisse");
+  assert.equal(countryNamesList(["CH", "ES"], "en"), "Spain and Switzerland");
+  assert.equal(countryNamesList(["ES", "CH"], "es"), "España y Suiza");
+  assert.equal(countryNamesList(["ES"], "fr"), "Espagne");
+  assert.equal(countryNamesList(["ES", "CH", "PT"], "fr"), "Espagne, Portugal et Suisse");
+  // Sans noms du navigateur : les codes.
+  assert.equal(countryNamesList(["ES", "CH"], "fr", { displayNames: null }), "CH et ES");
 });

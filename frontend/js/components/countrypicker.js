@@ -8,20 +8,24 @@
    – un choix dans la liste fixe le code ;
    – une saisie qui désigne un pays sans ambiguïté (code exact, nom exact, libellé complet)
      vaut choix (`exactCountry`) — jamais une devinette sur un début de nom ;
-   – modifier le texte après un choix l'annule. */
+   – modifier le texte après un choix l'annule.
+
+   V2-106 : `codes` restreint la liste (pays OUVERTS lus sur le serveur ; absent = tous
+   les pays) ; `picker.choose(code)` choisit un pays par programme (un seul pays ouvert →
+   préchoisi ; formulaire de demande prérempli). `required` (défaut vrai). */
 
 import { el } from "../ui.js";
 import { countryList, searchCountries, exactCountry } from "../lib/countries.js";
 
 let SEQ = 0;
 
-export function countryPicker({ lang, placeholder, noMatch }) {
-  const list = countryList(lang);
+export function countryPicker({ lang, placeholder, noMatch, codes, required = true }) {
+  const list = countryList(lang, codes ? { codes } : {});
   const id = `country-pick-${++SEQ}`;
   const listbox = el("ul", { class: "combo-list hidden", role: "listbox", id: `${id}-list` });
   const input = el("input", {
     type: "text", id, role: "combobox", autocomplete: "off", autocapitalize: "off",
-    spellcheck: "false", placeholder, required: true,
+    spellcheck: "false", placeholder, required: required ? true : null,
     "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": `${id}-list`,
   });
   const wrap = el("div", { class: "combo" }, input, listbox);
@@ -116,6 +120,15 @@ export function countryPicker({ lang, placeholder, noMatch }) {
   return {
     node: wrap,
     input,
+    /** Codes proposés par ce sélecteur (après restriction). */
+    codes: list.map((c) => c.code),
+    /** Choisit un pays de la liste par son code ; faux si le code n'y est pas. */
+    choose(code) {
+      const c = list.find((x) => x.code === String(code || "").toUpperCase());
+      if (!c) return false;
+      pick(c);
+      return true;
+    },
     /** Code ISO à deux lettres choisi (majuscules), ou "" si aucun pays n'est choisi. */
     get code() {
       if (chosen && input.value === chosen.label) return chosen.code;

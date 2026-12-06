@@ -85,3 +85,41 @@ def _no_real_rematch_nor_judge(monkeypatch):
         raise RuntimeError("réseau interdit en test (juge)")
     monkeypatch.setattr(rematch, "default_fetch", _no_net)
     monkeypatch.setattr(reviews, "_default_ask", _no_judge)
+
+
+@pytest.fixture()
+def open_countries():
+    """V2-106 — ouvre TEMPORAIREMENT des pays du registre `guest_countries` (tests du
+    parcours voyageur qui exercent un autre pays que ES/CH) ; les lignes d'avant sont
+    restaurées exactement à la fin (aucun événement n'est journalisé : c'est un décor de
+    test, pas un geste d'exploitation). Usage : `open_countries("JP", "ID")`."""
+    import psycopg
+
+    touched: dict[str, tuple | None] = {}
+
+    def _open(*codes: str) -> None:
+        with psycopg.connect(settings.db_dsn) as conn:
+            for cc in codes:
+                if cc not in touched:
+                    touched[cc] = conn.execute(
+                        "SELECT status, note, updated_at FROM guest_countries "
+                        "WHERE country_code = %s", (cc,)).fetchone()
+                conn.execute(
+                    "INSERT INTO guest_countries (country_code, status) VALUES (%s, 'open')"
+                    " ON CONFLICT (country_code) DO UPDATE SET status = 'open'", (cc,))
+            conn.commit()
+
+    try:
+        yield _open
+    finally:
+        if touched:
+            with psycopg.connect(settings.db_dsn) as conn:
+                for cc, row in touched.items():
+                    if row is None:
+                        conn.execute("DELETE FROM guest_countries WHERE country_code = %s",
+                                     (cc,))
+                    else:
+                        conn.execute(
+                            "UPDATE guest_countries SET status = %s, note = %s, "
+                            "updated_at = %s WHERE country_code = %s", (*row, cc))
+                conn.commit()

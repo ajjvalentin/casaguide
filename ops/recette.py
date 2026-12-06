@@ -493,6 +493,41 @@ def _web_location():
     return web_location
 
 
+COUNTRY_REQUESTS_DAYS = 30
+COUNTRY_REQUESTS_TOP = 5
+
+
+@check("Pays du guide voyageur")
+def check_guest_countries(ctx: Context) -> Section:
+    """V2-106 : le registre des pays — ouverts (vendus), en validation, et les pays les
+    plus demandés sur 30 jours (« Mon pays n'est pas dans la liste », cinq premiers).
+    À REGARDER si aucun pays n'est ouvert (l'offre ne se vend plus nulle part)."""
+    s = Section()
+    if not ctx.db.execute("SELECT to_regclass('guest_countries') IS NOT NULL AS ok"
+                          ).fetchone()["ok"]:
+        s.lines.append("table absente (migration 055 non appliquée)")
+        return s
+    rows = ctx.db.execute(
+        "SELECT country_code, status, updated_at FROM guest_countries "
+        "WHERE status IN ('open', 'validating') ORDER BY country_code").fetchall()
+    opened = [r["country_code"] for r in rows if r["status"] == "open"]
+    validating = [r["country_code"] for r in rows if r["status"] == "validating"]
+    s.lines.append(f"ouverts        {', '.join(opened) if opened else 'AUCUN'}")
+    s.lines.append(f"en validation  {', '.join(validating) if validating else '—'}")
+    reqs = ctx.db.execute(
+        """SELECT country_code, count(*) AS n FROM guest_country_requests
+            WHERE created_at > now() - make_interval(days => %s)
+            GROUP BY country_code ORDER BY n DESC, country_code LIMIT %s""",
+        (COUNTRY_REQUESTS_DAYS, COUNTRY_REQUESTS_TOP)).fetchall()
+    s.lines.append(f"demandes {COUNTRY_REQUESTS_DAYS} j    "
+                   + (", ".join(f"{r['country_code']} {r['n']}" for r in reqs)
+                      if reqs else "aucune"))
+    if not opened:
+        s.alerts.append("pays du guide voyageur : AUCUN pays ouvert — l'offre ne se vend "
+                        "plus nulle part (ops/guest_countries.py)")
+    return s
+
+
 @check("Collectes web en échec (7 jours)")
 def check_web_failures(ctx: Context) -> Section:
     """V2-104 : guides voyageur dont la dernière GÉNÉRATION des 7 derniers jours a perdu

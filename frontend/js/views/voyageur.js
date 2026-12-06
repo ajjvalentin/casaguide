@@ -8,6 +8,13 @@
      #/voyageur/reprise/{token}     → reprise après échec (ré-ajuste le point, sans repayer)
      #/voyageur/renvoi              → « Retrouver mon guide » par e-mail
 
+   V2-106 — on ne vend que là où l'on sait livrer : le sélecteur de pays ne propose QUE les
+   pays OUVERTS, lus sur le serveur (`GET /api/guest-guides/countries`, jamais en dur) ; un
+   seul pays ouvert → préchoisi. « Mon pays n'est pas dans la liste » ouvre une demande
+   (tous les pays, lieu facultatif, e-mail ; aucune commande ni paiement). La page de
+   l'offre dit où le guide est disponible. Un refus `country_not_open` du serveur (liste
+   périmée, lien direct) est expliqué et ouvre la demande — jamais une erreur brute.
+
    i18n FR/EN/ES (structure prête pour les 7) — chaînes locales à cette vue (le
    back-office n'a pas de dictionnaire d'UI ; le guide livré est nativement 7 langues). */
 
@@ -16,6 +23,7 @@ import { el, icon, mount, clear, toast, refreshIcons } from "../ui.js";
 import { navigate } from "../nav.js";
 import { redirect } from "../redirect.js";
 import { countryPicker } from "../components/countrypicker.js";
+import { countryNamesList } from "../lib/countries.js";
 
 // ── i18n ─────────────────────────────────────────────────────────────────────
 const STRINGS = {
@@ -62,6 +70,19 @@ const STRINGS = {
     renvoi_cta: "Me renvoyer le lien",
     renvoi_done: "Si un guide est associé à cet e-mail, le lien vient de partir.",
     back: "Retour", generic_err: "Une erreur est survenue. Réessayez.",
+    offer_where: "Disponible aujourd'hui : {list}.",
+    offer_where_none: "Bientôt disponible — dites-nous où vous partez.",
+    countries_err: "La liste des pays n'a pas pu être chargée. Rechargez la page.",
+    country_missing: "Mon pays n'est pas dans la liste",
+    not_open: "Le guide n'est pas encore disponible dans ce pays. Laissez-nous votre e-mail : nous vous préviendrons dès qu'il le sera.",
+    req_title: "Prévenez-moi quand mon pays sera disponible",
+    req_intro: "Nous ouvrons les pays un par un, dès que nous savons y livrer un guide complet.",
+    f_req_place: "Lieu souhaité (facultatif)",
+    req_cta: "Me prévenir",
+    req_done: "Nous vous préviendrons dès que ce pays sera disponible.",
+    req_err: "Choisissez un pays et indiquez un e-mail valide.",
+    req_already: "Bonne nouvelle : ce pays est déjà disponible. Il est sélectionné ci-dessus.",
+    req_rate: "Trop de demandes depuis cette connexion aujourd'hui. Réessayez demain.",
   },
   en: {
     offer_eyebrow: "Travellers", offer_title: "The guide to the area around your holiday spot",
@@ -106,6 +127,19 @@ const STRINGS = {
     renvoi_cta: "Resend me the link",
     renvoi_done: "If a guide is linked to this e-mail, the link is on its way.",
     back: "Back", generic_err: "Something went wrong. Please try again.",
+    offer_where: "Available today: {list}.",
+    offer_where_none: "Coming soon — tell us where you're going.",
+    countries_err: "The list of countries couldn't be loaded. Please reload the page.",
+    country_missing: "My country isn't listed",
+    not_open: "The guide isn't available in this country yet. Leave us your e-mail and we'll let you know as soon as it is.",
+    req_title: "Let me know when my country is available",
+    req_intro: "We open countries one at a time, as soon as we can deliver a complete guide there.",
+    f_req_place: "Place you have in mind (optional)",
+    req_cta: "Notify me",
+    req_done: "We'll let you know as soon as this country is available.",
+    req_err: "Choose a country and enter a valid e-mail.",
+    req_already: "Good news: this country is already available. It's selected above.",
+    req_rate: "Too many requests from this connection today. Please try again tomorrow.",
   },
   es: {
     offer_eyebrow: "Viajeros", offer_title: "La guía de los alrededores de tu lugar de vacaciones",
@@ -150,6 +184,19 @@ const STRINGS = {
     renvoi_cta: "Reenviarme el enlace",
     renvoi_done: "Si hay una guía asociada a este correo, el enlace acaba de salir.",
     back: "Atrás", generic_err: "Ha ocurrido un error. Inténtalo de nuevo.",
+    offer_where: "Disponible hoy: {list}.",
+    offer_where_none: "Próximamente — dinos adónde vas.",
+    countries_err: "No se ha podido cargar la lista de países. Recarga la página.",
+    country_missing: "Mi país no está en la lista",
+    not_open: "La guía aún no está disponible en este país. Déjanos tu correo y te avisaremos en cuanto lo esté.",
+    req_title: "Avisadme cuando mi país esté disponible",
+    req_intro: "Abrimos los países uno a uno, en cuanto sabemos entregar allí una guía completa.",
+    f_req_place: "Lugar deseado (opcional)",
+    req_cta: "Avisarme",
+    req_done: "Te avisaremos en cuanto este país esté disponible.",
+    req_err: "Elige un país e indica un correo válido.",
+    req_already: "Buenas noticias: este país ya está disponible. Está seleccionado arriba.",
+    req_rate: "Demasiadas solicitudes desde esta conexión hoy. Inténtalo mañana.",
   },
 };
 
@@ -244,12 +291,23 @@ export function renderVoyageur(root, seg, params) {
 // ── 1. Offre ──────────────────────────────────────────────────────────────────
 async function renderOffer(root) {
   let price = "";
-  try { const o = await api.guestOffer(); price = money(o.price_cts, o.currency); }
-  catch (_) { /* prix indisponible : le CTA reste sans montant */ }
+  // V2-106 : où le guide est disponible — la MÊME liste que le sélecteur de pays, lue sur
+  // le serveur, noms dans la langue de la page. Liste injoignable → la mention se tait.
+  const [offer, open] = await Promise.allSettled([api.guestOffer(), api.guestCountries()]);
+  if (offer.status === "fulfilled" && offer.value) {
+    price = money(offer.value.price_cts, offer.value.currency);
+  } /* prix indisponible : le CTA reste sans montant */
+  const codes = open.status === "fulfilled" && open.value && Array.isArray(open.value.countries)
+    ? open.value.countries : null;
+  const where = codes === null ? null
+    : el("p", { class: "voyageur-where" }, icon("map-pin", 14), " ",
+         codes.length ? tr("offer_where", { list: countryNamesList(codes, LANG) })
+                      : tr("offer_where_none"));
   mount(root, shell(
     el("p", { class: "eyebrow" }, tr("offer_eyebrow")),
     el("h1", {}, tr("offer_title")),
     el("p", { class: "voyageur-promise" }, tr("offer_promise")),
+    where,
     el("p", { class: "muted" }, tr("offer_desc")),
     el("div", { class: "voyageur-price" }, price),
     el("button", { class: "btn btn-primary btn-block",
@@ -260,17 +318,112 @@ async function renderOffer(root) {
 }
 
 // ── 2. Adresse + carte + récapitulatif → Checkout ────────────────────────────
-function renderAdresse(root) {
+// Pays OUVERTS à la vente (V2-106) : la seule liste proposée, lue sur le serveur. null =
+// liste injoignable (le sélecteur reste vide, la demande de pays reste possible).
+async function loadOpenCountries() {
+  try {
+    const r = await api.guestCountries();
+    return r && Array.isArray(r.countries) ? r.countries : null;
+  } catch (_) { return null; }
+}
+
+// Refus « pays non ouvert » du serveur (V2-106) — liste périmée ou lien direct.
+function isNotOpen(e) {
+  return e instanceof ApiError && !!e.detail && e.detail.code === "country_not_open";
+}
+
+// « Mon pays n'est pas dans la liste » (V2-106) : pays (TOUS les pays), lieu souhaité
+// (facultatif), e-mail → `POST /api/guest-guides/country-requests`. Aucune commande, aucun
+// paiement. Un pays déjà ouvert n'est pas « demandé » : il est choisi dans le tunnel.
+let REQ_SEQ = 0;
+function countryRequestBox({ openCodes, mainEmail, onAlreadyOpen }) {
+  const id = `country-request-${++REQ_SEQ}`;
+  const picker = countryPicker({ lang: LANG, placeholder: tr("country_ph"),
+                                 noMatch: tr("country_none") });
+  const place = el("input", { type: "text", maxlength: "200", autocomplete: "off" });
+  const email = el("input", { type: "email", autocomplete: "email", maxlength: "254" });
+  const err = el("div", { class: "errbox hidden", role: "alert" });
+  const ok = el("div", { class: "okbox hidden", role: "status" });
+  const btn = el("button", { class: "btn btn-primary btn-block", type: "submit" }, tr("req_cta"));
+  const showErr = (m) => { err.textContent = m; err.classList.remove("hidden"); };
+  const form = el("form", {
+    novalidate: true,
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.classList.add("hidden");
+      const cc = picker.code;
+      const em = email.value.trim();
+      picker.input.classList.toggle("input-error", !cc);
+      if (!cc || !/.+@.+\..+/.test(em)) return showErr(tr("req_err"));
+      if (openCodes.includes(cc)) {
+        onAlreadyOpen(cc);
+        ok.textContent = tr("req_already"); ok.classList.remove("hidden");
+        return;
+      }
+      btn.disabled = true;
+      try {
+        await api.guestCountryRequest({ country_code: cc, place: place.value.trim() || null,
+                                        email: em, lang: LANG });
+        ok.textContent = tr("req_done"); ok.classList.remove("hidden");
+        form.classList.add("hidden");
+      } catch (e2) {
+        btn.disabled = false;
+        showErr(e2 instanceof ApiError && e2.status === 429 ? tr("req_rate") : tr("generic_err"));
+      }
+    },
+  },
+    el("div", { class: "field" },
+      el("label", { class: "combo-label", for: picker.input.id }, tr("f_country")),
+      picker.node),
+    el("label", { class: "field" }, el("span", {}, tr("f_req_place")), place),
+    el("label", { class: "field" }, el("span", {}, tr("f_email")), email),
+    err, btn);
+  const node = el("section", { class: "voyageur-request hidden", id, "aria-labelledby": `${id}-t` },
+    el("h2", { id: `${id}-t` }, tr("req_title")),
+    el("p", { class: "muted small" }, tr("req_intro")),
+    ok, form);
+  return {
+    node, picker,
+    get isOpen() { return !node.classList.contains("hidden"); },
+    /** Ouvre la demande, préremplie avec `code` (et l'e-mail déjà saisi plus haut). */
+    open(code) {
+      node.classList.remove("hidden");
+      if (code) picker.choose(code);
+      if (!email.value) email.value = mainEmail() || "";
+      if (!form.classList.contains("hidden")) ok.classList.add("hidden");
+      node.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    },
+    close() { node.classList.add("hidden"); },
+  };
+}
+
+async function renderAdresse(root) {
+  const openCodes = await loadOpenCountries();
   const fields = {
     address_line1: el("input", { type: "text", autocomplete: "street-address" }),
     postal_code: el("input", { type: "text", autocomplete: "postal-code" }),
     city: el("input", { type: "text", required: true }),
     email: el("input", { type: "email", required: true, autocomplete: "email" }),
   };
-  // V2-103 : pays choisi par son NOM (liste filtrée, langue de la page), aucun préchoix ;
-  // l'API reçoit toujours le code ISO à deux lettres (`country.code`).
+  // V2-103 : pays choisi par son NOM (liste filtrée, langue de la page) ; l'API reçoit
+  // toujours le code ISO à deux lettres (`country.code`). V2-106 : la liste est celle des
+  // pays OUVERTS (serveur) ; un seul pays ouvert → préchoisi, sinon le champ démarre vide.
   const country = countryPicker({ lang: LANG, placeholder: tr("country_ph"),
-                                  noMatch: tr("country_none") });
+                                  noMatch: tr("country_none"), codes: openCodes || [] });
+  if (openCodes && openCodes.length === 1) country.choose(openCodes[0]);
+  const request = countryRequestBox({
+    openCodes: openCodes || [],
+    mainEmail: () => fields.email.value.trim(),
+    onAlreadyOpen: (cc) => country.choose(cc),
+  });
+  const missingLink = el("button", {
+    type: "button", class: "link-btn muted-link country-missing",
+    "aria-controls": request.node.id, "aria-expanded": "false",
+  }, tr("country_missing"));
+  missingLink.onclick = () => {
+    if (request.isOpen) request.close(); else request.open(null);
+    missingLink.setAttribute("aria-expanded", String(request.isOpen));
+  };
   const errBox = el("div", { class: "errbox hidden" });
   const mapWrap = el("div", { class: "voyageur-mapwrap hidden" });
   const hoodsBox = el("div", { class: "voyageur-hoods hidden" });
@@ -285,6 +438,14 @@ function renderAdresse(root) {
   const locateBtn = el("button", { class: "btn btn-block", type: "button" }, tr("locate"));
   const showErr = (m) => { errBox.textContent = m; errBox.classList.remove("hidden"); };
   const hideErr = () => errBox.classList.add("hidden");
+  // Le serveur refuse ce pays (V2-106) : on le DIT, on retire la carte et on ouvre la
+  // demande préremplie avec ce pays — jamais d'erreur brute, jamais de paiement.
+  const notOpen = (cc) => {
+    showErr(tr("not_open"));
+    mapWrap.classList.add("hidden");
+    request.open(cc);
+    missingLink.setAttribute("aria-expanded", "true");
+  };
 
   locateBtn.onclick = async () => {
     hideErr();
@@ -303,7 +464,10 @@ function renderAdresse(root) {
       let geoErr = false;
       try {
         geo = await api.guestGeocode({ address_line1: addr1, postal_code: pc, city, country_code: cc });
-      } catch (_) { geo = { found: false }; geoErr = true; }   // réseau/timeout → placement manuel
+      } catch (e) {
+        if (isNotOpen(e)) return notOpen(cc);                  // V2-106 : pays non ouvert
+        geo = { found: false }; geoErr = true;                 // réseau/timeout → placement manuel
+      }
       // Précision (V2-68 p1) : rue/quartier OK ; « city »/mismatch/introuvable = imprécis
       // → on IMPOSE un ancrage (choix de quartier pour une grande ville, sinon ajustement).
       const precise = geo.found && (geo.accuracy === "rooftop" || geo.accuracy === "street");
@@ -343,6 +507,7 @@ function renderAdresse(root) {
           redirect(r.url);
         } catch (e) {
           payBtn.disabled = false;
+          if (isNotOpen(e)) return notOpen(cc);                // V2-106 : pays non ouvert
           showErr(e instanceof ApiError ? e.message : tr("generic_err"));
         }
       };
@@ -427,6 +592,7 @@ function renderAdresse(root) {
     }
   };
 
+  if (openCodes === null) showErr(tr("countries_err"));
   mount(root, shell(
     el("h1", {}, tr("addr_title")),
     el("p", { class: "muted" }, tr("addr_intro")),
@@ -438,8 +604,10 @@ function renderAdresse(root) {
       // <div>, pas <label> englobant : un clic dans la liste ne doit pas « recliquer » le champ
       el("div", { class: "field" },
         el("label", { class: "combo-label", for: country.input.id }, tr("f_country")),
-        country.node),
+        country.node,
+        missingLink),
       field("email", tr("f_email"))),
+    request.node,
     locateBtn,
     mapWrap,
     backLink("#/voyageur"),

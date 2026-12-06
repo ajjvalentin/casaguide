@@ -423,3 +423,47 @@ def test_054_guest_stage_replays_three_times_without_change(scratch_db):
     with psycopg.connect(scratch_db) as conn, pytest.raises(psycopg.errors.CheckViolation):
         conn.execute("UPDATE properties SET guest_stage = 'partial' WHERE id = %s",
                      (in_flight,))
+
+
+def test_055_guest_countries_opens_es_ch_once_and_never_overwrites(scratch_db):
+    """V2-106 (migration 055) : registre des pays. Rejeu complet → ES et CH `open`, une
+    ligne de journal `migration` chacun. Un état changé à la main entre deux rejeux
+    (ES fermé avec une note, CH SUPPRIMÉ) n'est jamais écrasé ni ressuscité ; 055
+    rejouée deux fois de plus → rien ne bouge (lignes, journal, index)."""
+    for f in (ROOT / "db" / "schema.sql", ROOT / "db" / "seed.sql"):
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    for f in MIGRATIONS:
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+
+    def snapshot():
+        with psycopg.connect(scratch_db) as conn:
+            return (
+                conn.execute("SELECT country_code, status, note FROM guest_countries "
+                             "ORDER BY 1").fetchall(),
+                conn.execute("SELECT country_code, old_status, new_status, origin "
+                             "FROM guest_country_events ORDER BY id").fetchall(),
+                conn.execute("SELECT indexname FROM pg_indexes WHERE tablename LIKE "
+                             "'guest_countr%' ORDER BY 1").fetchall())
+
+    first = snapshot()
+    assert [(r[0], r[1]) for r in first[0]] == [("CH", "open"), ("ES", "open")]
+    assert first[1] == [("ES", None, "open", "migration"), ("CH", None, "open", "migration")]
+    # Rejoué une seconde fois tel quel : identique.
+    r = _psql(scratch_db, ROOT / "db" / "migrations" / "055_guest_countries.sql")
+    assert r.returncode == 0, r.stderr[-800:]
+    assert snapshot() == first
+
+    # Changements à la main entre deux déploiements.
+    with psycopg.connect(scratch_db) as conn:
+        conn.execute("UPDATE guest_countries SET status = 'closed', note = 'à la main' "
+                     "WHERE country_code = 'ES'")
+        conn.execute("DELETE FROM guest_countries WHERE country_code = 'CH'")
+        conn.commit()
+    changed = snapshot()
+    for _ in range(2):
+        r = _psql(scratch_db, ROOT / "db" / "migrations" / "055_guest_countries.sql")
+        assert r.returncode == 0, r.stderr[-800:]
+        assert snapshot() == changed
+    assert changed[0] == [("ES", "closed", "à la main")]

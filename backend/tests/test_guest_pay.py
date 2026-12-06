@@ -68,7 +68,7 @@ def _stub_generate(**kw):
 
 
 @pytest.fixture()
-def pay(monkeypatch):
+def pay(monkeypatch, open_countries):
     gateway = FakeGuestGateway()
     mailer = ConsoleMailer(from_addr="Holaguia <no-reply@holaguia.test>")
     app.dependency_overrides[get_stripe] = lambda: gateway
@@ -76,6 +76,9 @@ def pay(monkeypatch):
     prev = api_settings.stripe_webhook_secret
     api_settings.stripe_webhook_secret = WEBHOOK_SECRET
     monkeypatch.setattr(guest_guides, "generate_guest_guide", _stub_generate)
+    # V2-106 : ces tests exercent aussi l'Indonésie, le Kosovo, la France et le Japon
+    # (repères, précision, quartiers) — ouverts le temps du test, registre restauré après.
+    open_countries("ID", "XK", "FR", "JP")
     _CREATED_PROPS.clear()
     _purge()                       # départ propre (résilient à un crash précédent)
     client = TestClient(app)

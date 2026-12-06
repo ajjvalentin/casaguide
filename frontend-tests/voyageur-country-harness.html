@@ -6,7 +6,10 @@
      recherche par nom (« irl », « etats ») filtre la liste « Nom (CODE) » ; choix au
      clavier (Entrée) et à la souris ; modifier le texte annule le choix ; le code envoyé
      est « IE » aux TROIS appels (géocodage, quartiers, commande) ; noms en anglais
-     (« ire » → Ireland) et en espagnol (« espa » → España). Hors frontend/. -->
+     (« ire » → Ireland) et en espagnol (« espa » → España). Hors frontend/.
+     V2-106 : la liste proposée est celle des pays OUVERTS lus sur le serveur — ici une
+     liste simulée assez large pour exercer la recherche par nom (plusieurs pays → aucun
+     préchoix) ; la restriction elle-même est vérifiée par voyageur-registry-harness. -->
 <html lang="fr">
 <head><meta charset="utf-8"><title>voyageur-country-harness</title>
 <script type="importmap">
@@ -31,6 +34,8 @@
     const p = String(path);
     const json = (b) => new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } });
     if (p.endsWith("/api/guest-guides/offer")) return json({ price_cts: 290, currency: "eur" });
+    if (p.endsWith("/api/guest-guides/countries"))   // V2-106 : pays ouverts simulés
+      return json({ countries: ["CH", "DE", "ES", "FR", "GB", "IE", "IT", "JP", "PT", "US"] });
     window.__calls.push({ path: p, body: JSON.parse(opts.body || "{}") });
     if (p.endsWith("/api/guest-guides/geocode"))
       return json({ found: true, accuracy: "city", mismatch: false, lat: 53.3498, lon: -6.2603 });

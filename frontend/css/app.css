@@ -919,6 +919,17 @@ hr.soft{border:none;border-top:1px solid var(--line-soft);margin:16px 0}
 .voyageur-recap { margin-top: 14px; }
 .voyageur-recap h2 { font-size: 18px; margin: 0 0 10px; }
 .voyageur-status { margin-top: 8px; }
+/* V2-106 — où le guide est disponible ; « Mon pays n'est pas dans la liste ». */
+.voyageur-where { display: flex; align-items: center; gap: 6px; color: var(--ink, #1E2A32);
+  font-size: 14px; margin: 0 0 10px; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; cursor: pointer;
+  text-align: left; }
+.link-btn.muted-link { font-size: 13px; margin-top: 6px; text-decoration: underline;
+  text-underline-offset: 2px; }
+.voyageur-request { margin: 6px 0 14px; padding: 14px; border-radius: 12px;
+  border: 1px solid rgba(14,90,115,.18); background: rgba(14,90,115,.04); }
+.voyageur-request h2 { font-size: 17px; margin: 0 0 4px; }
+.voyageur-request .okbox { margin-top: 8px; }
 /* Portes de sortie de la page merci (V2-64) : deux liens discrets, séparés d'un filet. */
 .voyageur-exits { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 18px;
   padding-top: 14px; border-top: 1px solid var(--line, #e7e0d4); }

@@ -764,3 +764,56 @@ def test_web_search_countries_line(world):
     text, alerts = world.report()
     assert "0 accepté(s), 0 refusé(s) — aucun sondage" in text
     assert any("jamais sondés" in a for a in alerts)
+
+
+# ── V2-106 : pays du guide voyageur ──────────────────────────────────────────
+
+def _countries_tables(dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("""CREATE TABLE guest_countries (country_code char(2) PRIMARY KEY,
+                         status text, note text, updated_at timestamptz DEFAULT now())""")
+        c.execute("""CREATE TABLE guest_country_requests (id bigserial PRIMARY KEY,
+                         country_code char(2), place text, email text, lang text, ip text,
+                         created_at timestamptz DEFAULT now())""")
+
+
+def test_guest_countries_check_open_validating_and_top_requests(world):
+    """Ouverts, en validation (jamais les fermés), demandes des 30 derniers jours par
+    pays — les cinq premiers, une demande plus vieille ignorée. Aucune alerte."""
+    _seed(world.db)
+    _countries_tables(world.db)
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("INSERT INTO guest_countries (country_code, status) VALUES "
+                  "('ES','open'), ('CH','open'), ('IE','validating'), ('GR','closed')")
+        for cc, n in (("IE", 4), ("GR", 3), ("FR", 2), ("IT", 2), ("PT", 1), ("DE", 1)):
+            for i in range(n):
+                c.execute("INSERT INTO guest_country_requests (country_code, email) "
+                          "VALUES (%s, %s)", (cc, f"{cc}{i}@x.test"))
+        c.execute("INSERT INTO guest_country_requests (country_code, email, created_at) "
+                  "VALUES ('JP', 'old@x.test', now() - interval '40 days')")
+    text, alerts = world.report()
+    assert "── Pays du guide voyageur" in text
+    assert "ouverts        CH, ES" in text
+    assert "en validation  IE" in text
+    assert "demandes 30 j    IE 4, GR 3, FR 2, IT 2, DE 1" in text
+    assert "JP" not in text.split("── Pays du guide voyageur", 1)[1].split("──", 1)[0]
+    assert not any("pays du guide voyageur" in a for a in alerts)
+
+
+def test_guest_countries_check_alerts_when_nothing_is_open(world):
+    _seed(world.db)
+    _countries_tables(world.db)
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("INSERT INTO guest_countries (country_code, status) VALUES "
+                  "('ES','closed'), ('IE','validating')")
+    text, alerts = world.report()
+    assert "ouverts        AUCUN" in text
+    assert "demandes 30 j    aucune" in text
+    assert any("AUCUN pays ouvert" in a for a in alerts)
+    assert "AUCUN pays ouvert" in _block(text)
+
+
+def test_guest_countries_check_absent_table_is_said(world):
+    _seed(world.db)
+    text, alerts = world.report()
+    assert "table absente (migration 055 non appliquée)" in text

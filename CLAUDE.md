@@ -615,6 +615,7 @@ psql -d casaguide -f db/migrations/048_anchor_kind.sql # ancrage du guide voyage
 psql -d casaguide -f db/migrations/049_guest_guide_clone.sql # une fiche par acheteur : properties.cloned_from (copie d'un guide voyageur, sans FK) (V2-96e)
 psql -d casaguide -f db/migrations/050_poi_has_location.sql # fiche sans emplacement : pois.has_location + rattrapage baby-sitting / repli au point du logement (V2-96f)
 psql -d casaguide -f db/migrations/051_sector_memory_by_place.sql # mémoire de secteur par LIEU : area_facts.geom/density/commune_norm/superseded_at/legacy_key, properties.official_commune/place_label/area_fact_ids, editorial_picks.sector_fact_id (V2-97)
+psql -d casaguide -f db/migrations/055_guest_countries.sql # registre des pays du guide voyageur (guest_countries + journal guest_country_events + demandes guest_country_requests ; ES/CH ouverts une fois) (V2-106)
 
 # Backend
 cd backend
@@ -1573,6 +1574,35 @@ exposé, peer auth).
   NB mesure : Chrome headless sur macOS ne descend pas sous 500 px de fenêtre — vérifier
   une largeur de téléphone dans une iframe de 390 px. Le back-office propriétaire garde son
   `select` de 12 pays (`constants.js COUNTRIES`, défaut ES) — non traité.
+- **On ne vend que là où l'on sait livrer — registre des pays (V2-106, migration 055)** :
+  décision d'André (6/12). `guest_countries` (`open` vendu | `validating` | `closed` ; un
+  pays ABSENT est fermé ; ES et CH ouverts au départ), journal `guest_country_events`
+  (origines `ops`, `migration`, et — prévues, à écrire par `api/guest_countries.set_status`
+  SEULEMENT — `qualification`, `coupe-circuit`), demandes `guest_country_requests`. La
+  migration inscrit ES/CH une fois par pays (tant qu'aucun événement `migration`), jamais
+  par-dessus une ligne : un rejeu ne rouvre jamais un pays fermé, même supprimé à la main.
+  **Le serveur refuse** : `/geocode`, `/neighborhoods`, `/checkout` → 422
+  `detail.code='country_not_open'` (`guest_pay._require_open_country`) AVANT tout appel
+  externe et toute commande ; la copie d'un guide voisin (V2-96e) ne naît que d'une
+  commande, donc de `/checkout`. **Ne lisent JAMAIS le registre** : génération
+  (`generate_guest_guide`, `fulfill_order_bg`), reprise, renvoi, chien de garde,
+  `ops/make_guest_guide.py` (essais, futur banc de qualification), rendu des guides —
+  une commande payée est toujours honorée. Un nouveau point d'entrée public qui précède
+  un achat doit appeler `_require_open_country`. **Écran** : le sélecteur ne propose que
+  `GET /api/guest-guides/countries` (lu à l'ouverture, jamais en dur ; liste
+  injoignable → message + demande possible) ; un seul pays ouvert → préchoisi (amende
+  V2-103) ; lien « Mon pays n'est pas dans la liste » → `countryRequestBox` (sélecteur
+  complet de V2-103, lieu, e-mail → `POST /api/guest-guides/country-requests`, une ligne
+  par e-mail et pays, plafond IP `CASAGUIDE_COUNTRY_REQUEST_MAX_PER_IP_PER_DAY`, aucun
+  e-mail envoyé) ; un refus `country_not_open` (liste périmée) est expliqué et ouvre ce
+  formulaire prérempli ; offre « Disponible aujourd'hui : Espagne et Suisse. »
+  (`countryNamesList`, Intl.ListFormat — pas « en X et en Y » : préposition variable).
+  Exploitant : `ops/guest_countries.py` (à blanc par défaut, `--run`, journalisé) ;
+  recette « Pays du guide voyageur » (À REGARDER si aucun pays ouvert). Tests du parcours
+  voyageur dans un autre pays : fixture `open_countries` (conftest, registre restauré) ;
+  harnais : répondre à `/countries`. Couvert par `tests/test_guest_countries.py`,
+  `test_migrations_replay.py` (055), `test_recette.py`, `frontend-tests/voyageur-registry-
+  harness.html`, `countries.test.mjs`. Runbook : `docs/deploiement.md` § 1.24.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

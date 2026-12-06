@@ -15,12 +15,12 @@ import threading
 import time
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
 
 from enrich import geocode as _geocode
 
-from .. import guest_guides, repo
+from .. import guest_countries, guest_guides, repo
 from ..config import settings
 from ..deps import Conn, Mailer, Stripe
 
@@ -36,6 +36,16 @@ _GEO_MIN_INTERVAL_S = 1.1
 
 def _public_base(request: Request) -> str:
     return (settings.public_base_url or str(request.base_url)).rstrip("/")
+
+
+def _require_open_country(conn, country_code: str) -> None:
+    """V2-106 — on ne vend que là où l'on sait livrer : un pays non `open` du registre
+    est refusé (`country_not_open`) AVANT tout appel externe (géocodage, Overpass,
+    Stripe) et avant toute création de commande. Ne s'applique qu'aux trois points
+    d'entrée qui précèdent un ACHAT (`/geocode`, `/neighborhoods`, `/checkout`) — jamais
+    à une commande déjà payée (génération, reprise, renvoi, chien de garde)."""
+    if not guest_countries.is_open(conn, country_code):
+        raise HTTPException(422, detail=guest_countries.not_open_detail())
 
 
 def _client_ip(request: Request) -> str | None:
@@ -153,8 +163,52 @@ def demo(conn: Conn):
     return DemoOut(token=repo.get_demo_guide_token(conn))
 
 
+class CountriesOut(BaseModel):
+    countries: list[str]
+
+
+@router.get("/countries", response_model=CountriesOut)
+def countries(conn: Conn, response: Response):
+    """V2-106 — pays OUVERTS à la vente (codes ISO) : la seule liste que l'écran propose.
+    Ni les pays en validation, ni les notes. Jamais mise en cache (un pays fermé doit
+    disparaître sans attendre)."""
+    response.headers["Cache-Control"] = "no-store"
+    return CountriesOut(countries=guest_countries.open_codes(conn))
+
+
+class CountryRequestIn(BaseModel):
+    country_code: str = Field(min_length=2, max_length=2, pattern=r"^[A-Za-z]{2}$")
+    place: str | None = Field(default=None, max_length=200)
+    email: EmailStr
+    lang: str = Field(default="fr", max_length=8)
+
+
+@router.post("/country-requests", response_model=OkOut)
+def country_request(payload: CountryRequestIn, conn: Conn, request: Request):
+    """V2-106 — « Mon pays n'est pas dans la liste » : enregistre le pays, le lieu
+    souhaité (facultatif), l'e-mail et la langue. Une même adresse pour un même pays
+    n'est enregistrée qu'une fois ; réponse IDENTIQUE dans les deux cas. Anti-abus comme
+    les autres entrées publiques du parcours : tailles de champs bornées, plafond de
+    demandes par adresse IP sur 24 h (`CASAGUIDE_COUNTRY_REQUEST_MAX_PER_IP_PER_DAY`,
+    429 au-delà). Aucune commande, aucun paiement, aucun e-mail envoyé."""
+    ip = _client_ip(request)
+    lim = settings.guest_country_request_max_per_ip_per_day
+    if ip and lim and guest_countries.requests_from_ip_last_day(conn, ip) >= lim:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": "rate_limited",
+                    "message": "Trop de demandes depuis cette connexion aujourd'hui. "
+                               "Réessayez demain."})
+    place = (payload.place or "").strip() or None
+    guest_countries.record_request(conn, country_code=payload.country_code, place=place,
+                                   email=str(payload.email), lang=payload.lang[:8],
+                                   ip=ip)
+    conn.commit()
+    return OkOut()
+
+
 @router.post("/geocode", response_model=GeocodeOut)
-def geocode_address(payload: GeocodeIn):
+def geocode_address(payload: GeocodeIn, conn: Conn):
     """Géocodage PUBLIC pré-checkout (V2-54 C) : situe l'adresse pour que le vacancier
     AJUSTE le point sur la carte avant de payer. `mismatch=True` ou `accuracy='city'` →
     invite à vérifier/déplacer le point. Le point ajusté part au checkout
@@ -165,7 +219,10 @@ def geocode_address(payload: GeocodeIn):
     REPÈRE de départ (`lat`/`lon` + `hint_level` = commune, code postal ou pays) pour
     que la carte s'ouvre là où le client reconnaît quelque chose et pose son point.
     Aucune exception ne remonte en 500 : une panne de géocodage se traite comme une
-    adresse introuvable — placement manuel."""
+    adresse introuvable — placement manuel.
+
+    V2-106 : pays non ouvert → 422 `country_not_open`, sans aucun appel externe."""
+    _require_open_country(conn, payload.country_code)
     with _GEO_LOCK:
         wait = _GEO_MIN_INTERVAL_S - (time.monotonic() - _GEO_LAST[0])
         if wait > 0:
@@ -205,11 +262,13 @@ class NeighborhoodOut(BaseModel):
 
 
 @router.post("/neighborhoods", response_model=list[NeighborhoodOut])
-def neighborhoods(payload: GeocodeIn):
+def neighborhoods(payload: GeocodeIn, conn: Conn):
     """Quartiers NOMMÉS d'une grande ville (V2-68 p2) : quand le géocodage ne rend qu'un
     centroïde (accuracy 'city'), le tunnel propose d'ancrer le guide sur un quartier
     (Shibuya, Asakusa…) plutôt qu'une préfecture muette. Liste vide pour une petite
-    commune sans quartier (le tunnel retombe sur l'ajustement du point). Throttlé."""
+    commune sans quartier (le tunnel retombe sur l'ajustement du point). Throttlé.
+    V2-106 : pays non ouvert → 422 `country_not_open`, sans aucun appel externe."""
+    _require_open_country(conn, payload.country_code)
     from enrich import overpass as _overpass
     with _GEO_LOCK:
         wait = _GEO_MIN_INTERVAL_S - (time.monotonic() - _GEO_LAST[0])
@@ -236,7 +295,12 @@ def neighborhoods(payload: GeocodeIn):
 def create_guest_checkout(payload: GuestCheckoutIn, conn: Conn, request: Request,
                           gateway: Stripe):
     """Ouvre un Checkout Stripe one-shot (mode payment) et crée la commande `pending`.
-    Le montant vient de la config (jamais codé en dur). Renvoie l'URL de paiement."""
+    Le montant vient de la config (jamais codé en dur). Renvoie l'URL de paiement.
+
+    V2-106 : pays non ouvert → 422 `country_not_open`, AVANT tout géocodage, toute
+    commande et toute session de paiement. C'est aussi la seule porte de la copie d'un
+    guide voisin (V2-96e) : une copie naît d'une commande, donc d'un pays ouvert."""
+    _require_open_country(conn, payload.country_code)
     if gateway is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "Paiement indisponible pour le moment.")

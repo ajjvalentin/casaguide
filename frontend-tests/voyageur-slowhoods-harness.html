@@ -34,6 +34,8 @@
     if (p.endsWith("/api/guest-guides/neighborhoods"))
       return new Promise(() => {});          // Overpass en timeout : jamais de réponse
     if (p.endsWith("/api/guest-guides/offer")) return json({ price_cts: 290, currency: "eur" });
+    // V2-106 : pays OUVERTS simulés (le Kosovo doit l'être pour exercer le tunnel).
+    if (p.endsWith("/api/guest-guides/countries")) return json({ countries: ["CH", "ES", "XK"] });
     return new Response("{}", { headers: { "Content-Type": "application/json" } });
   };
 </script>

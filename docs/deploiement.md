@@ -707,6 +707,55 @@ IE) ». Les faits de secteur déjà mémorisés pour un pays refusé (Dublin, r�
 avec « (IE) ») restent servis jusqu'à leur échéance habituelle : ni leur clé ni leur
 version ne changent ; `--refresh-sector` à la relance pour les repayer si on le veut.
 
+### 1.24 Registre des pays du guide voyageur (V2-106)
+
+**Migration 055** (`db/migrations/055_guest_countries.sql`), aucune dépendance nouvelle.
+Décision d'André (6/12) : on ne vend que là où l'on sait livrer un guide complet.
+
+**Ce que la migration fait.** Trois tables : `guest_countries` (état d'un pays : `open`
+vendu, `validating` en qualification et non vendu, `closed` non vendu ; un pays ABSENT est
+fermé), `guest_country_events` (journal de chaque changement : date, ancien → nouvel état,
+motif, origine `ops` | `migration` | `qualification` | `coupe-circuit`) et
+`guest_country_requests` (« Mon pays n'est pas dans la liste »). Elle inscrit **ES et CH
+ouverts**, une seule fois par pays (tant qu'aucun événement `migration` n'existe pour lui)
+et jamais par-dessus une ligne existante : un rejeu ne rouvre jamais un pays fermé depuis,
+même supprimé à la main.
+
+**Effet visible dès la mise en ligne.** Le tunnel `#/voyageur/adresse` ne propose plus que
+ES et CH (au lieu de 250 pays) ; la page de l'offre affiche « Disponible aujourd'hui :
+Espagne et Suisse. » ; `/geocode`, `/neighborhoods` et `/checkout` refusent tout autre pays
+(422 `country_not_open`) avant tout appel externe et toute commande. **Ce qui n'est PAS
+touché** : les commandes déjà payées (génération, reprise, renvoi, chien de garde), les
+guides existants (consultables quel que soit leur pays), `ops/make_guest_guide.py` (génère
+dans n'importe quel pays — essais, futur banc de qualification), le parcours du
+propriétaire.
+
+**Ouvrir / fermer un pays (sans redéploiement).** À blanc par défaut, `--run` pour écrire,
+chaque changement journalisé avec la note comme motif :
+
+```bash
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/guest_countries.py
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/guest_countries.py \
+    --validating FR --note "Banc en cours"            # à blanc
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/guest_countries.py \
+    --open FR --note "Guide complet vérifié le 12/12" --run
+```
+
+Sans argument : pays par état (date, note) et demandes reçues par pays. La liste servie à
+l'écran (`GET /api/guest-guides/countries`) est lue à chaque ouverture de page
+(`Cache-Control: no-store`) : un pays ouvert ou fermé l'est au prochain chargement.
+
+**Demandes de pays.** `POST /api/guest-guides/country-requests` (public) : pays, lieu
+facultatif (200 caractères), e-mail, langue. Une adresse n'est enregistrée qu'une fois par
+pays (réponse identique dans les deux cas). Plafond par adresse IP sur 24 h :
+**`CASAGUIDE_COUNTRY_REQUEST_MAX_PER_IP_PER_DAY`** (20 ; 0 = illimité) → 429 au-delà.
+L'IP est gardée sur la ligne pour cette seule limite. **Aucun e-mail n'est envoyé** aux
+demandeurs par cette mission.
+
+**Recette.** Section « Pays du guide voyageur » : pays ouverts, pays en validation,
+demandes des 30 derniers jours par pays (les cinq premiers). « À REGARDER » si aucun pays
+n'est ouvert.
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

@@ -116,6 +116,10 @@ export const api = {
   listPlans:       () => request("GET", "/api/plans", { auth: false }),
   // Offre « Guide Voyageur » (V2-54 Mission C) — tunnel PUBLIC, sans compte (auth:false).
   guestOffer:      () => request("GET", "/api/guest-guides/offer", { auth: false }),
+  // V2-106 : pays OUVERTS à la vente (seule liste proposée par le tunnel) et demande
+  // « Mon pays n'est pas dans la liste ».
+  guestCountries:  () => request("GET", "/api/guest-guides/countries", { auth: false }),
+  guestCountryRequest: (b) => request("POST", "/api/guest-guides/country-requests", { body: b, auth: false }),
   guestDemo:       () => request("GET", "/api/guest-guides/demo", { auth: false }),
   guestGeocode:    (b) => request("POST", "/api/guest-guides/geocode", { body: b, auth: false }),
   guestNeighborhoods: (b) => request("POST", "/api/guest-guides/neighborhoods", { body: b, auth: false }),

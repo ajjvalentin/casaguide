@@ -93,6 +93,11 @@ class ApiSettings:
     # mon guide »), en secondes.
     guest_resend_min_interval_s: int = int(
         os.getenv("CASAGUIDE_GUEST_RESEND_MIN_INTERVAL_S", "120"))
+    # V2-106 — « Mon pays n'est pas dans la liste » : nombre maximal de demandes
+    # ENREGISTRÉES par adresse IP sur 24 h (anti-abus du point d'entrée public ; 0 =
+    # illimité). Au-delà → 429.
+    guest_country_request_max_per_ip_per_day: int = int(
+        os.getenv("CASAGUIDE_COUNTRY_REQUEST_MAX_PER_IP_PER_DAY", "20"))
     # Pont d'acquisition (V2-54 Mission C) : URL de la plateforme Holaquetal Immo vers
     # laquelle le pied du guide voyageur invite « Vous cherchez un logement dans ce
     # secteur ? » (paramètres utm_source=holaguia&commune=<commune> ajoutés). Vide →

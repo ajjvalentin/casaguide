@@ -60,10 +60,17 @@ export function countryLabel(c) {
  * Liste des pays pour la langue `lang` : [{code, name|null, label, key}], triée par nom
  * (ordre alphabétique de la langue ; les pays sans nom, par code, en fin de liste).
  * `opts.displayNames` remplace le nommeur (tests du repli).
+ * `opts.codes` (V2-106) RESTREINT la liste à ces codes — les pays OUVERTS lus sur le
+ * serveur (`GET /api/guest-guides/countries`) ; absent = tous les pays (formulaire
+ * « Mon pays n'est pas dans la liste »). Un code inconnu est gardé (nom du navigateur).
  */
 export function countryList(lang, opts = {}) {
   const name = "displayNames" in opts ? opts.displayNames : namer(lang);
-  const list = COUNTRY_CODES.map((code) => {
+  const codes = Array.isArray(opts.codes)
+    ? [...new Set(opts.codes.map((c) => String(c || "").trim().toUpperCase())
+                           .filter((c) => /^[A-Z]{2}$/.test(c)))]
+    : COUNTRY_CODES;
+  const list = codes.map((code) => {
     const n = name ? name(code) : null;
     const c = { code, name: n };
     c.label = countryLabel(c);
@@ -111,4 +118,24 @@ export function exactCountry(list, text) {
     || (q.length === 2 && /^[a-z]{2}$/.test(q) ? list.find((c) => c.code.toLowerCase() === q) : null)
     || list.find((c) => c.key && c.key === q)
     || null;
+}
+
+/** Nom d'un pays dans la langue `lang` (« Espagne »), ou son code s'il est inconnu. */
+export function countryName(code, lang, opts = {}) {
+  const name = "displayNames" in opts ? opts.displayNames : namer(lang);
+  return (name && name(code)) || code;
+}
+
+/**
+ * « Espagne et Suisse » : noms des pays `codes` dans la langue `lang`, triés par nom et
+ * liés comme une énumération de la langue (`Intl.ListFormat` ; repli : virgules).
+ */
+export function countryNamesList(codes, lang, opts = {}) {
+  const names = countryList(lang, { ...opts, codes }).map((c) => c.name || c.code);
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.ListFormat === "function") {
+      return new Intl.ListFormat([lang], { style: "long", type: "conjunction" }).format(names);
+    }
+  } catch (_) { /* repli */ }
+  return names.join(", ");
 }
