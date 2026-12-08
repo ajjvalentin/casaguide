@@ -155,3 +155,17 @@ test("V2-106 : seuls les pays ouverts, préchoix d'un pays unique, demande de pa
     server.close();
   }
 });
+
+test("V2-109 : le pays se choisit au DOIGT (ordre d'événements d'iOS : blur avant click), défilement sans choix", async (t) => {
+  const chrome = requireChrome("voyageur-tunnel.test.mjs");   // pas de navigateur → LÈVE (V2-76)
+  if (!chrome) { t.skip("aucun navigateur — cf. bandeau final"); return; }   // hatch explicite
+  const server = await startServer();
+  try {
+    const verdict = await runHarness(chrome, server.address().port,
+                                     "voyageur-touch-harness.html");
+    assert.ok(verdict, "verdict du harnais introuvable dans le DOM dumpé");
+    reportVerdict("voyageur-touch-harness.html", verdict);
+  } finally {
+    server.close();
+  }
+});

@@ -1,0 +1,298 @@
+<!doctype html>
+<!-- Harnais headless du SÉLECTEUR DE PAYS AU TOUCHER (V2-109). Rend le VRAI
+     /frontend/js/views/voyageur.js avec la VRAIE app.css (sans elle `.hidden` ne masque
+     rien et le défaut est invisible), fetch simulé, Leaflet stubé. Hors frontend/.
+
+     Il REJOUE L'ORDRE D'ÉVÉNEMENTS D'iOS SAFARI au toucher d'une ligne (modèle, pas un
+     iPhone) : pointerdown (touch) → pointerup → le champ PERD LE FOCUS (le preventDefault
+     du pointerdown n'y retient pas le focus) → mousedown/mouseup/click envoyés à l'élément
+     QUI SE TROUVE SOUS LE DOIGT À CE MOMENT-LÀ (elementFromPoint), comme le clic
+     synthétique de WebKit iOS. Si la liste a été masquée entre-temps, le clic tombe à côté.
+     Avec le code de b3b860f (`blur → close()`), ce harnais ÉCHOUE : c'est la reproduction.
+
+     Vérifie : (1) toucher « Suisse (CH) » dans le tunnel → choisi, liste fermée, `change`
+     une fois, code « CH » envoyé au géocodage ; re-toucher « Espagne » → ES ; (2) formulaire
+     « Mon pays n'est pas dans la liste » (tous les pays) : faire défiler la liste au doigt
+     ne choisit rien et la laisse ouverte, même si un clic parasite suit ; puis un toucher
+     choisit ; (3) appui hors du sélecteur → la liste se ferme ; saisie exacte reconnue,
+     saisie partielle jamais devinée ; (4) Tab ferme la liste. -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>voyageur-touch-harness</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/frontend/css/app.css">
+<script type="importmap">
+{"imports": {"/frontend/js/redirect.js": "data:text/javascript,export function redirect(u){window.__redirected=u}"}}
+</script>
+</head>
+<body>
+<h1 id="outside">Hors du sélecteur</h1>
+<div id="app"></div>
+<pre id="result">PENDING</pre>
+<script>
+  window.L = {
+    map: () => ({ setView() { return this; }, on() { return this; }, invalidateSize() {}, remove() {} }),
+    tileLayer: () => ({ addTo() { return this; } }),
+    marker: () => ({ on() { return this; }, setLatLng() { return this; },
+                     getLatLng: () => ({ lat: 46.2, lng: 6.15 }), addTo() { return this; } }),
+  };
+  window.__calls = [];
+  window.fetch = async (path, opts = {}) => {
+    const p = String(path);
+    const json = (b) => new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } });
+    if (p.endsWith("/api/guest-guides/offer")) return json({ price_cts: 290, currency: "eur" });
+    if (p.endsWith("/api/guest-guides/countries")) return json({ countries: ["ES", "CH"] });
+    window.__calls.push({ path: p, body: JSON.parse(opts.body || "{}") });
+    if (p.endsWith("/api/guest-guides/geocode"))
+      return json({ found: true, accuracy: "rooftop", mismatch: false, lat: 46.2, lon: 6.15 });
+    return json([]);
+  };
+</script>
+
+<script type="module">
+  import { renderVoyageur } from "/frontend/js/views/voyageur.js";
+  const out = document.getElementById("result");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const vis = (n) => !!n && !n.classList.contains("hidden") && !n.closest(".hidden");
+
+  // ── Ordre d'événements d'iOS Safari (modèle) ────────────────────────────────
+  const ptr = (type, node, x, y) => node.dispatchEvent(new PointerEvent(type, {
+    bubbles: true, cancelable: true, composed: true, pointerType: "touch", isPrimary: true,
+    pointerId: 7, clientX: x, clientY: y }));
+  const mouse = (type, node, x, y) => node.dispatchEvent(new MouseEvent(type, {
+    bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window }));
+  const center = (node) => {
+    const r = node.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  };
+  // Chrome headless dont la fenêtre n'a pas le focus système (suite lancée en parallèle :
+  // `document.hasFocus()` faux, mesuré) n'envoie NI `focus` NI `blur`. Sans ces deux
+  // helpers, le harnais ne rejouerait pas l'ordre d'iOS et le contrôle négatif pourrait
+  // passer à tort. Ils envoient l'événement eux-mêmes s'il n'est pas venu, et le DISENT.
+  let sentFocus = 0, sentBlur = 0;
+  function gainFocus(node) {
+    let got = false;
+    const on = () => { got = true; };
+    node.addEventListener("focus", on, { once: true });
+    node.focus();
+    node.removeEventListener("focus", on);
+    if (!got) { sentFocus++; node.dispatchEvent(new FocusEvent("focus")); }
+  }
+  function loseFocus(node) {
+    let got = false;
+    const on = () => { got = true; };
+    node.addEventListener("blur", on);
+    node.blur();
+    if (!got) { sentBlur++; node.dispatchEvent(new FocusEvent("blur", { relatedTarget: null })); }
+    node.removeEventListener("blur", on);
+  }
+  /** Toucher le champ : iOS donne le focus puis envoie un clic. */
+  async function tapField(inp) { gainFocus(inp); inp.click(); await wait(10); }
+  /** La page (défilement doux de `scrollIntoView({behavior:"smooth"})`) doit être
+   *  immobile : un doigt touche ce qu'il voit, pas une cible qui glisse. */
+  async function settle(node) {
+    let prev = null;
+    for (let k = 0; k < 100; k++) {
+      const r = node.getBoundingClientRect();
+      const cur = r.top + "," + r.left + "," + window.scrollY;
+      if (cur === prev) return;
+      prev = cur;
+      await wait(30);
+    }
+  }
+  let lastOrder = "";
+  /** Toucher sans déplacement. Le champ perd le focus AVANT le clic ; le clic va à
+   *  l'élément sous le doigt AU MOMENT DU CLIC. Rend { hit, target } ; `lastOrder` garde
+   *  l'ordre des événements reçus par le champ et la page.
+   *  `getTarget` est une FONCTION : la ligne est retrouvée au moment du geste. Sous charge,
+   *  le vrai `focus` arrive en retard (fenêtre qui reprend le focus système) et `open()`
+   *  reconstruit la liste : une référence prise plus tôt serait une ligne DÉTACHÉE, que
+   *  personne ne peut toucher (mesuré : rect 0,0). */
+  /** Amène la cible à l'écran, page immobile (un défilement doux de la page, lancé
+   *  avant — « Situer sur la carte » → carte —, peut annuler un `scrollIntoView`). */
+  async function onScreen(getTarget) {
+    for (let k = 0; k < 10; k++) {
+      getTarget().scrollIntoView({ block: "nearest" });
+      await settle(getTarget());
+      const r = getTarget().getBoundingClientRect();
+      if (r.height && r.top >= 0 && r.bottom <= window.innerHeight) return;
+    }
+  }
+  async function iosTap(getTarget, field) {
+    await onScreen(getTarget);                       // un doigt touche ce qui est à l'écran
+    const target = getTarget();
+    const order = [];
+    const onBlur = () => order.push("blur");
+    const onClick = () => order.push("click");
+    field.addEventListener("blur", onBlur);
+    document.addEventListener("click", onClick, true);
+    const [x, y] = center(target);
+    const h0 = document.elementFromPoint(x, y);
+    window.__diag = "x=" + Math.round(x) + " y=" + Math.round(y) + " scrollY=" + window.scrollY +
+      " vh=" + window.innerHeight + " hasFocus=" + document.hasFocus() + " avant=" + (h0 && h0.tagName);
+    ptr("pointerdown", target, x, y); await wait(0);
+    ptr("pointerup", target, x, y); await wait(0);
+    window.__diag += " aprèsUp=" + ((document.elementFromPoint(x, y) || {}).tagName) + " scrollY=" + window.scrollY;
+    loseFocus(field);                               // focus perdu AVANT le clic
+    await wait(0);
+    const hit = document.elementFromPoint(x, y);
+    if (hit) { mouse("mousedown", hit, x, y); mouse("mouseup", hit, x, y); mouse("click", hit, x, y); }
+    await wait(0);
+    field.removeEventListener("blur", onBlur);
+    document.removeEventListener("click", onClick, true);
+    lastOrder = order.join(" → ");
+    return { hit, target };
+  }
+  /** Défilement au doigt commencé sur une ligne : le navigateur prend la main
+   *  (pointercancel), la liste défile. `strayClick` : un clic parasite suit quand même. */
+  async function iosScroll(list, getStart, dy, strayClick) {
+    await onScreen(getStart);
+    const start = getStart();
+    const [x, y] = center(start);
+    ptr("pointerdown", start, x, y); await wait(0);
+    for (let k = 1; k <= 4; k++) { ptr("pointermove", start, x, y - (dy * k) / 4); await wait(0); }
+    list.scrollTop += dy;
+    list.dispatchEvent(new Event("scroll")); await wait(0);
+    ptr("pointercancel", start, x, y - dy); await wait(0);
+    if (strayClick) { mouse("click", start, x, y); await wait(0); }
+  }
+  /** Appui hors du sélecteur (iOS : le champ perd le focus après le pointerdown). */
+  async function iosTapOutside(node, field) {
+    const [x, y] = center(node);
+    ptr("pointerdown", node, x, y); await wait(0);
+    ptr("pointerup", node, x, y); await wait(0);
+    loseFocus(field);
+    mouse("click", node, x, y); await wait(0);
+  }
+
+  (async () => {
+    let step = "start";
+    const log = []; let pass = true;
+    const chk = (c, m) => { log.push((c ? "✓ " : "✗ ") + m); if (!c) pass = false; return c; };
+    const done = () => { out.textContent = (pass ? "PASS\n" : "FAIL\n") + log.join("\n"); };
+    const type = (inp, v) => { inp.value = v; inp.dispatchEvent(new Event("input", { bubbles: true })); };
+    const options = (scope) => [...scope.querySelectorAll(".combo-list li[role=option]")];
+    const optNamed = (scope, t) => options(scope).find((o) => o.textContent === t);
+    const inputFor = (scope, l) => {
+      const x = [...scope.querySelectorAll("label.field")]
+        .find((n) => n.querySelector("span") && n.querySelector("span").textContent.includes(l));
+      return x && x.querySelector("input");
+    };
+    try {
+      step = "render";
+      const app = document.getElementById("app");
+      renderVoyageur(app, ["adresse"], new URLSearchParams("lang=fr"));
+      await wait(30);
+      const combos = [...app.querySelectorAll("input[role=combobox]")];
+      const main = combos.find((c) => !c.closest(".voyageur-request"));
+      const reqInput = combos.find((c) => c.closest(".voyageur-request"));
+      if (!chk(!!main && !!reqInput, "deux sélecteurs : tunnel + formulaire de demande")) return done();
+      const mainList = main.parentNode.querySelector(".combo-list");
+      let changes = 0;
+      main.addEventListener("change", () => { changes++; });
+
+      // (1) Tunnel, deux pays ouverts : toucher une ligne.
+      step = "tap";
+      chk(main.value === "", "deux pays ouverts : aucun préchoix");
+      await tapField(main);
+      chk(vis(mainList) && options(app).filter((o) => main.parentNode.contains(o)).length === 2,
+        "le champ touché ouvre la liste (Espagne, Suisse)");
+      const { hit, target: ch } = await iosTap(() => optNamed(main.parentNode, "Suisse (CH)"), main);
+      chk(lastOrder === "blur → click", "ordre d'iOS rejoué : le champ perd le focus AVANT le clic (vu " + lastOrder + ")");
+      chk(hit === ch, "le clic synthétique atteint bien la ligne touchée (vu " +
+        (hit ? hit.tagName + " « " + (hit.textContent || "").slice(0, 30) + " »" : "rien") + " ; " + window.__diag + ")");
+      chk(main.value === "Suisse (CH)", "toucher « Suisse (CH) » : pays choisi (vu « " + main.value + " »)");
+      chk(!vis(mainList) && main.getAttribute("aria-expanded") === "false", "la liste se ferme après le choix");
+      chk(changes === 1, "l'événement change part une fois (vu " + changes + ")");
+
+      inputFor(app, "Ville").value = "Genève";
+      inputFor(app, "e-mail").value = "a@example.com";
+      [...app.querySelectorAll("button")].find((b) => b.textContent === "Situer sur la carte").click();
+      await wait(60);
+      const geo = window.__calls.find((c) => c.path.endsWith("/geocode"));
+      chk(geo && geo.body.country_code === "CH",
+        "picker.code = « CH » (géocodage : " + JSON.stringify(geo && geo.body.country_code) + ")");
+
+      step = "retap";
+      await settle(main);                // la page défile doucement vers la carte : attendre
+      await tapField(main);
+      chk(vis(mainList), "toucher le champ rouvre la liste");
+      const t2 = await iosTap(() => optNamed(main.parentNode, "Espagne (ES)"), main);
+      chk(main.value === "Espagne (ES)" && !vis(mainList) && changes === 2,
+        "second toucher : « Espagne (ES) », liste fermée, change n°2 (vu « " + main.value + " », " + changes +
+        (main.value === "Espagne (ES)" ? "" : " ; touché " + (t2.hit && t2.hit.tagName) + " ; " + window.__diag) + ")");
+
+      // (2) Formulaire de demande (tous les pays) : défilement au doigt, puis toucher.
+      step = "request";
+      [...app.querySelectorAll("button")].find((b) => b.classList.contains("country-missing")).click();
+      await wait(10);
+      const reqList = reqInput.parentNode.querySelector(".combo-list");
+      let reqChanges = 0;
+      reqInput.addEventListener("change", () => { reqChanges++; });
+      await tapField(reqInput);
+      const many = () => options(reqInput.parentNode);
+      chk(vis(reqList) && many().length > 20, "formulaire : la liste complète s'ouvre (" + many().length + " lignes)");
+      chk(reqList.scrollHeight > reqList.clientHeight, "la liste déborde : elle se fait défiler");
+      const top0 = reqList.scrollTop;
+      await iosScroll(reqList, () => many()[2], 120, false);
+      chk(reqList.scrollTop > top0, "la liste a défilé");
+      chk(reqInput.value === "" && reqChanges === 0, "défilement au doigt : rien n'est choisi");
+      chk(vis(reqList), "défilement au doigt : la liste reste ouverte");
+      await iosScroll(reqList, () => many()[8], 80, true);
+      chk(reqInput.value === "" && reqChanges === 0, "défilement suivi d'un clic parasite : rien n'est choisi");
+      chk(vis(reqList), "… et la liste reste ouverte");
+
+      gainFocus(reqInput);
+      type(reqInput, "port");
+      await wait(10);
+      if (!chk(!!optNamed(reqInput.parentNode, "Portugal (PT)"), "« port » → Portugal proposé")) return done();
+      const { hit: hitPt, target: pt } = await iosTap(() => optNamed(reqInput.parentNode, "Portugal (PT)"), reqInput);
+      chk(hitPt === pt, "formulaire : le clic synthétique atteint la ligne touchée (vu " +
+        (hitPt ? hitPt.tagName + " « " + (hitPt.textContent || "").slice(0, 30) + " »" : "rien") + ")");
+      chk(reqInput.value === "Portugal (PT)" && !vis(reqList) && reqChanges === 1,
+        "formulaire : toucher « Portugal (PT) » le choisit, liste fermée, change une fois (vu « " +
+        reqInput.value + " », " + reqChanges + ")");
+
+      // (3) Appui hors du sélecteur.
+      step = "outside";
+      const outside = document.getElementById("outside");
+      gainFocus(main);
+      type(main, "sui");
+      await wait(10);
+      chk(vis(mainList), "saisie « sui » : liste ouverte");
+      await iosTapOutside(outside, main);
+      chk(!vis(mainList) && main.getAttribute("aria-expanded") === "false", "appui hors du sélecteur : la liste se ferme");
+      chk(main.value === "sui", "saisie partielle jamais devinée (vu « " + main.value + " »)");
+      gainFocus(main);
+      type(main, "suisse");
+      await wait(10);
+      const before = changes;
+      await iosTapOutside(outside, main);
+      chk(main.value === "Suisse (CH)" && changes === before + 1 && !vis(mainList),
+        "saisie exacte « suisse » reconnue à la sortie : « Suisse (CH) », change une fois (vu « " +
+        main.value + " »)");
+      // Sortie du champ sans appui (clavier virtuel fermé, lecteur d'écran) : saisie exacte reconnue.
+      gainFocus(main);
+      type(main, "ES");
+      await wait(10);
+      loseFocus(main);
+      await wait(10);
+      chk(main.value === "Espagne (ES)", "sortie du champ (blur) : code exact « ES » reconnu (vu « " + main.value + " »)");
+
+      // (4) Tab ferme la liste.
+      step = "tab";
+      await tapField(main);
+      chk(vis(mainList), "la liste est rouverte");
+      main.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+      chk(!vis(mainList), "Tab ferme la liste");
+      loseFocus(main);
+      chk(true, "focus/blur envoyés par le harnais faute de focus système : " + sentFocus + "/" + sentBlur);
+
+      done();
+    } catch (e) {
+      chk(false, "[" + step + "] " + ((e && e.message) || String(e)));
+      done();
+    }
+  })();
+</script>
+</body>
+</html>

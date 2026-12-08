@@ -1658,6 +1658,31 @@ exposé, peer auth).
   ResizeObserver → `invalidateSize`. Tactile (`pointer: coarse`) : `dragging: false` dans
   la page (un doigt défile, deux doigts déplacent), réactivé en plein écran. Couvert par
   `frontend-tests/voyageur-bigmap.test.mjs` (iframes 1280×800 et 390×844).
+- **Un harnais rejoue l'ordre d'événements du TACTILE, pas seulement celui de la souris
+  (V2-109)** : sur iPhone, toucher « Suisse (CH) » dans le sélecteur de pays ne la
+  choisissait pas (8/12) ; sur Mac, tout marchait, et les harnais étaient verts. La liste
+  se fermait sur `blur` ; à la souris, le `preventDefault` du `pointerdown` retient le
+  focus, au doigt sur iOS non : le champ perd le focus AVANT le `click`, la liste est
+  masquée, le clic synthétique de WebKit tombe sur ce qu'il y a dessous (dans le harnais :
+  le bouton « Situer sur la carte »). Les harnais appelaient `li.click()` : un clic
+  envoyé à un élément masqué exécute quand même son écouteur, d'où le vert. Règles :
+  (a) un composant qui s'ouvre et se ferme se teste aussi dans l'ordre iOS (`pointerdown`
+  → `pointerup` → `blur` → `click` envoyé à `document.elementFromPoint` AU MOMENT du
+  clic, avec la VRAIE `app.css` — sans elle `.hidden` ne masque rien) :
+  `frontend-tests/voyageur-touch-harness.html` (helpers `iosTap`, `iosScroll`,
+  `iosTapOutside`) ; (b) une liste se ferme sur un appui HORS du composant (pointerdown
+  en capture sur `document`), un choix, Échap/Tab ou un focus parti vers un autre élément
+  (`relatedTarget`) — jamais sur un `blur` nu ; (c) au doigt, un geste qui défile ne
+  choisit rien, et le défilement se MESURE (`scrollTop` à l'appui et au clic) : l'événement
+  `scroll` est asynchrone. **Pièges de mesure** rencontrés en écrivant le harnais (suite
+  lancée en parallèle) : un Chrome headless dont la fenêtre n'a pas le focus système
+  (`document.hasFocus()` faux) n'envoie NI `focus` NI `blur` — le harnais les envoie
+  lui-même s'ils ne viennent pas et vérifie l'ordre « blur → click » (sinon le contrôle
+  négatif pourrait passer) ; un `focus` en retard reconstruit la liste — retrouver la cible
+  au moment du geste, jamais une référence prise avant ; un défilement doux de la page
+  (`scrollIntoView({behavior:"smooth"})`) annule un `scrollIntoView` — attendre que la page
+  soit immobile et la cible à l'écran. Contrôle négatif : composant de `b3b860f` → harnais
+  rouge 10/10 sous charge. Modèle, pas un iPhone : le vrai appareil reste le juge.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

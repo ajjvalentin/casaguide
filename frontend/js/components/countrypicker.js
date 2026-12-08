@@ -12,7 +12,20 @@
 
    V2-106 : `codes` restreint la liste (pays OUVERTS lus sur le serveur ; absent = tous
    les pays) ; `picker.choose(code)` choisit un pays par programme (un seul pays ouvert →
-   préchoisi ; formulaire de demande prérempli). `required` (défaut vrai). */
+   préchoisi ; formulaire de demande prérempli). `required` (défaut vrai).
+
+   V2-109 — la liste ne se ferme JAMAIS « parce que le champ a perdu le focus ». Sur iPhone
+   (Safari), toucher une ligne fait perdre le focus au champ AVANT le `click` (le
+   `preventDefault` du `pointerdown` n'y retient pas le focus) : l'ancien `blur → close()`
+   masquait la liste, et le clic tombait sur ce qu'il y avait dessous. Désormais la liste
+   se ferme sur : un choix ; Échap / Tab ; un appui qui commence HORS du sélecteur (champ
+   + liste) ; un focus parti vers un AUTRE élément focalisable hors du sélecteur (clavier,
+   lecteur d'écran). Un appui commencé dans la liste ne la ferme jamais avant que le choix
+   soit traité. Au doigt, seul un toucher SANS déplacement choisit : un geste qui fait
+   défiler la liste (pointermove > SLOP, liste défilée de plus de SLOP entre l'appui et le
+   clic, `pointercancel`) ne choisit rien. Le défilement se MESURE (`scrollTop` à l'appui
+   et au clic) : l'événement `scroll` est asynchrone et un défilement programmé (ligne
+   active ramenée en vue) arriverait pendant l'appui. */
 
 import { el } from "../ui.js";
 import { countryList, searchCountries, exactCountry } from "../lib/countries.js";
@@ -35,6 +48,11 @@ export function countryPicker({ lang, placeholder, noMatch, codes, required = tr
   let active = -1;          // index actif (clavier)
 
   const MAX = 60;           // la liste complète reste rapide ; au-delà, on affine en tapant
+  const SLOP = 10;          // px : au-delà, un geste du doigt est un défilement, pas un choix
+
+  // Appui en cours commencé DANS la liste (V2-109) : tant qu'il n'est pas soldé (click,
+  // pointercancel, ou nouvel appui), la sortie du champ ne ferme rien et ne devine rien.
+  let press = null;         // { x, y, top, touch, moved }
 
   function setActive(i) {
     const items = listbox.children;
@@ -61,14 +79,20 @@ export function countryPicker({ lang, placeholder, noMatch, codes, required = tr
         role: "option", id: `${id}-opt-${c.code}`, "aria-selected": "false",
         "data-code": c.code, class: chosen && chosen.code === c.code ? "is-chosen" : null,
       }, c.label);
-      // pointerdown + preventDefault : le champ garde le focus (pas de blur avant le choix)
+      // pointerdown + preventDefault : à la souris, le champ garde le focus. Au doigt sur
+      // iOS, il le perd quand même : la fermeture ne dépend donc plus du focus (V2-109).
       li.addEventListener("pointerdown", (e) => { e.preventDefault(); });
-      li.addEventListener("click", () => pick(c));
+      li.addEventListener("click", () => {
+        const moved = !!press && (press.moved || Math.abs(listbox.scrollTop - press.top) > SLOP);
+        press = null;
+        if (!moved) pick(c);     // un défilement au doigt ne choisit rien
+      });
       listbox.appendChild(li);
     });
     listbox.classList.remove("hidden");
     input.setAttribute("aria-expanded", "true");
     setActive(shown.length && input.value.trim() ? 0 : -1);
+    document.addEventListener("pointerdown", onDocPointerDown, true);
   }
 
   function close() {
@@ -76,7 +100,40 @@ export function countryPicker({ lang, placeholder, noMatch, codes, required = tr
     input.setAttribute("aria-expanded", "false");
     input.removeAttribute("aria-activedescendant");
     active = -1;
+    press = null;
+    document.removeEventListener("pointerdown", onDocPointerDown, true);
   }
+
+  // Sortie du sélecteur : la liste se ferme, une saisie EXACTE vaut choix.
+  function leave() {
+    close();
+    if (!chosen) {
+      const c = exactCountry(list, input.value);
+      if (c) pick(c);
+    }
+  }
+
+  // Appui n'importe où dans la page (phase de capture, actif seulement liste ouverte).
+  function onDocPointerDown(e) {
+    if (!wrap.isConnected) { close(); return; }
+    if (wrap.contains(e.target)) {
+      press = listbox.contains(e.target)
+        ? { x: e.clientX, y: e.clientY, top: listbox.scrollTop, touch: e.pointerType !== "mouse",
+            moved: false }
+        : null;
+      return;
+    }
+    press = null;
+    leave();                 // appui HORS du sélecteur
+  }
+
+  // Un geste du doigt qui bouge, fait défiler la liste ou est repris par le navigateur
+  // n'est pas un choix.
+  listbox.addEventListener("pointermove", (e) => {
+    if (press && press.touch && !press.moved &&
+        Math.hypot(e.clientX - press.x, e.clientY - press.y) > SLOP) press.moved = true;
+  });
+  listbox.addEventListener("pointercancel", () => { if (press) press.moved = true; });
 
   function pick(c) {
     chosen = c;
@@ -109,8 +166,15 @@ export function countryPicker({ lang, placeholder, noMatch, codes, required = tr
       close();
     }
   });
-  input.addEventListener("blur", () => {
-    close();
+  // Sortie du champ (V2-109) : jamais de fermeture pendant un appui commencé dans la liste
+  // (iOS : le blur précède le click). Focus parti vers un autre élément hors du sélecteur
+  // (clavier, lecteur d'écran) → on quitte, comme avant. Focus perdu sans destination
+  // (clavier virtuel replié, appui sur une zone inerte) → la saisie exacte est reconnue ;
+  // la liste, elle, se fermera sur l'appui hors du sélecteur.
+  input.addEventListener("blur", (e) => {
+    if (press) return;
+    const to = e.relatedTarget;
+    if (to && !wrap.contains(to)) { leave(); return; }
     if (!chosen) {
       const c = exactCountry(list, input.value);
       if (c) pick(c);
