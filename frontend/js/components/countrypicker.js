@@ -25,14 +25,59 @@
    défiler la liste (pointermove > SLOP, liste défilée de plus de SLOP entre l'appui et le
    clic, `pointercancel`) ne choisit rien. Le défilement se MESURE (`scrollTop` à l'appui
    et au clic) : l'événement `scroll` est asynchrone et un défilement programmé (ligne
-   active ramenée en vue) arriverait pendant l'appui. */
+   active ramenée en vue) arriverait pendant l'appui.
+
+   V2-109b — AU TACTILE, un `<select>` NATIF. Le correctif V2-109 (harnais vert) n'a rien
+   changé sur un vrai iPhone : la cause réelle est inconnue, et on ne corrige pas une
+   troisième fois à l'aveugle un composant fait main. Pointeur principal grossier
+   (`lib/touchmode.js pickerMode`) → `nativePicker` : le système ouvre sa roulette ou sa
+   liste, AUCUN gestionnaire de toucher. MÊME interface (`node`, `input` = le `<select>`,
+   `codes`, `choose`, `code`) : l'appelant ne distingue pas les deux rendus. Première
+   option vide = `placeholder` (« Choisir un pays ») ; libellés « Nom (CODE) » triés par
+   nom (`countryList`). Réglage d'essai : `?picker=native` / `?picker=list`. */
 
 import { el } from "../ui.js";
 import { countryList, searchCountries, exactCountry } from "../lib/countries.js";
+import { pickerMode } from "../lib/touchmode.js";
 
 let SEQ = 0;
 
-export function countryPicker({ lang, placeholder, noMatch, codes, required = true }) {
+export function countryPicker(opts) {
+  return pickerMode() === "native" ? nativePicker(opts) : listPicker(opts);
+}
+
+// Rendu tactile (V2-109b) : le sélecteur du système. Le `change` est celui du navigateur
+// (un choix = un `change`) ; `choose(code)` en émet un, comme la liste maison.
+function nativePicker({ lang, placeholder, codes, required = true }) {
+  const list = countryList(lang, codes ? { codes } : {});
+  const id = `country-pick-${++SEQ}`;
+  const select = el("select", { id, class: "country-select", required: required ? true : null },
+    el("option", { value: "" }, placeholder || ""),
+    ...list.map((c) => el("option", { value: c.code }, c.label)));
+  const wrap = el("div", { class: "combo combo-native" }, select);
+  select.addEventListener("change", () => {
+    if (select.value) select.classList.remove("input-error");
+  });
+  return {
+    node: wrap,
+    input: select,
+    /** Codes proposés par ce sélecteur (après restriction). */
+    codes: list.map((c) => c.code),
+    /** Choisit un pays de la liste par son code ; faux si le code n'y est pas. */
+    choose(code) {
+      const c = list.find((x) => x.code === String(code || "").toUpperCase());
+      if (!c) return false;
+      select.value = c.code;
+      select.classList.remove("input-error");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    },
+    /** Code ISO à deux lettres choisi (majuscules), ou "" si aucun pays n'est choisi. */
+    get code() { return select.value || ""; },
+  };
+}
+
+function listPicker({ lang, placeholder, noMatch, codes, required = true }) {
   const list = countryList(lang, codes ? { codes } : {});
   const id = `country-pick-${++SEQ}`;
   const listbox = el("ul", { class: "combo-list hidden", role: "listbox", id: `${id}-list` });

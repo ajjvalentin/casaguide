@@ -1683,6 +1683,29 @@ exposé, peer auth).
   (`scrollIntoView({behavior:"smooth"})`) annule un `scrollIntoView` — attendre que la page
   soit immobile et la cible à l'écran. Contrôle négatif : composant de `b3b860f` → harnais
   rouge 10/10 sous charge. Modèle, pas un iPhone : le vrai appareil reste le juge.
+- **Un harnais vert ne prouve RIEN sur iOS tant qu'un vrai appareil ne l'a pas confirmé
+  (V2-109b)** : V2-109 déployée (`195f7d2`), son harnais « ordre d'événements d'iOS »
+  rouge avant / vert après — et sur un vrai iPhone, Safari PUIS Chrome, toucher un pays ne
+  choisissait toujours rien (8/12). Le modèle était faux ; la cause réelle reste inconnue.
+  Règles : (a) un correctif tactile n'est « fait » qu'après l'essai d'André sur l'appareil
+  — le rapport le dit NON VÉRIFIÉ, jamais « corrigé » ; (b) on ne corrige pas une troisième
+  fois à l'aveugle un composant fait main : au TACTILE, on rend le contrôle NATIF du
+  système. `lib/touchmode.js pickerMode()` : pointeur PRINCIPAL grossier
+  (`matchMedia("(pointer: coarse)")` ; un ordinateur à écran tactile reste en `fine` →
+  liste maison ; sans `matchMedia` → `maxTouchPoints > 0`) → `countrypicker.js
+  nativePicker` (`<select>`, option vide = `placeholder`, « Nom (CODE) » triés par nom,
+  `required`, seul écouteur `change`, MÊME interface `node`/`input`/`codes`/`choose`/
+  `code` — `input` est alors le `<select>`) ; sinon `listPicker` (V2-103/V2-109,
+  inchangé). Chrome headless répond `pointer: fine` : les harnais existants gardent la
+  liste ; `voyageur-native-harness.html` simule `matchMedia`, et `voyageur-bigmap-frame`
+  (tactile simulé) pose le pays dans l'un ou l'autre rendu. (c) **Diagnostic sans outils de
+  développement** : `/?journal=1#/voyageur/adresse` (ou `#/voyageur/adresse?journal=1`)
+  affiche en bas de page le journal `lib/eventlog.js` (pointer*/touch*/click/focus/blur/
+  change, cible, horodatage, bouton « Copier ») — module chargé SEULEMENT avec le
+  paramètre (aucun nœud, aucun écouteur sinon), rien stocké ni envoyé, saisie libre
+  réduite à sa longueur. Réglage d'essai du rendu : `/?picker=native` ou `/?picker=list`
+  (requête de l'adresse ou de l'ancre, rien mémorisé). Demander à André le journal copié
+  AVANT de théoriser sur un comportement iOS (V2-110 : repère au doigt).
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

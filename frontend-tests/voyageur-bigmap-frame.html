@@ -124,7 +124,7 @@
         const l = [...app.querySelectorAll("label.field")];
         l.find((x) => x.querySelector("span").textContent.includes("Ville")).querySelector("input").value = "Orihuela";
         l.find((x) => x.querySelector("span").textContent.includes("e-mail")).querySelector("input").value = "a@example.com";
-        app.querySelector("input[role=combobox]").value = "ES";
+        (app.querySelector("input[role=combobox]") || app.querySelector("select.country-select")).value = "ES";  // V2-109b : <select> natif au tactile
         [...app.querySelectorAll("button")].find((b) => b.textContent === "Situer sur la carte").click();
         await wait(250);
         const chip = app.querySelector(".hood-chip");
@@ -153,7 +153,7 @@
           return l && l.querySelector("input");
         };
         inputFor("Ville").value = "Orihuela Costa";
-        app.querySelector("input[role=combobox]").value = "ES";
+        (app.querySelector("input[role=combobox]") || app.querySelector("select.country-select")).value = "ES";  // V2-109b : <select> natif au tactile
         inputFor("e-mail").value = "andre@example.com";
         [...app.querySelectorAll("button")].find((b) => b.textContent === "Situer sur la carte").click();
         await wait(250);

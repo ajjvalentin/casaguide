@@ -1,0 +1,272 @@
+<!doctype html>
+<!-- Harnais headless du SÉLECTEUR DE PAYS NATIF AU TACTILE et du JOURNAL D'ÉVÉNEMENTS
+     (V2-109b). Rend le VRAI /frontend/js/views/voyageur.js (fetch simulé, Leaflet stubé)
+     avec un `matchMedia` simulé : `window.__coarse` vrai = pointeur principal grossier.
+     Hors frontend/.
+
+     Vérifie : (1) tactile → le champ Pays est un `<select>` natif (aucun combobox),
+     libellé relié, requis, « Choisir un pays » puis les pays OUVERTS triés par nom, AUCUN
+     écouteur de toucher/clic sur le `<select>` ; rien de choisi → refus avec le message
+     existant, champ signalé, aucun appel ; choix → `change` une fois, signal levé, « CH »
+     envoyé aux TROIS appels ; (2) un seul pays ouvert → préchoisi ; (3) formulaire de
+     demande : tous les pays, demande enregistrée ; pays déjà ouvert → choisi dans le
+     tunnel ; (4) `choose(code)`, `code`, `codes` identiques dans les deux rendus ;
+     (5) réglage d'essai `picker=native|list` (requête de l'adresse ou de l'ancre) ;
+     (6) journal : absent sans `journal=1` (aucun nœud, aucun écouteur, module non
+     chargé), présent avec ; événements journalisés, saisie libre jamais affichée,
+     « Copier » remplit le presse-papiers.
+
+     NB : c'est un MODÈLE. Il prouve que le `<select>` est rendu et câblé, pas que la
+     roulette d'iOS le remplit : le vrai iPhone reste le juge (piège V2-109). -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>voyageur-native-harness</title>
+<link rel="stylesheet" href="/frontend/css/app.css">
+<script type="importmap">
+{"imports": {"/frontend/js/redirect.js": "data:text/javascript,export function redirect(u){window.__redirected=u}"}}
+</script>
+</head>
+<body>
+<div id="a1"></div><div id="a2"></div><div id="a3"></div><div id="a4"></div>
+<pre id="result">PENDING</pre>
+<script>
+  // Pointeur simulé : seule la requête « (pointer: coarse) » dépend du réglage.
+  window.__coarse = true;
+  window.matchMedia = (q) => ({ media: q, matches: q === "(pointer: coarse)" ? !!window.__coarse : false,
+                                addEventListener() {}, removeEventListener() {} });
+  // Écouteurs posés sur les <select> et sur `document` (avant tout import).
+  window.__listeners = [];
+  const add0 = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function (type, fn, opts) {
+    if (this === document || (this && this.tagName === "SELECT"))
+      window.__listeners.push({ on: this === document ? "document" : "select", type,
+        capture: !!(opts && (opts === true || opts.capture)), passive: !!(opts && opts.passive) });
+    return add0.call(this, type, fn, opts);
+  };
+  window.__clip = null;
+  Object.defineProperty(navigator, "clipboard", { configurable: true,
+    value: { writeText: async (t) => { window.__clip = t; } } });
+
+  window.L = {
+    map: () => ({ setView() { return this; }, on() { return this; }, invalidateSize() {}, remove() {} }),
+    tileLayer: () => ({ addTo() { return this; } }),
+    marker: () => ({ on() { return this; }, setLatLng() { return this; },
+                     getLatLng: () => ({ lat: 46.2, lng: 6.15 }), addTo() { return this; } }),
+  };
+  window.__open = ["CH", "ES"];
+  window.__calls = [];
+  window.fetch = async (path, opts = {}) => {
+    const p = String(path);
+    const json = (b) => new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } });
+    if (p.endsWith("/api/guest-guides/offer")) return json({ price_cts: 290, currency: "eur" });
+    if (p.endsWith("/api/guest-guides/countries")) return json({ countries: window.__open });
+    window.__calls.push({ path: p, body: JSON.parse(opts.body || "{}") });
+    if (p.endsWith("/api/guest-guides/geocode"))
+      return json({ found: true, accuracy: "city", mismatch: false, lat: 46.2, lon: 6.15 });
+    if (p.endsWith("/api/guest-guides/neighborhoods"))
+      return json([{ name: "Plainpalais", lat: 46.198, lon: 6.142 }]);
+    if (p.endsWith("/api/guest-guides/checkout"))
+      return json({ url: "https://checkout.example/s", token: "tok" });
+    if (p.endsWith("/api/guest-guides/country-requests")) return json({ ok: true });
+    return json([]);
+  };
+</script>
+
+<script type="module">
+  import { renderVoyageur } from "/frontend/js/views/voyageur.js";
+  import { countryPicker } from "/frontend/js/components/countrypicker.js";
+  const out = document.getElementById("result");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const vis = (n) => !!n && !n.classList.contains("hidden") && !n.closest(".hidden");
+  const JOURNAL_TYPES = ["pointerdown", "pointerup", "pointercancel", "touchstart", "touchend",
+                         "click", "focus", "blur", "change"];
+  const journalListeners = () => window.__listeners.filter((l) =>
+    l.on === "document" && l.capture && l.passive && JOURNAL_TYPES.includes(l.type));
+  const setUrl = (u) => history.replaceState(null, "", u);
+  const BASE = location.pathname;
+  (async () => {
+    let step = "start";
+    const log = []; let pass = true;
+    const chk = (c, m) => { log.push((c ? "✓ " : "✗ ") + m); if (!c) pass = false; return c; };
+    const done = () => { out.textContent = (pass ? "PASS\n" : "FAIL\n") + log.join("\n"); };
+    const btn = (scope, txt) => [...scope.querySelectorAll("button")].find((b) => b.textContent.trim() === txt);
+    const inputFor = (scope, l) => {
+      const x = [...scope.querySelectorAll("label.field")]
+        .find((n) => n.querySelector("span") && n.querySelector("span").textContent.includes(l));
+      return x && x.querySelector("input");
+    };
+    const render = async (id, seg) => {
+      const app = document.getElementById(id);
+      await renderVoyageur(app, seg, new URLSearchParams("lang=fr"));
+      await wait(30);
+      return app;
+    };
+    const mainSelect = (app) => [...app.querySelectorAll("select")].find((s) => !s.closest(".voyageur-request"));
+    // Choix natif : le système pose la valeur et émet `change` (une fois).
+    const nativePick = (sel, code) => { sel.value = code; sel.dispatchEvent(new Event("change", { bubbles: true })); };
+    try {
+      // (1) Tactile : <select> natif dans le tunnel.
+      step = "native";
+      const a1 = await render("a1", ["adresse"]);
+      const sel = mainSelect(a1);
+      if (!chk(!!sel, "tactile : le champ Pays est un <select> natif")) return done();
+      chk(!a1.querySelector("input[role=combobox]") && !a1.querySelector(".combo-list"),
+        "tactile : aucune liste maison (ni combobox, ni listbox)");
+      const lbl = a1.querySelector(`label[for="${sel.id}"]`);
+      chk(!!lbl && lbl.textContent === "Pays", "libellé « Pays » relié au <select> (label for)");
+      chk(sel.required, "champ requis");
+      const opts = [...sel.options].map((o) => [o.value, o.textContent]);
+      chk(JSON.stringify(opts) === JSON.stringify([["", "Choisir un pays"], ["ES", "Espagne (ES)"], ["CH", "Suisse (CH)"]]),
+        "options : « Choisir un pays » vide, puis les pays OUVERTS triés par nom (vu " + JSON.stringify(opts) + ")");
+      chk(sel.value === "", "deux pays ouverts : aucun préchoix");
+      const selTypes = window.__listeners.filter((l) => l.on === "select").map((l) => l.type);
+      chk(selTypes.length > 0 && selTypes.every((t) => t === "change"),
+        "aucun gestionnaire de toucher/clic sur le <select> (écouteurs : " + [...new Set(selTypes)].join(",") + ")");
+
+      inputFor(a1, "Ville").value = "Genève";
+      inputFor(a1, "e-mail").value = "a@example.com";
+      const locate = btn(a1, "Situer sur la carte");
+      locate.click(); await wait(40);
+      const err = a1.querySelector(".errbox");
+      chk(vis(err) && err.textContent === "Renseignez l'adresse, la ville, le pays et un e-mail valide.",
+        "rien de choisi : message de champs manquants existant");
+      chk(window.__calls.length === 0, "rien de choisi : aucun appel à l'API");
+      chk(sel.classList.contains("input-error"), "rien de choisi : le champ Pays est signalé");
+
+      let changes = 0;
+      a1.addEventListener("change", (e) => { if (e.target === sel) changes++; });
+      nativePick(sel, "CH");
+      chk(changes === 1, "choix natif : `change` part une fois (vu " + changes + ")");
+      chk(!sel.classList.contains("input-error"), "choix natif : le signal d'erreur est levé");
+      locate.click(); await wait(80);
+      chk(!vis(err), "pays choisi : plus de message d'erreur");
+      const geo = window.__calls.find((c) => c.path.endsWith("/geocode"));
+      const hood = window.__calls.find((c) => c.path.endsWith("/neighborhoods"));
+      chk(geo && geo.body.country_code === "CH", "géocodage : country_code = « CH »");
+      chk(hood && hood.body.country_code === "CH", "quartiers : country_code = « CH »");
+      const chip = a1.querySelector(".hood-chip");
+      if (chk(!!chip, "quartier proposé")) {
+        chip.click(); await wait(20);
+        [...a1.querySelectorAll(".voyageur-recap button")].pop().click(); await wait(40);
+        const co = window.__calls.find((c) => c.path.endsWith("/checkout"));
+        chk(co && co.body.country_code === "CH", "commande : country_code = « CH »");
+      }
+
+      // (2) Un seul pays ouvert → préchoisi.
+      step = "single";
+      window.__open = ["ES"];
+      const a2 = await render("a2", ["adresse"]);
+      chk(mainSelect(a2) && mainSelect(a2).value === "ES", "un seul pays ouvert : préchoisi (ES)");
+      window.__open = ["CH", "ES"];
+
+      // (3) Formulaire « Mon pays n'est pas dans la liste ».
+      step = "request";
+      window.__calls = [];
+      const a3 = await render("a3", ["adresse"]);
+      btn(a3, "Mon pays n'est pas dans la liste").click(); await wait(20);
+      const box = a3.querySelector(".voyageur-request");
+      const rsel = box.querySelector("select");
+      if (!chk(!!rsel && !box.querySelector("input[role=combobox]"), "demande : <select> natif aussi")) return done();
+      chk(rsel.options.length === 251 && rsel.options[0].value === "" && rsel.options[0].textContent === "Choisir un pays",
+        "demande : « Choisir un pays » + TOUS les pays (vu " + rsel.options.length + " options)");
+      chk(!!box.querySelector(`label[for="${rsel.id}"]`), "demande : libellé relié");
+      nativePick(rsel, "IE");
+      inputFor(box, "e-mail").value = "moi@example.com";
+      btn(box, "Me prévenir").click(); await wait(40);
+      const rq = window.__calls.find((c) => c.path.endsWith("/country-requests"));
+      chk(rq && rq.body.country_code === "IE" && rq.body.email === "moi@example.com",
+        "demande enregistrée : IE (vu " + JSON.stringify(rq && rq.body) + ")");
+      chk(vis(box.querySelector(".okbox")), "demande : message de confirmation");
+      // Pays déjà ouvert → choisi dans le tunnel (choose() appelé par voyageur.js).
+      const a3b = await render("a3", ["adresse"]);
+      btn(a3b, "Mon pays n'est pas dans la liste").click(); await wait(20);
+      const box2 = a3b.querySelector(".voyageur-request");
+      window.__calls = [];
+      nativePick(box2.querySelector("select"), "ES");
+      inputFor(box2, "e-mail").value = "moi@example.com";
+      btn(box2, "Me prévenir").click(); await wait(30);
+      chk(window.__calls.length === 0 && mainSelect(a3b).value === "ES",
+        "pays déjà ouvert : aucune demande, choisi dans le sélecteur du tunnel");
+
+      // (4) Interface identique dans les deux rendus.
+      step = "interface";
+      const mk = () => countryPicker({ lang: "fr", placeholder: "Choisir un pays", noMatch: "aucun", codes: ["CH", "ES"] });
+      for (const coarse of [true, false]) {
+        window.__coarse = coarse;
+        const p = mk();
+        const kind = coarse ? "natif" : "liste";
+        const host = document.createElement("div"); host.appendChild(p.node); document.body.appendChild(host);
+        let n = 0; host.addEventListener("change", () => n++);
+        chk(coarse ? p.input.tagName === "SELECT" : p.input.getAttribute("role") === "combobox",
+          kind + " : rendu attendu (" + p.input.tagName + ")");
+        chk(p.node.contains(p.input) && !!p.input.id, kind + " : `input` dans `node`, avec un id");
+        chk(JSON.stringify(p.codes) === '["ES","CH"]', kind + " : `codes` = ES, CH");
+        chk(p.code === "", kind + " : `code` vide au départ");
+        chk(p.choose("ch") === true && p.code === "CH" && n === 1, kind + " : choose(\"ch\") → code CH, un `change`");
+        chk(p.choose("ZZ") === false && p.code === "CH", kind + " : choose(code absent) → faux, choix intact");
+        host.remove();
+      }
+      window.__coarse = true;
+
+      // (5) Réglage d'essai.
+      step = "param";
+      window.__coarse = false; setUrl(BASE + "?picker=native");
+      chk(mk().input.tagName === "SELECT", "pointeur fin + ?picker=native → <select> natif");
+      window.__coarse = true; setUrl(BASE + "?picker=list");
+      chk(mk().input.getAttribute("role") === "combobox", "tactile + ?picker=list → liste maison");
+      window.__coarse = false; setUrl(BASE + "#/voyageur/adresse?lang=fr&picker=native");
+      chk(mk().input.tagName === "SELECT", "réglage dans la requête de l'ancre (#/voyageur/adresse?picker=native)");
+      setUrl(BASE);
+      chk(mk().input.getAttribute("role") === "combobox", "sans réglage, pointeur fin → liste maison");
+      window.__coarse = true;
+
+      // (6) Journal d'événements.
+      step = "journal-off";
+      await wait(50);
+      chk(!document.getElementById("evlog"), "sans journal=1 : aucun nœud de journal");
+      chk(journalListeners().length === 0, "sans journal=1 : aucun écouteur du journal sur document");
+      const loaded = () => performance.getEntriesByType("resource").some((e) => /\/eventlog\.js/.test(e.name));
+      chk(!loaded(), "sans journal=1 : le module du journal n'est pas chargé");
+
+      step = "journal-on";
+      setUrl(BASE + "?journal=1");
+      const a4 = await render("a4", ["adresse"]);
+      for (let k = 0; k < 40 && !document.getElementById("evlog"); k++) await wait(25);
+      const panel = document.getElementById("evlog");
+      if (!chk(!!panel, "avec journal=1 : journal affiché")) return done();
+      chk(loaded(), "avec journal=1 : module chargé (contrôle positif de la mesure ci-dessus)");
+      chk(JOURNAL_TYPES.every((t) => journalListeners().some((l) => l.type === t)),
+        "écouteurs du journal posés en capture passive sur document");
+      const pre = panel.querySelector("pre");
+      chk(/sélecteur=native/.test(pre.textContent), "en-tête : rendu du sélecteur annoncé");
+      const sel4 = mainSelect(a4);
+      sel4.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 10, clientY: 20 }));
+      sel4.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", clientX: 10, clientY: 20 }));
+      nativePick(sel4, "CH");
+      const email = inputFor(a4, "e-mail");
+      email.value = "secret@example.com";
+      email.dispatchEvent(new Event("change", { bubbles: true }));
+      await wait(10);
+      const txt = pre.textContent;
+      chk(/^\d\d:\d\d:\d\d\.\d{3} .*pointerdown\s+select#country-pick-\d+ .* touch \(10,20\)/m.test(txt),
+        "pointerdown journalisé : heure, cible (select#…), pointeur tactile, position");
+      chk(/pointerup/.test(txt), "pointerup journalisé");
+      chk(/change\s+select#country-pick-\d+ "value=CH Suisse \(CH\)"/.test(txt), "change journalisé avec la valeur choisie");
+      chk(/change\s+input\.? ?.*"email len=18"/.test(txt) || /"email len=18"/.test(txt), "saisie libre : longueur seule");
+      chk(!/secret@example\.com/.test(txt), "l'e-mail saisi n'apparaît JAMAIS dans le journal");
+      btn(panel, "Copier").click(); await wait(30);
+      chk(window.__clip && /change/.test(window.__clip) && /pointerdown/.test(window.__clip),
+        "« Copier » met le journal dans le presse-papiers");
+      chk(!/Copier\s+select|click\s+button.*Copier/.test(window.__clip), "les boutons du journal ne se journalisent pas");
+      btn(panel, "Vider").click(); await wait(10);
+      chk(pre.textContent === "", "« Vider » efface le journal");
+      setUrl(BASE);
+
+      done();
+    } catch (e) {
+      chk(false, "[" + step + "] " + ((e && e.message) || String(e)));
+      done();
+    }
+  })();
+</script>
+</body>
+</html>

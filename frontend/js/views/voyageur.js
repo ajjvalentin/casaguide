@@ -23,6 +23,7 @@ import { el, icon, mount, clear, toast, refreshIcons } from "../ui.js";
 import { navigate } from "../nav.js";
 import { redirect } from "../redirect.js";
 import { countryPicker } from "../components/countrypicker.js";
+import { urlFlag, pickerMode } from "../lib/touchmode.js";
 import { countryNamesList } from "../lib/countries.js";
 
 // ── i18n ─────────────────────────────────────────────────────────────────────
@@ -381,6 +382,15 @@ function startZoom(geo, precise) {
 // ── Dispatcher ────────────────────────────────────────────────────────────────
 export function renderVoyageur(root, seg, params) {
   resolveLang(params);
+  // V2-109b : journal d'événements à l'écran, SEULEMENT avec `journal=1` dans l'adresse —
+  // sans lui, le module n'est pas même chargé (aucun nœud, aucun écouteur).
+  if (urlFlag("journal") === "1") {
+    import("../lib/eventlog.js").then((m) => m.installEventLog({ header: [
+      navigator.userAgent,
+      "pointer:coarse=" + (window.matchMedia ? matchMedia("(pointer: coarse)").matches : "?") +
+        " maxTouchPoints=" + navigator.maxTouchPoints + " sélecteur=" + pickerMode(),
+    ] })).catch(() => { /* diagnostic : jamais bloquant */ });
+  }
   const step = seg[0] || "";
   if (step === "adresse") return renderAdresse(root);
   if (step === "merci") return renderMerci(root, seg[1]);
