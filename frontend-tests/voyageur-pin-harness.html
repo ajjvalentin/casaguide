@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Harnais headless V2-110 — « déplacer le repère au doigt, avec une loupe ».
+     Charge voyageur-pin-frame.html dans des iframes (téléphone 390×844 au tactile simulé,
+     ordinateur 1280×800 à la souris), agrège les verdicts dans #result. Gestes dans
+     l'ordre du TACTILE, cible = le repère. Hors frontend/. MODÈLE : seul l'essai d'André
+     sur un vrai iPhone fait foi (V2-109b). -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>voyageur-pin-harness</title>
+<style>body{margin:0} iframe{border:0;display:block}</style></head>
+<body>
+<pre id="result">PENDING</pre>
+<div id="frames"></div>
+<script>
+  const CASES = [
+    ["touch", 390, 844, "&touch=1"],
+    ["journal", 390, 844, "&touch=1&journal=1"],
+    ["mouse", 1280, 800, ""],
+    ["mouseloupe", 1280, 800, ""],
+  ];
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  (async () => {
+    const lines = []; let pass = true;
+    for (const [c, w, h, extra] of CASES) {
+      const f = document.createElement("iframe");
+      f.width = w; f.height = h;
+      f.src = `voyageur-pin-frame.html?c=${c}${extra}`;
+      document.getElementById("frames").appendChild(f);
+      let v = null;
+      for (let i = 0; i < 600 && !v; i++) { await wait(25); v = f.contentWindow && f.contentWindow.__verdict; }
+      if (!v) { pass = false; lines.push(`✗ [${c} ${w}×${h}] cadre muet (aucun verdict)`); }
+      else { if (!v.pass) pass = false; lines.push(...v.log); }
+      f.remove();
+    }
+    document.getElementById("result").textContent = (pass ? "PASS\n" : "FAIL\n") + lines.join("\n");
+  })();
+</script>
+</body>
+</html>

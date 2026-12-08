@@ -20,6 +20,7 @@
       invalidateSize() {}, remove() {},
     }),
     tileLayer: () => ({ addTo() { return this; } }),
+    divIcon: (o) => ({ options: o }),   // V2-110 : le repère est un L.divIcon
     marker: () => ({ on() { return this; }, setLatLng() { return this; },
                      getLatLng: () => ({ lat: 42.08, lng: 20.68 }), addTo() { return this; } }),
   };

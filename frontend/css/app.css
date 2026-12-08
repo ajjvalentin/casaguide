@@ -960,6 +960,32 @@ hr.soft{border:none;border-top:1px solid var(--line-soft);margin:16px 0}
 .voyageur-map.is-fullscreen .voyageur-map-fs-close { display: inline-flex; }
 .voyageur-map.is-fullscreen .voyageur-map-fsbar { display: flex; }
 html.voyageur-map-locked, html.voyageur-map-locked body { overflow: hidden; }
+/* V2-110 — repère au doigt. Icône NON-image (div + SVG, lib/maploupe.js) : aucun menu
+   d'image d'iOS, aucune sélection, aucun glisser-déposer ; `touch-action: none` coupe le
+   `pan-x pan-y` que Leaflet pose sur la carte quand `dragging` est coupé (V2-108) — sans
+   cela, le premier mouvement du doigt faisait défiler la page au lieu du repère. */
+.voyageur-pin { background: none; border: 0; touch-action: none;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+  -webkit-user-drag: none; -webkit-tap-highlight-color: transparent; cursor: grab; }
+.voyageur-pin svg { display: block; pointer-events: none; }
+.voyageur-pin:focus-visible { outline: 3px solid var(--sea, #0E5A73); outline-offset: -6px; border-radius: 10px; }
+.leaflet-dragging .voyageur-pin { cursor: grabbing; }
+/* Loupe : n'intercepte rien, ne sort pas du cadre (placée par loupePlacement). */
+.voyageur-loupe { position: absolute; left: 0; top: 0; z-index: 1002; width: 132px; height: 132px;
+  border-radius: 50%; overflow: hidden; pointer-events: none; background: #e9e5de;
+  border: 3px solid #fff; box-shadow: 0 3px 14px rgba(0,0,0,.38); box-sizing: border-box;
+  will-change: transform; }
+.voyageur-loupe[hidden] { display: none; }
+.voyageur-loupe-tiles { position: absolute; left: -3px; top: -3px; width: 132px; height: 132px; }
+.voyageur-loupe-tiles img { position: absolute; left: 0; top: 0; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; image-rendering: auto; }
+.voyageur-loupe-tiles img[hidden] { display: none; }
+.voyageur-loupe-cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px;
+  margin: -11px 0 0 -11px; }
+.voyageur-loupe-cross::before, .voyageur-loupe-cross::after { content: ""; position: absolute;
+  background: #D6342C; box-shadow: 0 0 0 1px rgba(255,255,255,.85); }
+.voyageur-loupe-cross::before { left: 10px; top: 0; width: 2px; height: 22px; }
+.voyageur-loupe-cross::after { left: 0; top: 10px; width: 22px; height: 2px; }
 .voyageur-recap { margin-top: 14px; }
 .voyageur-recap h2 { font-size: 18px; margin: 0 0 10px; }
 .voyageur-status { margin-top: 8px; }

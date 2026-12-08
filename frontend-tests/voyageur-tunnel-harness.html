@@ -28,6 +28,7 @@
     map: () => ({ setView() { return this; }, on(ev, cb) { if (ev === "click") mapClickCb = cb; return this; },
                   invalidateSize() {}, remove() {} }),
     tileLayer: () => ({ addTo() { return this; } }),
+    divIcon: (o) => ({ options: o }),   // V2-110 : le repère est un L.divIcon
     marker: () => ({ on() { return this; }, setLatLng() { return this; },
                      getLatLng: () => ({ lat: 35.66, lng: 139.70 }), addTo() { return this; } }),
   };

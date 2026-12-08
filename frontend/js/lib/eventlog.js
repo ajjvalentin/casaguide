@@ -8,10 +8,24 @@
    `blur`, `change`, avec la cible (balise, id, rôle, texte court). « Copier » met le
    journal dans le presse-papiers. Il n'enregistre RIEN (ni stockage, ni réseau) : tout
    vit dans cette page et disparaît avec elle. Le contenu d'un champ de saisie libre
-   (adresse, e-mail…) n'est jamais affiché : seulement sa longueur. */
+   (adresse, e-mail…) n'est jamais affiché : seulement sa longueur.
+
+   V2-110 — `watch(node, label)` observe un élément (la carte de placement) : en plus des
+   types ci-dessus, `pointermove`, `touchmove` (au plus un par 200 ms et par type),
+   `contextmenu`, `dragstart` ; chaque ligne porte l'étiquette rendue par `label(cible)`
+   (« repère », « carte »), et, pour `touchstart`/`touchmove`/`contextmenu`/`dragstart`,
+   si l'événement a été annulé (« annulé ») une fois tous les gestionnaires passés — c'est
+   ce qui dit si iOS a encore la main. `note(texte)` ajoute une ligne libre (événements
+   Leaflet). Les événements d'un élément observé ne sont pas notés deux fois. */
 
 const TYPES = ["pointerdown", "pointerup", "pointercancel", "touchstart", "touchend",
                "touchcancel", "click", "focus", "blur", "change"];
+const WATCH_TYPES = ["pointerdown", "pointermove", "pointerup", "pointercancel",
+                     "touchstart", "touchmove", "touchend", "touchcancel",
+                     "contextmenu", "dragstart", "click"];
+const THROTTLED = new Set(["pointermove", "touchmove"]);
+const CANCEL_INFO = new Set(["touchstart", "touchmove", "contextmenu", "dragstart"]);
+const MOVE_EVERY_MS = 200;
 const MAX_LINES = 400;
 const PANEL_ID = "evlog";
 
@@ -92,9 +106,10 @@ export function installEventLog({ header = [] } = {}) {
     if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
     if (!pre.hidden) render();
   };
+  const watched = [];                               // [{ node, label }]
+  const watchedBy = (t) => watched.find((w) => t && t.nodeType === 1 && w.node.contains(t));
 
-  const onEvent = (e) => {
-    if (panel.contains(e.target)) return;           // le journal ne se journalise pas
+  const line = (e, tag = "") => {
     const now = new Date();
     const t = performance.now();
     const delta = last ? "+" + Math.round(t - last) : "";
@@ -108,7 +123,12 @@ export function installEventLog({ header = [] } = {}) {
       extra = ` (${Math.round(e.clientX)},${Math.round(e.clientY)})${e.isTrusted ? "" : " synth"}`;
     else if ((e.type === "focus" || e.type === "blur") && e.relatedTarget)
       extra = " → " + describeTarget(e.relatedTarget);
-    add(`${stamp(now)} ${delta.padStart(6)} ${e.type.padEnd(13)} ${describeTarget(e.target)}${extra}`);
+    return `${stamp(now)} ${delta.padStart(6)} ${e.type.padEnd(13)} ${tag}${describeTarget(e.target)}${extra}`;
+  };
+  const onEvent = (e) => {
+    if (panel.contains(e.target)) return;           // le journal ne se journalise pas
+    if (WATCH_TYPES.includes(e.type) && watchedBy(e.target)) return;   // noté par `watch`
+    add(line(e));
   };
   // Phase de capture sur `document` : on voit l'événement AVANT tout gestionnaire de la
   // page (et `focus`/`blur`, qui ne remontent pas, sont vus en capture). Passifs : le
@@ -149,8 +169,45 @@ export function installEventLog({ header = [] } = {}) {
   document.body.style.paddingBottom = "40vh";      // la page reste lisible au-dessus
   header.forEach((h) => add("# " + h));
 
+  const note = (text) => {
+    const t = performance.now();
+    const delta = last ? "+" + Math.round(t - last) : "";
+    last = t;
+    add(`${stamp(new Date())} ${delta.padStart(6)} ${text}`);
+  };
+  const watch = (node, label = () => "") => {
+    const lastMove = {};
+    const onWatched = (e) => {
+      if (THROTTLED.has(e.type)) {
+        const t = performance.now();
+        if (lastMove[e.type] && t - lastMove[e.type] < MOVE_EVERY_MS) return;
+        lastMove[e.type] = t;
+      }
+      const s = line(e, "[" + (label(e.target) || "?") + "] ");
+      add(s);
+      // Annulé ou non : lu APRÈS tous les gestionnaires (la capture passe avant eux).
+      if (CANCEL_INFO.has(e.type)) {
+        setTimeout(() => {
+          const i = lines.lastIndexOf(s);
+          if (i >= 0) { lines[i] = s + (e.defaultPrevented ? " annulé" : " NON annulé") +
+                                       (e.cancelable === false ? " (non annulable)" : "");
+                        if (!pre.hidden) render(); }
+        }, 0);
+      }
+    };
+    const w = { node };
+    watched.push(w);
+    w.label = label;
+    for (const type of WATCH_TYPES) node.addEventListener(type, onWatched, { capture: true, passive: true });
+    return () => {
+      for (const type of WATCH_TYPES) node.removeEventListener(type, onWatched, { capture: true });
+      const i = watched.indexOf(w);
+      if (i >= 0) watched.splice(i, 1);
+    };
+  };
+
   const api = {
-    node: panel, lines,
+    node: panel, lines, note, watch,
     uninstall() {
       for (const type of TYPES) document.removeEventListener(type, onEvent, { capture: true });
       document.body.style.paddingBottom = pad;

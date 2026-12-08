@@ -65,6 +65,7 @@
       return m;
     },
     tileLayer: () => ({ addTo() { return this; } }),
+    divIcon: (o) => ({ options: o }),   // V2-110 : le repère est un L.divIcon
     marker(ll, o) {
       let p = { lat: ll[0], lng: ll[1] };
       const mk = { opts: o, on() { return mk; }, addTo() { return mk; },

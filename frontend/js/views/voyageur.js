@@ -25,6 +25,7 @@ import { redirect } from "../redirect.js";
 import { countryPicker } from "../components/countrypicker.js";
 import { urlFlag, pickerMode } from "../lib/touchmode.js";
 import { countryNamesList } from "../lib/countries.js";
+import { pinIcon, guardPin, createLoupe, LOUPE } from "../lib/maploupe.js";
 
 // ── i18n ─────────────────────────────────────────────────────────────────────
 const STRINGS = {
@@ -43,6 +44,7 @@ const STRINGS = {
     map_fs_open: "Plein écran",
     map_fs_close: "Quitter le plein écran",
     map_fs_validate: "Valider ce point",
+    map_pin: "Repère du logement (faites-le glisser)",
     map_touch_hint: "Un doigt fait défiler la page ; deux doigts déplacent la carte. Plus simple : « Plein écran ».",
     map_mismatch: "Emplacement incertain — vérifiez et déplacez le point sur le lieu voulu.",
     map_notfound: "Nous n'avons pas trouvé cette adresse — placez le point sur votre lieu de séjour.",
@@ -105,6 +107,7 @@ const STRINGS = {
     map_fs_open: "Full screen",
     map_fs_close: "Exit full screen",
     map_fs_validate: "Confirm this point",
+    map_pin: "Location pin (drag it)",
     map_touch_hint: "One finger scrolls the page; two fingers move the map. Easier: “Full screen”.",
     map_mismatch: "Location uncertain — check and move the point to the place you mean.",
     map_notfound: "We couldn't find this address — place the point on your holiday spot.",
@@ -167,6 +170,7 @@ const STRINGS = {
     map_fs_open: "Pantalla completa",
     map_fs_close: "Salir de pantalla completa",
     map_fs_validate: "Confirmar este punto",
+    map_pin: "Marcador del alojamiento (arrástrelo)",
     map_touch_hint: "Un dedo desplaza la página; dos dedos mueven el mapa. Más fácil: «Pantalla completa».",
     map_mismatch: "Ubicación incierta — comprueba y mueve el punto al lugar deseado.",
     map_notfound: "No hemos encontrado esta dirección — coloca el punto en tu lugar de estancia.",
@@ -266,6 +270,44 @@ function exitDoors() {
       icon("home", 14), " ", tr("exit_host")));
 }
 
+// Tuiles de la carte de placement — la loupe (V2-110) lit LA MÊME source.
+const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const TILE_MAX_ZOOM = 19;
+
+// Journal d'événements (V2-109b) : promesse du module `lib/eventlog.js`, posée par
+// `renderVoyageur` SEULEMENT avec `journal=1` ; null sinon (aucun écouteur ajouté).
+let journal = null;
+
+// V2-110 — sur l'étape de la carte, le journal note aussi les événements reçus par le
+// repère et la carte (pointer*, touch*, contextmenu, dragstart, click ; `move` au plus
+// un par 200 ms) et ceux de Leaflet (repère : dragstart, drag limité, dragend ; carte :
+// click). Rend la fonction qui retire tout.
+function wireMapJournal(log, container, map, marker, loupe) {
+  const off = log.watch(container, (t) => (t && t.closest && t.closest(".voyageur-pin") ? "repère" : "carte"));
+  const ll = (p) => (p ? `(${p.lat.toFixed(5)},${p.lng.toFixed(5)})` : "");
+  let lastDrag = 0;
+  const h = {
+    dragstart: () => log.note(`leaflet repère dragstart ${ll(marker.getLatLng())} zoom=${map.getZoom()}`),
+    drag: () => {
+      const t = performance.now();
+      if (t - lastDrag < 200) return;
+      lastDrag = t;
+      log.note(`leaflet repère drag ${ll(marker.getLatLng())}`);
+    },
+    dragend: () => log.note(`leaflet repère dragend ${ll(marker.getLatLng())}` +
+      (loupe ? ` loupe: ${loupe.stats.lastDragTiles} tuile(s) ce glissement, ${loupe.stats.created} au total` : "")),
+  };
+  const onMapClick = (e) => log.note(`leaflet carte click ${ll(e.latlng)}`);
+  for (const k in h) marker.on(k, h[k]);
+  map.on("click", onMapClick);
+  log.note("carte de placement montée (repère + carte observés)");
+  return () => {
+    off();
+    if (marker.off) for (const k in h) marker.off(k, h[k]);
+    if (map.off) map.off("click", onMapClick);
+  };
+}
+
 // ── Carte d'ajustement du point (Leaflet global sur le SPA) ──────────────────
 // Renvoie un getter () -> {lat, lon} ; `onSet(lat,lon)` notifié à chaque changement.
 // `zoom` (V2-68c) cadre le repère de départ : une rue se montre de près, un repère de
@@ -284,6 +326,12 @@ function exitDoors() {
 // page à faire défiler : `dragging` est réactivé. Chaque changement de taille du cadre
 // rappelle `invalidateSize()` (ResizeObserver) ; à l'entrée/sortie du plein écran, centre
 // et zoom sont relus avant et reposés après, sans animation.
+//
+// V2-110 — le repère se déplace au doigt (dans la page comme en plein écran) : icône
+// NON-image `L.divIcon` + SVG (l'<img> par défaut ouvrait le menu d'image d'iOS), zone de
+// prise 48 × 56 px, pointe = point envoyé, `touch-action: none` et annulation des
+// touchstart/touchmove/contextmenu/dragstart sur le repère ; pendant un glissement au
+// doigt, loupe (`lib/maploupe.js`) : mêmes tuiles, zoom + 2, au-dessus du doigt.
 function mountAdjustMap(container, { lat, lon, zoom, centerOnly }, onSet) {
   // Remontage sur le même cadre (choix d'un quartier) : on détruit l'instance précédente
   // — Leaflet refuse d'initialiser deux fois le même conteneur.
@@ -314,12 +362,37 @@ function mountAdjustMap(container, { lat, lon, zoom, centerOnly }, onSet) {
   refreshIcons();
   const map = window.L.map(canvas, { dragging: !coarse })
     .setView([la, lo], hasView ? (zoom || 16) : 5);
-  window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    { attribution: "© OpenStreetMap", maxZoom: 19 }).addTo(map);
-  const marker = window.L.marker([la, lo], { draggable: true }).addTo(map);
+  window.L.tileLayer(TILE_URL, { attribution: "© OpenStreetMap", maxZoom: TILE_MAX_ZOOM }).addTo(map);
+  // V2-110 : repère NON-image (div + SVG) — l'<img> par défaut ouvrait le menu d'image
+  // d'iOS à l'appui long ; garde-fous tactiles posés sur l'élément (lib/maploupe.js).
+  const marker = window.L.marker([la, lo], { draggable: true, icon: pinIcon(window.L) }).addTo(map);
+  // Les Leaflet simulés minimaux des harnais n'ont pas getElement : sans élément, pas de garde.
+  const pin = typeof marker.getElement === "function" ? marker.getElement() : null;
+  const lastPointer = pin ? guardPin(pin) : () => null;
+  if (pin) pin.setAttribute("aria-label", tr("map_pin"));
+  const loupe = pin && map.project ? createLoupe(container, map, { url: TILE_URL, maxZoom: TILE_MAX_ZOOM }) : null;
+  let loupeOn = false;
   const set = (a, o) => { la = a; lo = o; placed = true; if (onSet) onSet(la, lo); };
-  marker.on("dragend", () => { const p = marker.getLatLng(); set(p.lat, p.lng); });
+  marker.on("dragstart", () => {
+    // Loupe au doigt/stylet seulement (la souris ne cache rien) — réglage LOUPE.withMouse.
+    loupeOn = !!loupe && (lastPointer() !== "mouse" || LOUPE.withMouse);
+    if (loupeOn) loupe.show(marker.getLatLng());
+  });
+  marker.on("drag", () => { if (loupeOn) loupe.move(marker.getLatLng()); });
+  marker.on("dragend", () => {
+    if (loupe) loupe.hide();
+    loupeOn = false;
+    const p = marker.getLatLng(); set(p.lat, p.lng);
+  });
   map.on("click", (e) => { marker.setLatLng(e.latlng); set(e.latlng.lat, e.latlng.lng); });
+  // V2-110 : journal (?journal=1) — événements du repère et de la carte, Leaflet compris.
+  let offJournal = null, journalGone = false;
+  if (journal) {
+    journal.then((log) => {
+      if (journalGone || !log) return;
+      offJournal = wireMapJournal(log, container, map, marker, loupe);
+    }).catch(() => { /* diagnostic : jamais bloquant */ });
+  }
   setTimeout(() => map.invalidateSize(), 80);
   let ro = null;
   if (window.ResizeObserver) {
@@ -356,9 +429,13 @@ function mountAdjustMap(container, { lat, lon, zoom, centerOnly }, onSet) {
   fsClose.onclick = exitFull;
   fsValidate.onclick = exitFull;      // le point est déjà retenu : valider = revenir au parcours
   container.__adjust = {
+    loupe,                            // V2-110 : stats des tuiles lues par les harnais
     destroy() {
       exitFull();
       if (ro) ro.disconnect();
+      journalGone = true;
+      if (offJournal) offJournal();
+      if (loupe) loupe.destroy();
       map.remove();
       container.__adjust = null;
     },
@@ -385,11 +462,12 @@ export function renderVoyageur(root, seg, params) {
   // V2-109b : journal d'événements à l'écran, SEULEMENT avec `journal=1` dans l'adresse —
   // sans lui, le module n'est pas même chargé (aucun nœud, aucun écouteur).
   if (urlFlag("journal") === "1") {
-    import("../lib/eventlog.js").then((m) => m.installEventLog({ header: [
+    journal = journal || import("../lib/eventlog.js").then((m) => m.installEventLog({ header: [
       navigator.userAgent,
       "pointer:coarse=" + (window.matchMedia ? matchMedia("(pointer: coarse)").matches : "?") +
         " maxTouchPoints=" + navigator.maxTouchPoints + " sélecteur=" + pickerMode(),
-    ] })).catch(() => { /* diagnostic : jamais bloquant */ });
+    ] }));
+    journal.catch(() => { journal = null; /* diagnostic : jamais bloquant */ });
   }
   const step = seg[0] || "";
   if (step === "adresse") return renderAdresse(root);

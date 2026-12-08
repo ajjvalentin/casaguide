@@ -1706,6 +1706,39 @@ exposé, peer auth).
   réduite à sa longueur. Réglage d'essai du rendu : `/?picker=native` ou `/?picker=list`
   (requête de l'adresse ou de l'ancre, rien mémorisé). Demander à André le journal copié
   AVANT de théoriser sur un comportement iOS (V2-110 : repère au doigt).
+- **Repère au doigt et loupe (V2-110, `lib/maploupe.js`)** : sur iPhone (8/12), l'appui
+  sur le repère ouvrait le menu d'image d'iOS et le repère ne glissait pas. Causes lues
+  dans Leaflet 1.9.4 : (1) l'icône par défaut est une `<img>` — `leaflet.css` coupe la
+  sélection et `-webkit-user-drag`, PAS `-webkit-touch-callout` ; (2) dans la page, la
+  carte a `dragging: false` (V2-108) → Leaflet pose `touch-action: pan-x pan-y` sur le
+  conteneur, hérité par le repère : le premier mouvement fait défiler la page, le
+  `preventDefault` de `L.Draggable` (après 3 px) arrive trop tard. Règles : (a) un repère
+  déplaçable est un `L.divIcon` + SVG en ligne (`pinIcon`, boîte 48 × 56, pointe en
+  (24, 50) = `iconAnchor`), JAMAIS l'icône `<img>` par défaut ; (b) `.voyageur-pin` porte
+  `touch-action: none`, `-webkit-touch-callout: none`, `user-select`/`-webkit-user-drag:
+  none`, et `guardPin` annule `touchstart`/`touchmove` (non passifs), `dragstart`,
+  `selectstart`, `contextmenu` (sauf à la souris) ; le glissement reste celui de Leaflet ;
+  (c) loupe = PAS de seconde carte : `createLoupe` pose dans le cadre un encart de 132 px
+  (`pointer-events: none`, `aria-hidden`) qui affiche les tuiles de la MÊME source au zoom
+  carte + 2 plafonné à 19 (`loupeZoom`, au-delà mise à l'échelle ×2/×4), au plus 2 × 2
+  visibles (`loupeTiles`), créées à la demande et réutilisées, position mise à jour une
+  fois par image (rAF) ; placement pur `loupePlacement` (au-dessus du doigt ; près d'un
+  bord latéral décalée vers l'intérieur ; près du haut sur le côté ; jamais hors du cadre).
+  Mesure (vrai Leaflet, Chrome, glissement de 134 px au zoom 16) : 6 tuiles pour tout le
+  glissement. Loupe au doigt/stylet seulement ; `LOUPE.withMouse = true` l'active à la
+  souris. (d) Journal `?journal=1` : `eventlog.watch(nœud, étiquette)` observe la carte
+  (repère/carte, pointer*/touch*/contextmenu/dragstart/click, `move` ≤ 1 par 200 ms, et
+  « annulé » / « NON annulé (non annulable) » lu après tous les gestionnaires — dit si iOS
+  a gardé la main), `eventlog.note` les événements Leaflet (repère dragstart/drag/dragend,
+  carte click). **Piège de mesure** : l'émulation tactile de Chrome (CDP
+  `Input.dispatchTouchEvent`, vrai Leaflet) fait glisser AUSSI l'ancien repère `<img>` —
+  elle ne reproduit pas l'échec d'iOS ; elle prouve que la nouvelle version marche avec le
+  vrai Leaflet, pas qu'elle corrige l'iPhone. Autre piège : sous `--virtual-time-budget`,
+  `requestAnimationFrame` n'avance pas — le cadre `voyageur-pin-frame.html` le remplace
+  par une minuterie de 16 ms. Couvert par `frontend-tests/maploupe.test.mjs` (pur) et
+  `voyageur-pin.test.mjs` (harnais 390×844 tactile + 1280×800 souris, Leaflet simulé à
+  état : Mercator, `<img>` sans icône, glissement façon `L.Draggable`, double init
+  refusée) ; les stubs Leaflet des autres harnais du parcours ont `divIcon`.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

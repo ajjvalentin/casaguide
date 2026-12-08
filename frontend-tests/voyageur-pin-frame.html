@@ -1,0 +1,485 @@
+<!doctype html>
+<!-- Cadre du harnais V2-110 (« déplacer le repère au doigt, avec une loupe »), chargé dans
+     une iframe par voyageur-pin-harness.html. Rend le VRAI /frontend/js/views/voyageur.js
+     (page de reprise : même carte que le parcours) avec la VRAIE app.css, fetch simulé et un
+     Leaflet stubé À ÉTAT, fidèle à 1.9.4 là où V2-110 en dépend :
+       - projection sphérique de Mercator (project / latLngToContainerPoint), tuiles 256 px ;
+       - L.marker SANS icône → <img> (l'icône par défaut de Leaflet) ; avec L.divIcon → <div>
+         portant className + html, margin = −iconAnchor (comme Icon._setIconStyles) ;
+       - glissement du repère comme L.Draggable : `touchstart`/`mousedown` sur l'icône,
+         `touchmove`/`mousemove` puis `touchend`/`mouseup` sur document, tolérance de 3 px,
+         preventDefault du move, événements dragstart / drag / dragend ;
+       - refus d'initialiser deux fois un conteneur, getElement() indéfini avant addTo.
+     Les gestes suivent l'ordre du TACTILE (pointerdown → touchstart → pointermove →
+     touchmove … → pointerup → touchend), cible = le repère, comme sur iOS.
+     Paramètres : ?c=touch|mouse|mouseloupe|journal|nojournal &touch=1 &journal=1.
+     Verdict : window.__verdict = { pass, log[] }. MODÈLE, pas un iPhone. -->
+<html lang="fr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>voyageur-pin-frame</title>
+<link rel="stylesheet" href="/frontend/css/app.css">
+<script type="importmap">
+{"imports": {"/frontend/js/redirect.js": "data:text/javascript,export function redirect(u){window.__redirected=u}"}}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<script>
+  // Chrome headless sous --virtual-time-budget ne fait pas avancer requestAnimationFrame
+  // (le temps virtuel file, aucune image n'est peinte) : la loupe met à jour sa position
+  // une fois par image → ici une image = 16 ms de minuterie.
+  window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+  const qs = new URLSearchParams(location.search);
+  window.__touch = qs.get("touch") === "1";
+  if (window.__touch) {
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = (q) => (/pointer:\s*coarse/.test(q)
+      ? { matches: true, media: q, addListener() {}, removeListener() {},
+          addEventListener() {}, removeEventListener() {} }
+      : real(q));
+  }
+  // ── Leaflet stubé À ÉTAT ─────────────────────────────────────────────────────
+  const R2D = 180 / Math.PI, D2R = Math.PI / 180;
+  const project = (ll, z) => {
+    const s = 256 * Math.pow(2, z), lat = Math.max(-85.0511, Math.min(85.0511, ll.lat));
+    const y = Math.log(Math.tan(Math.PI / 4 + lat * D2R / 2));
+    return { x: (ll.lng + 180) / 360 * s, y: (1 - y / Math.PI) / 2 * s };
+  };
+  const unproject = (p, z) => {
+    const s = 256 * Math.pow(2, z);
+    return { lat: (2 * Math.atan(Math.exp(Math.PI * (1 - 2 * p.y / s))) - Math.PI / 2) * R2D,
+             lng: p.x / s * 360 - 180 };
+  };
+  const toLL = (x) => (Array.isArray(x) ? { lat: x[0], lng: x[1] } : { lat: x.lat, lng: x.lng });
+  const mkEvented = (o) => {
+    const h = {};
+    o.on = (ev, cb) => { (h[ev] = h[ev] || []).push(cb); return o; };
+    o.off = (ev, cb) => { h[ev] = (h[ev] || []).filter((f) => f !== cb); return o; };
+    o.fire = (ev, e = {}) => { (h[ev] || []).slice().forEach((cb) => cb(e)); return o; };
+    o.listens = (ev) => (h[ev] || []).length;
+    return o;
+  };
+  window.__maps = [];
+  window.L = {
+    map(container, opts) {
+      if (container._leaflet_id) throw new Error("Map container is already initialized.");
+      container._leaflet_id = window.__maps.length + 1;
+      container.classList.add("leaflet-container");
+      const pane = document.createElement("div");
+      pane.className = "leaflet-marker-pane";
+      pane.style.cssText = "position:absolute;left:0;top:0;z-index:600";
+      container.appendChild(pane);
+      let center = { lat: 0, lng: 0 }, zoom = 0, dragOn = !(opts && opts.dragging === false);
+      const layers = [];
+      const m = mkEvented({
+        opts, container, pane, removed: false, invalidations: 0,
+        dragging: { enable() { dragOn = true; }, disable() { dragOn = false; }, enabled: () => dragOn },
+        setView(c, z) { center = toLL(c); if (z != null) zoom = z; layers.forEach((l) => l.update && l.update()); return m; },
+        getCenter: () => ({ ...center }), getZoom: () => zoom,
+        project: (ll, z) => project(toLL(ll), z == null ? zoom : z),
+        latLngToContainerPoint(ll) {
+          const p = project(toLL(ll), zoom), c = project(center, zoom);
+          return { x: p.x - c.x + container.clientWidth / 2, y: p.y - c.y + container.clientHeight / 2 };
+        },
+        containerPointToLatLng(pt) {
+          const c = project(center, zoom);
+          return unproject({ x: pt.x + c.x - container.clientWidth / 2, y: pt.y + c.y - container.clientHeight / 2 }, zoom);
+        },
+        invalidateSize() { m.invalidations++; layers.forEach((l) => l.update && l.update()); return m; },
+        remove() { m.removed = true; delete container._leaflet_id; },
+        _add(l) { layers.push(l); },
+      });
+      window.__maps.push(m);
+      return m;
+    },
+    tileLayer: () => ({ addTo() { return this; } }),
+    divIcon: (o) => ({ kind: "div", options: o }),
+    marker(ll, o = {}) {
+      let p = toLL(ll), el, map = null;
+      const mk = mkEvented({ opts: o });
+      mk.getLatLng = () => ({ ...p });
+      mk.setLatLng = (x) => { p = toLL(x); mk.update(); return mk; };
+      mk.getElement = () => el;              // undefined avant addTo, comme le vrai
+      mk.update = () => {
+        if (!el || !map) return;
+        const pt = map.latLngToContainerPoint(p);
+        el.style.transform = `translate3d(${pt.x}px, ${pt.y}px, 0)`;
+      };
+      mk.addTo = (mp) => {
+        map = mp;
+        const icon = o.icon;
+        if (icon && icon.kind === "div") {
+          el = document.createElement("div");
+          el.innerHTML = icon.options.html || "";
+          const [w, h] = icon.options.iconSize, [ax, ay] = icon.options.iconAnchor;
+          el.style.width = w + "px"; el.style.height = h + "px";
+          el.style.marginLeft = -ax + "px"; el.style.marginTop = -ay + "px";
+          el.className = "leaflet-marker-icon " + (icon.options.className || "leaflet-div-icon");
+        } else {
+          // Icône par défaut de Leaflet 1.9.4 : une IMAGE 25 × 41, ancre (12, 41).
+          el = document.createElement("img");
+          el.src = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+          el.style.width = "25px"; el.style.height = "41px";
+          el.style.marginLeft = "-12px"; el.style.marginTop = "-41px";
+          el.className = "leaflet-marker-icon";
+        }
+        el.style.position = "absolute"; el.style.left = "0"; el.style.top = "0";
+        el.tabIndex = 0; el.setAttribute("role", "button");
+        el.classList.add("leaflet-interactive");
+        if (o.draggable) { el.classList.add("leaflet-marker-draggable"); drag(el); }
+        map.pane.appendChild(el);
+        map._add(mk);
+        mk.update();
+        window.__marker = mk;
+        return mk;
+      };
+      // L.Draggable 1.9.4, réduit à ce que fait un repère.
+      function drag(icon) {
+        let start = null, startPt = null, moved = false;
+        const down = (e) => {
+          if (e.touches && e.touches.length !== 1) return;
+          const f = e.touches ? e.touches[0] : e;
+          start = { x: f.clientX, y: f.clientY };
+          startPt = map.latLngToContainerPoint(p);
+          moved = false;
+          const mouse = e.type === "mousedown";
+          const mv = mouse ? "mousemove" : "touchmove", up = mouse ? "mouseup" : "touchend";
+          const onMove = (ev) => {
+            const g = ev.touches && ev.touches.length === 1 ? ev.touches[0] : ev;
+            const dx = g.clientX - start.x, dy = g.clientY - start.y;
+            if (Math.abs(dx) + Math.abs(dy) < 3) return;
+            if (ev.cancelable) ev.preventDefault();
+            if (!moved) { moved = true; mk.fire("dragstart"); }
+            p = map.containerPointToLatLng({ x: startPt.x + dx, y: startPt.y + dy });
+            mk.update();
+            mk.fire("drag");
+          };
+          const onUp = () => {
+            document.removeEventListener(mv, onMove);
+            document.removeEventListener(up, onUp);
+            if (!mouse) document.removeEventListener("touchcancel", onUp);
+            if (moved) mk.fire("dragend");
+          };
+          document.addEventListener(mv, onMove, { passive: false });
+          document.addEventListener(up, onUp);
+          if (!mouse) document.addEventListener("touchcancel", onUp);
+        };
+        icon.addEventListener("touchstart", down, { passive: false });
+        icon.addEventListener("mousedown", down);
+      }
+      return mk;
+    },
+  };
+  window.__retry = null;
+  window.__tileReqs = [];
+  window.__realFetch = window.fetch.bind(window);
+  window.fetch = async (path, opts) => {
+    const p = String(path);
+    const json = (b) => new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } });
+    if (p.includes("/retry")) { window.__retry = JSON.parse((opts && opts.body) || "{}"); return json({ ok: true }); }
+    if (p.includes("/api/guest-guides/orders/"))
+      return json({ status: "failed", failure_kind: "address", map_start: { lat: 37.9262, lon: -0.7233, zoom: 16 } });
+    return json({});
+  };
+</script>
+<script type="module">
+  import { renderVoyageur } from "/frontend/js/views/voyageur.js";
+  import { LOUPE } from "/frontend/js/lib/maploupe.js";
+  const app = document.getElementById("app");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const frames = (n = 2) => new Promise((r) => { const f = () => (--n <= 0 ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+  const c = qs.get("c") || "touch";
+  const tag = `[${c} ${innerWidth}×${innerHeight}${window.__touch ? " tactile" : ""}]`;
+  const log = []; let pass = true;
+  const chk = (ok, m) => { log.push((ok ? "✓ " : "✗ ") + tag + " " + m); if (!ok) pass = false; return ok; };
+  const note = (m) => log.push("· " + tag + " " + m);
+  const done = () => { window.__verdict = { pass, log }; };
+  const near = (a, b, eps) => Math.abs(a - b) <= eps;
+
+  // ── Gestes ────────────────────────────────────────────────────────────────────
+  let tid = 1;
+  const touchAt = (el, x, y) => new Touch({ identifier: tid, target: el, clientX: x, clientY: y, pageX: x, pageY: y + scrollY });
+  const fireTouch = (el, type, x, y) => {
+    const t = touchAt(el, x, y);
+    const live = type === "touchend" || type === "touchcancel" ? [] : [t];
+    const e = new TouchEvent(type, { bubbles: true, cancelable: type !== "touchcancel", composed: true,
+                                     touches: live, targetTouches: live, changedTouches: [t] });
+    el.dispatchEvent(e);
+    return e;
+  };
+  const firePointer = (el, type, x, y, kind) => {
+    const e = new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: kind, pointerId: kind === "mouse" ? 1 : 7,
+                                       isPrimary: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1 });
+    el.dispatchEvent(e);
+    return e;
+  };
+  const fireMouse = (el, type, x, y) => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "mouseup" ? 0 : 1 });
+    el.dispatchEvent(e);
+    return e;
+  };
+  const pinEl = () => app.querySelector(".leaflet-marker-icon");
+  const grab = () => { const r = pinEl().getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.35 }; };
+  // Glissement AU DOIGT, ordre iOS ; rend les événements touchmove (annulés ?).
+  async function touchDrag(dx, dy, { steps = 12, hold = 0, before } = {}) {
+    const el = pinEl(), g = grab();
+    firePointer(el, "pointerdown", g.x, g.y, "touch");
+    const ts = fireTouch(el, "touchstart", g.x, g.y);
+    if (hold) await wait(hold);
+    const moves = [];
+    for (let i = 1; i <= steps; i++) {
+      const x = g.x + dx * i / steps, y = g.y + dy * i / steps;
+      firePointer(el, "pointermove", x, y, "touch");
+      moves.push(fireTouch(el, "touchmove", x, y));
+      if (i === Math.ceil(steps / 2) && before) { await frames(); await before(); }
+    }
+    await frames();
+    const mid = snapshot();
+    firePointer(el, "pointerup", g.x + dx, g.y + dy, "touch");
+    fireTouch(el, "touchend", g.x + dx, g.y + dy);
+    await frames();
+    return { ts, moves, mid };
+  }
+  async function mouseDrag(dx, dy) {
+    const el = pinEl(), g = grab();
+    firePointer(el, "pointerdown", g.x, g.y, "mouse");
+    fireMouse(el, "mousedown", g.x, g.y);
+    let seen = false;
+    for (let i = 1; i <= 10; i++) {
+      firePointer(el, "pointermove", g.x + dx * i / 10, g.y + dy * i / 10, "mouse");
+      fireMouse(document, "mousemove", g.x + dx * i / 10, g.y + dy * i / 10);
+      await frames(1);
+      if (!loupeNode().hidden) seen = true;
+    }
+    firePointer(el, "pointerup", g.x + dx, g.y + dy, "mouse");
+    fireMouse(document, "mouseup", g.x + dx, g.y + dy);
+    await frames();
+    return { seen };
+  }
+  const loupeNode = () => app.querySelector(".voyageur-loupe");
+  const map = () => window.__maps[window.__maps.length - 1];
+  const tipClient = () => {   // pointe dessinée (bas du tracé SVG), coordonnées écran
+    const r = pinEl().querySelector("path").getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.bottom };
+  };
+  const canvasRect = () => app.querySelector(".voyageur-map-canvas").getBoundingClientRect();
+  // Ce que montre la loupe en son centre exact : point monde (zoom de la loupe) lu dans
+  // une tuile visible, à comparer à la projection de la pointe du repère.
+  function snapshot() {
+    const l = loupeNode();
+    if (!l || l.hidden) return { visible: false };
+    const r = l.getBoundingClientRect(), fr = app.querySelector(".voyageur-map").getBoundingClientRect();
+    const z = Number(l.dataset.zoom), s = Number(l.dataset.scale);
+    const imgs = [...l.querySelectorAll("img")].filter((i) => !i.hidden);
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let world = null;
+    for (const i of imgs) {
+      const ir = i.getBoundingClientRect();
+      if (cx >= ir.left && cx < ir.right && cy >= ir.top && cy < ir.bottom) {
+        const mm = i.src.match(/\/(\d+)\/(\d+)\/(\d+)\.png$/), tx = Number(mm[2]), ty = Number(mm[3]);
+        world = { x: tx * 256 + (cx - ir.left) / s, y: ty * 256 + (cy - ir.top) / s };
+      }
+    }
+    const want = map().project(window.__marker.getLatLng(), z);
+    const t = tipClient();
+    return { visible: true, side: l.dataset.side, z, s, rect: r, frame: fr, imgs: imgs.length, world, want, tip: t,
+             inside: r.left >= fr.left - 0.5 && r.top >= fr.top - 0.5 && r.right <= fr.right + 0.5 && r.bottom <= fr.bottom + 0.5,
+             coversTip: t.x >= r.left && t.x <= r.right && t.y >= r.top && t.y <= r.bottom,
+             pe: getComputedStyle(l).pointerEvents, aria: l.getAttribute("aria-hidden"),
+             hit: document.elementFromPoint(cx, cy) };
+  }
+  const centered = (sn) => !!sn.world && near(sn.world.x, sn.want.x, 1) && near(sn.world.y, sn.want.y, 1);
+
+  (async () => {
+    try {
+      // Le stub refuse ce que le vrai refuse.
+      { const d = document.createElement("div"); document.body.appendChild(d);
+        window.L.map(d, {}); let err = null; try { window.L.map(d, {}); } catch (e) { err = e; }
+        chk(!!err && /already initialized/.test(err.message), "Leaflet simulé : double initialisation d'un conteneur refusée (comme le vrai)");
+        window.__maps.pop(); d.remove(); }
+
+      renderVoyageur(app, ["reprise", "tokR"], new URLSearchParams("lang=fr"));
+      await wait(300);
+      const frame = app.querySelector(".voyageur-map");
+      if (!chk(!!frame && !!pinEl(), "carte et repère montés")) return done();
+      window.scrollTo(0, frame.getBoundingClientRect().top + scrollY - 20);
+      await wait(30);
+      const pin = pinEl();
+      const L0 = window.__marker.getLatLng();
+
+      if (c === "touch") {
+        // ── Le repère n'est pas une image ───────────────────────────────────────
+        chk(pin.tagName === "DIV" && !pin.querySelector("img") && !!pin.querySelector("svg"),
+            `le repère est un <div> + SVG, aucune <img> (${pin.tagName})`);
+        const pr = pin.getBoundingClientRect();
+        chk(pr.width >= 44 && pr.height >= 44, `zone de prise ≥ 44 × 44 px (${pr.width} × ${pr.height})`);
+        const cs = getComputedStyle(pin);
+        chk(cs.touchAction === "none", `touch-action: none sur le repère (${cs.touchAction})`);
+        chk(cs.userSelect === "none" || cs.webkitUserSelect === "none", "repère non sélectionnable");
+        // Chrome ignore -webkit-touch-callout (propriété d'iOS) : on lit la VRAIE app.css.
+        const css = await (await window.__realFetch("/frontend/css/app.css")).text();
+        const block = (css.match(/\.voyageur-pin \{[^}]*\}/) || [""])[0];
+        chk(/-webkit-touch-callout:\s*none/.test(block) && /touch-action:\s*none/.test(block) && /-webkit-user-drag:\s*none/.test(block),
+            "app.css : .voyageur-pin coupe le menu d'iOS (-webkit-touch-callout: none), le glisser et le défilement");
+        chk(pin.getAttribute("aria-label") === "Repère du logement (faites-le glisser)", "repère nommé pour les lecteurs d'écran");
+        const t0 = tipClient(), p0 = window.__marker && map().latLngToContainerPoint(L0), cr = canvasRect();
+        chk(near(t0.x, cr.left + p0.x, 1) && near(t0.y, cr.top + p0.y, 1),
+            `la pointe dessinée est le point du repère (écart ${(t0.x - cr.left - p0.x).toFixed(1)}, ${(t0.y - cr.top - p0.y).toFixed(1)} px)`);
+        chk(loupeNode() && loupeNode().hidden, "loupe absente au repos");
+        chk(loupeNode().getAttribute("aria-hidden") === "true", "loupe aria-hidden");
+
+        // ── Appui long immobile ─────────────────────────────────────────────────
+        const g = grab();
+        firePointer(pin, "pointerdown", g.x, g.y, "touch");
+        const ts = fireTouch(pin, "touchstart", g.x, g.y);
+        chk(ts.defaultPrevented, "appui : touchstart annulé (ni défilement, ni loupe système, ni menu)");
+        await wait(650);
+        const cm = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: g.x, clientY: g.y });
+        pin.dispatchEvent(cm);
+        chk(cm.defaultPrevented, "appui long : contextmenu annulé");
+        const ds = new DragEvent("dragstart", { bubbles: true, cancelable: true });
+        pin.dispatchEvent(ds);
+        chk(ds.defaultPrevented, "appui long : dragstart (glisser d'image) annulé");
+        const ss = new Event("selectstart", { bubbles: true, cancelable: true });
+        pin.dispatchEvent(ss);
+        chk(ss.defaultPrevented && String(getSelection()) === "", "appui long : aucune sélection");
+        chk(loupeNode().hidden, "appui long sans bouger : pas de loupe");
+        firePointer(pin, "pointerup", g.x, g.y, "touch");
+        fireTouch(pin, "touchend", g.x, g.y);
+        chk(near(window.__marker.getLatLng().lat, L0.lat, 1e-12), "appui long sans bouger : repère immobile");
+
+        // ── Glissement au doigt ─────────────────────────────────────────────────
+        const sy = scrollY;
+        const d1 = await touchDrag(60, -40, { hold: 500 });
+        chk(d1.ts.defaultPrevented && d1.moves.every((e) => e.defaultPrevented), "glissement : chaque touchmove est annulé (la page ne défile pas)");
+        chk(scrollY === sy, "glissement : la page n'a pas défilé");
+        const m = d1.mid;
+        chk(m.visible, "loupe visible pendant le glissement");
+        chk(m.z === map().getZoom() + 2 && m.s === 1, `loupe : zoom de la carte + 2 (${m.z} pour ${map().getZoom()})`);
+        chk(centered(m), `loupe centrée sur la pointe du repère (écart ${m.world ? (m.world.x - m.want.x).toFixed(2) + ", " + (m.world.y - m.want.y).toFixed(2) : "?"} px monde)`);
+        chk(m.side === "above" && m.rect.bottom <= m.tip.y - 40, `loupe au-dessus du doigt (${m.side}, bas ${Math.round(m.rect.bottom)} / pointe ${Math.round(m.tip.y)})`);
+        chk(m.inside, "loupe dans la carte");
+        chk(m.imgs >= 1 && m.imgs <= 4, `au plus 4 tuiles visibles (${m.imgs})`);
+        chk(m.pe === "none" && m.aria === "true" && !loupeNode().contains(m.hit), "loupe : pointer-events none (le toucher passe dessous), aria-hidden");
+        chk(loupeNode().hidden, "loupe disparue au lâcher");
+        const L1 = window.__marker.getLatLng();
+        const p1 = map().latLngToContainerPoint(L1), pStart = map().latLngToContainerPoint(L0);
+        chk(near(p1.x - pStart.x, 60, 0.5) && near(p1.y - pStart.y, -40, 0.5),
+            `le repère a suivi le doigt (${(p1.x - pStart.x).toFixed(1)}, ${(p1.y - pStart.y).toFixed(1)})`);
+        const st1 = frame.__adjust.loupe.stats;
+        note(`tuiles lues par la loupe pour ce glissement (60 × 40 px au zoom 16 → 18) : ${st1.lastDragTiles}`);
+        chk(st1.lastDragTiles <= 9, `tuiles de la loupe bornées (${st1.lastDragTiles} ≤ 9)`);
+
+        // ── La loupe suit : deux instants du même glissement ────────────────────
+        let a = null;
+        const d2 = await touchDrag(-80, 30, { steps: 16, before: async () => { a = snapshot(); } });
+        chk(a.visible && d2.mid.visible && centered(a) && centered(d2.mid)
+            && (a.rect.left !== d2.mid.rect.left || a.rect.top !== d2.mid.rect.top),
+            "la loupe se déplace avec le repère et reste centrée sur sa pointe");
+
+        // ── Bascule près des bords ──────────────────────────────────────────────
+        const fr = frame.getBoundingClientRect();
+        const toward = async (tx, ty, label) => {
+          const t = tipClient();
+          const d = await touchDrag(tx - t.x, ty - t.y, { steps: 10 });
+          const s = d.mid;
+          chk(s.visible && s.inside && !s.coversTip && centered(s), `${label} : loupe ${s.side}, dans la carte, ne couvre pas la pointe, centrée`);
+          return s;
+        };
+        const top = await toward(fr.left + fr.width * 0.3, fr.top + 40, "bord haut");
+        chk(top.side === "right" || top.side === "left", `bord haut : la loupe bascule sur le côté (${top.side})`);
+        const left = await toward(fr.left + 20, fr.top + fr.height * 0.7, "bord gauche");
+        chk(left.side === "above-right" && left.rect.left > left.tip.x, `bord gauche : la loupe passe à droite du doigt (${left.side})`);
+        const right = await toward(fr.right - 20, fr.top + fr.height * 0.7, "bord droit");
+        chk(right.side === "above-left" && right.rect.right < right.tip.x, `bord droit : la loupe passe à gauche du doigt (${right.side})`);
+
+        // ── Zoom maximal : mise à l'échelle ─────────────────────────────────────
+        map().setView(window.__marker.getLatLng(), 18);
+        let z18 = (await touchDrag(30, 10)).mid;
+        chk(z18.z === 19 && z18.s === 2 && centered(z18), `zoom 18 : tuiles 19 agrandies ×2 (${z18.z}, ×${z18.s})`);
+        map().setView(window.__marker.getLatLng(), 19);
+        let z19 = (await touchDrag(-30, 10)).mid;
+        chk(z19.z === 19 && z19.s === 4 && centered(z19) && z19.imgs <= 4, `zoom 19 (max) : tuiles 19 agrandies ×4 (${z19.z}, ×${z19.s}, ${z19.imgs} tuiles)`);
+        map().setView(window.__marker.getLatLng(), 16);
+
+        // ── Plein écran : même chose ────────────────────────────────────────────
+        frame.querySelector(".voyageur-map-fs").click();
+        await wait(40);
+        const fsd = await touchDrag(-50, 50);
+        chk(frame.classList.contains("is-fullscreen") && fsd.mid.visible && fsd.mid.inside && centered(fsd.mid),
+            "plein écran : le repère glisse, loupe centrée dans la carte");
+        frame.querySelector(".voyageur-map-fs-ok").click();
+        await wait(40);
+
+        // ── Toucher bref sur la carte : inchangé ────────────────────────────────
+        const Lt = { lat: 37.9301, lng: -0.7255 };
+        map().fire("click", { latlng: Lt });
+        chk(near(window.__marker.getLatLng().lat, Lt.lat, 1e-12), "toucher bref sur la carte : le repère s'y pose (inchangé)");
+        // Puis un dernier glissement : le point envoyé est celui du lâcher.
+        await touchDrag(25, 25);
+        const Lend = window.__marker.getLatLng();
+        [...app.querySelectorAll("button")].find((b) => b.textContent === "Relancer la génération").click();
+        await wait(80);
+        const b = window.__retry || {};
+        chk(near(b.lat, Lend.lat, 1e-12) && near(b.lon, Lend.lng, 1e-12) && Object.keys(b).length === 2,
+            "le point envoyé est celui du lâcher (lat, lon seuls)");
+        chk(!document.getElementById("evlog"), "sans ?journal=1 : aucun journal");
+      }
+
+      if (c === "mouse" || c === "mouseloupe") {
+        if (c === "mouseloupe") LOUPE.withMouse = true;
+        const sm = await mouseDrag(70, 30);
+        const p1 = map().latLngToContainerPoint(window.__marker.getLatLng()), p0 = map().latLngToContainerPoint(L0);
+        chk(near(p1.x - p0.x, 70, 0.5) && near(p1.y - p0.y, 30, 0.5), "souris : le repère glisse (inchangé)");
+        if (c === "mouse") {
+          chk(!sm.seen, "souris : pas de loupe (réglage par défaut)");
+          const cm = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+          pin.dispatchEvent(cm);
+          chk(!cm.defaultPrevented, "souris : clic droit sur le repère inchangé");
+        } else {
+          chk(sm.seen, "LOUPE.withMouse = true : loupe aussi à la souris");
+        }
+        chk(loupeNode().hidden, "loupe cachée au lâcher");
+      }
+
+      if (c === "journal") {
+        let ev = null;
+        for (let i = 0; i < 40 && !(ev = document.getElementById("evlog")); i++) await wait(25);
+        if (!chk(!!ev, "?journal=1 : journal affiché")) return done();
+        await wait(50);
+        const api = ev.__evlog;
+        const g = grab();
+        firePointer(pin, "pointerdown", g.x, g.y, "touch");
+        fireTouch(pin, "touchstart", g.x, g.y);
+        pin.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        for (let i = 1; i <= 20; i++) {            // 20 mouvements en < 200 ms
+          firePointer(pin, "pointermove", g.x + i * 3, g.y, "touch");
+          fireTouch(pin, "touchmove", g.x + i * 3, g.y);
+        }
+        firePointer(pin, "pointerup", g.x + 60, g.y, "touch");
+        fireTouch(pin, "touchend", g.x + 60, g.y);
+        map().fire("click", { latlng: { lat: 37.93, lng: -0.72 } });
+        await wait(60);
+        const text = api.lines.join("\n");
+        const count = (re) => api.lines.filter((l) => re.test(l)).length;
+        chk(/touchstart\s+\[repère\].* annulé/.test(text), "journal : touchstart du repère, annulé");
+        chk(/contextmenu\s+\[repère\].* annulé/.test(text), "journal : contextmenu du repère, annulé");
+        chk(/pointerdown\s+\[repère\]/.test(text) && /pointerup\s+\[repère\]/.test(text) && /touchend\s+\[repère\]/.test(text),
+            "journal : pointerdown / pointerup / touchend du repère");
+        chk(count(/touchmove\s+\[repère\]/) >= 1 && count(/touchmove\s+\[repère\]/) <= 2
+            && count(/pointermove\s+\[repère\]/) <= 2, `journal : mouvements limités (${count(/touchmove/)} touchmove, ${count(/pointermove/)} pointermove pour 20)`);
+        chk(/leaflet repère dragstart/.test(text) && /leaflet repère dragend/.test(text) && count(/leaflet repère drag \(/) <= 2,
+            "journal : dragstart / drag (limité) / dragend de Leaflet");
+        chk(/leaflet carte click \(37\.93000,-0\.72000\)/.test(text), "journal : click de la carte (Leaflet)");
+        chk(count(/pointerdown/) === 1, "journal : un événement du repère n'est pas noté deux fois");
+        note("extrait : " + api.lines.filter((l) => /repère|carte/.test(l)).slice(0, 4).join(" ⏎ "));
+      }
+    } catch (e) {
+      chk(false, "exception : " + ((e && e.stack) || e));
+    }
+    done();
+  })();
+</script>
+</body>
+</html>
