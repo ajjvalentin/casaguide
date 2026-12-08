@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Harnais headless V2-108 — « placer le repère sur une carte assez grande ».
+     Charge voyageur-bigmap-frame.html dans des iframes aux tailles d'écran visées
+     (Chrome headless sur macOS ne descend pas sous 500 px de fenêtre : la largeur de
+     téléphone se mesure dans une iframe), pour le parcours (étape « Situer sur la
+     carte ») et la page de reprise, à la souris et au tactile simulé. Chaque cadre rend
+     son verdict ; celui-ci les agrège dans #result. Hors frontend/. -->
+<html lang="fr">
+<head><meta charset="utf-8"><title>voyageur-bigmap-harness</title>
+<style>body{margin:0} iframe{border:0;display:block}</style></head>
+<body>
+<pre id="result">PENDING</pre>
+<div id="frames"></div>
+<script>
+  const CASES = [
+    ["tunnel", 1280, 800, false],
+    ["tunnel", 390, 844, true],
+    ["reprise", 1280, 800, false],
+    ["reprise", 390, 844, true],
+    ["hoods", 1280, 800, false],
+  ];
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  (async () => {
+    const lines = []; let pass = true;
+    for (const [s, w, h, touch] of CASES) {
+      const f = document.createElement("iframe");
+      f.width = w; f.height = h;
+      f.src = `voyageur-bigmap-frame.html?s=${s}${touch ? "&touch=1" : ""}`;
+      document.getElementById("frames").appendChild(f);
+      let v = null;
+      for (let i = 0; i < 200 && !v; i++) { await wait(25); v = f.contentWindow && f.contentWindow.__verdict; }
+      if (!v) { pass = false; lines.push(`✗ [${s} ${w}×${h}] cadre muet (aucun verdict)`); }
+      else { if (!v.pass) pass = false; lines.push(...v.log); }
+      f.remove();
+    }
+    document.getElementById("result").textContent = (pass ? "PASS\n" : "FAIL\n") + lines.join("\n");
+  })();
+</script>
+</body>
+</html>

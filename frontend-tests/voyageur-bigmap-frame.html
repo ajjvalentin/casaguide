@@ -1,0 +1,269 @@
+<!doctype html>
+<!-- Cadre du harnais V2-108 (« placer le repère sur une carte assez grande »), chargé
+     dans une iframe de la taille d'écran voulue par voyageur-bigmap-harness.html (Chrome
+     headless sur macOS ne descend pas sous 500 px de fenêtre). Rend le VRAI
+     /frontend/js/views/voyageur.js avec la VRAIE app.css, fetch simulé et un Leaflet stubé
+     À ÉTAT : centre/zoom lus et posés, `invalidateSize({pan:false})` qui DÉCALE le centre
+     d'une demi-variation de taille comme le vrai Leaflet (un plein écran qui oublierait de
+     reposer la vue échoue), refus d'initialiser deux fois le même conteneur (comme le vrai).
+     Paramètres : ?s=tunnel|reprise &touch=1 (pointeur grossier simulé).
+     Verdict : window.__verdict = { pass, log[] } ; mesures dans log (« · … »). -->
+<html lang="fr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>voyageur-bigmap-frame</title>
+<link rel="stylesheet" href="/frontend/css/app.css">
+<script type="importmap">
+{"imports": {"/frontend/js/redirect.js": "data:text/javascript,export function redirect(u){window.__redirected=u}"}}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<script>
+  const qs = new URLSearchParams(location.search);
+  window.__touch = qs.get("touch") === "1";
+  if (window.__touch) {
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = (q) => (/pointer:\s*coarse/.test(q)
+      ? { matches: true, media: q, addListener() {}, removeListener() {},
+          addEventListener() {}, removeEventListener() {} }
+      : real(q));
+  }
+  // Leaflet stubé À ÉTAT.
+  const K = 1e-5;                         // degrés par pixel (arbitraire, constant)
+  window.__maps = [];
+  window.L = {
+    map(container, opts) {
+      if (container._leaflet_id) throw new Error("Map container is already initialized.");
+      container._leaflet_id = window.__maps.length + 1;
+      let center = { lat: 0, lng: 0 }, zoom = 0;
+      let size = { w: container.clientWidth, h: container.clientHeight };
+      const handlers = {};
+      let dragOn = !(opts && opts.dragging === false);
+      const m = {
+        opts, container, invalidations: 0, removed: false,
+        dragging: { enable() { dragOn = true; }, disable() { dragOn = false; }, enabled: () => dragOn },
+        setView(c, z) {
+          center = Array.isArray(c) ? { lat: c[0], lng: c[1] } : { lat: c.lat, lng: c.lng };
+          if (z != null) zoom = z; return m;
+        },
+        getCenter: () => ({ lat: center.lat, lng: center.lng }),
+        getZoom: () => zoom,
+        on(ev, cb) { (handlers[ev] = handlers[ev] || []).push(cb); return m; },
+        fire(ev, e) { (handlers[ev] || []).forEach((cb) => cb(e)); },
+        invalidateSize(o) {
+          m.invalidations++;
+          const n = { w: container.clientWidth, h: container.clientHeight };
+          // Vrai Leaflet : pan:false garde le coin haut-gauche → le centre glisse.
+          if (o && o.pan === false) {
+            center = { lat: center.lat - (n.h - size.h) / 2 * K, lng: center.lng + (n.w - size.w) / 2 * K };
+          }
+          size = n; return m;
+        },
+        remove() { m.removed = true; delete container._leaflet_id; },
+      };
+      window.__maps.push(m);
+      return m;
+    },
+    tileLayer: () => ({ addTo() { return this; } }),
+    marker(ll, o) {
+      let p = { lat: ll[0], lng: ll[1] };
+      const mk = { opts: o, on() { return mk; }, addTo() { return mk; },
+                   setLatLng(x) { p = { lat: x.lat, lng: x.lng }; return mk; },
+                   getLatLng: () => ({ lat: p.lat, lng: p.lng }) };
+      window.__marker = mk;
+      return mk;
+    },
+  };
+  window.__checkout = null; window.__retry = null;
+  window.fetch = async (path, opts) => {
+    const p = String(path);
+    const json = (b) => new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } });
+    const body = () => JSON.parse((opts && opts.body) || "{}");
+    // Orihuela Costa : géocodage au niveau de la COMMUNE → placement manuel imposé.
+    if (p.endsWith("/api/guest-guides/geocode"))
+      return json({ found: true, lat: 37.9262, lon: -0.7233, accuracy: "city" });
+    if (p.endsWith("/api/guest-guides/neighborhoods"))
+      return json(qs.get("s") === "hoods" ? [{ name: "La Zenia", lat: 37.9311, lon: -0.7302 }] : []);
+    if (p.endsWith("/api/guest-guides/offer")) return json({ price_cts: 290, currency: "eur" });
+    if (p.endsWith("/api/guest-guides/countries")) return json({ countries: ["CH", "ES"] });
+    if (p.endsWith("/api/guest-guides/checkout")) { window.__checkout = body(); return json({ url: "https://stripe.test/x" }); }
+    if (p.includes("/retry")) { window.__retry = body(); return json({ ok: true }); }
+    if (p.includes("/api/guest-guides/orders/"))
+      return json({ status: "failed", failure_kind: "address",
+                    map_start: { lat: 37.9262, lon: -0.7233, zoom: 16 } });
+    return json({});
+  };
+</script>
+<script type="module">
+  import { renderVoyageur } from "/frontend/js/views/voyageur.js";
+  const app = document.getElementById("app");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const s = qs.get("s") || "tunnel";
+  const tag = `[${s} ${innerWidth}×${innerHeight}${window.__touch ? " tactile" : ""}]`;
+  const log = []; let pass = true;
+  const chk = (c, m) => { log.push((c ? "✓ " : "✗ ") + tag + " " + m); if (!c) pass = false; return c; };
+  const note = (m) => log.push("· " + tag + " " + m);
+  const done = () => { window.__verdict = { pass, log }; };
+  const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
+  const reachable = (btn) => {
+    const r = btn.getBoundingClientRect();
+    if (!(r.width > 0 && r.top >= 0 && r.bottom <= innerHeight)) return false;
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!hit && (hit === btn || btn.contains(hit));
+  };
+  const lastMap = () => window.__maps[window.__maps.length - 1];
+
+  (async () => {
+    try {
+      let actionBtn;
+      if (s === "hoods") {
+        // Remontage de la carte sur le MÊME cadre (choix d'un quartier) : le vrai Leaflet
+        // refuse d'initialiser deux fois un conteneur — le stub aussi.
+        renderVoyageur(app, ["adresse"], new URLSearchParams("lang=fr"));
+        await wait(40);
+        const l = [...app.querySelectorAll("label.field")];
+        l.find((x) => x.querySelector("span").textContent.includes("Ville")).querySelector("input").value = "Orihuela";
+        l.find((x) => x.querySelector("span").textContent.includes("e-mail")).querySelector("input").value = "a@example.com";
+        app.querySelector("input[role=combobox]").value = "ES";
+        [...app.querySelectorAll("button")].find((b) => b.textContent === "Situer sur la carte").click();
+        await wait(250);
+        const chip = app.querySelector(".hood-chip");
+        if (!chk(!!chip, "puce de quartier proposée")) return done();
+        const first = lastMap();
+        let err = null;
+        try { chip.click(); } catch (e) { err = e; }
+        chk(!err, "choisir un quartier remonte la carte sans « Map container is already initialized »");
+        chk(window.__maps.length === 2 && first.removed, "l'ancienne carte est détruite, une nouvelle est montée");
+        chk(app.querySelectorAll(".voyageur-map-canvas").length === 1, "un seul canevas dans le cadre");
+        const pay = [...app.querySelectorAll(".voyageur-recap button")].pop();
+        chk(pay && !pay.disabled, "le quartier choisi débloque le paiement (inchangé)");
+        pay.click();
+        await wait(60);
+        const b = window.__checkout || {};
+        chk(b.anchor_kind === "neighborhood" && near(b.lat, 37.9311) && b.city === "La Zenia",
+            "commande : quartier, centre du quartier (inchangé)");
+        return done();
+      }
+      if (s === "tunnel") {
+        renderVoyageur(app, ["adresse"], new URLSearchParams("lang=fr"));
+        await wait(40);
+        const inputFor = (lbl) => {
+          const l = [...app.querySelectorAll("label.field")]
+            .find((x) => x.querySelector("span").textContent.includes(lbl));
+          return l && l.querySelector("input");
+        };
+        inputFor("Ville").value = "Orihuela Costa";
+        app.querySelector("input[role=combobox]").value = "ES";
+        inputFor("e-mail").value = "andre@example.com";
+        [...app.querySelectorAll("button")].find((b) => b.textContent === "Situer sur la carte").click();
+        await wait(250);
+        actionBtn = [...app.querySelectorAll(".voyageur-recap button")].pop();
+      } else {
+        renderVoyageur(app, ["reprise", "tokR"], new URLSearchParams("lang=fr"));
+        await wait(250);
+        actionBtn = [...app.querySelectorAll("button")].find((b) => b.textContent === "Relancer la génération");
+      }
+      const frame = app.querySelector(".voyageur-map");
+      const card = app.querySelector(".voyageur-card");
+      if (!chk(!!frame && !!lastMap(), "la carte de placement est montée")) return done();
+      const fr = frame.getBoundingClientRect();
+      note(`mesure : carte ${Math.round(fr.width)}×${Math.round(fr.height)} px, carte du parcours ${Math.round(card.getBoundingClientRect().width)} px de large`);
+      chk(fr.height >= 0.6 * innerHeight,
+          `la carte fait ≥ 60 % de la hauteur de la fenêtre (${Math.round(fr.height)} ≥ ${Math.round(0.6 * innerHeight)})`);
+      if (innerWidth > 560) {
+        chk(card.getBoundingClientRect().width > 800 && card.getBoundingClientRect().width <= 900,
+            "ordinateur : la carte du parcours s'élargit (800 < largeur ≤ 900 px)");
+      } else {
+        chk(near(fr.left, 0, 0.5) && near(fr.width, innerWidth, 0.5),
+            "téléphone : la carte occupe toute la largeur de l'écran");
+      }
+      chk(lastMap().invalidations > 0, "invalidateSize() appelé après le montage");
+      chk(lastMap().opts.dragging === !window.__touch,
+          window.__touch ? "tactile : dragging désactivé dans la page (un doigt fait défiler la page)"
+                         : "souris : dragging actif");
+      chk(!!actionBtn, "le bouton d'action est rendu");
+      // Le client a sous les yeux le HAUT de la carte : le bouton reste atteignable.
+      window.scrollTo(0, frame.getBoundingClientRect().top + scrollY - 10);
+      await wait(30);
+      chk(reachable(actionBtn), "le bouton d'action est visible et cliquable avec le haut de la carte à l'écran");
+      window.scrollTo(0, frame.getBoundingClientRect().bottom + scrollY - innerHeight + 10);
+      await wait(30);
+      chk(reachable(actionBtn), "… et avec le bas de la carte à l'écran");
+      if (s === "tunnel") chk(actionBtn.disabled, "paiement bloqué tant que le point n'est pas posé (inchangé)");
+
+      // ── Plein écran n°1 : entrée, clic, « Valider ce point ».
+      const map = lastMap();
+      const fsBtn = frame.querySelector(".voyageur-map-fs");
+      if (!chk(!!fsBtn && fsBtn.textContent.includes("Plein écran"), "bouton « Plein écran » sur la carte")) return done();
+      chk(reachable(fsBtn), "le bouton « Plein écran » est cliquable");
+      const c0 = map.getCenter(), z0 = map.getZoom(), inv0 = map.invalidations;
+      fsBtn.click();
+      await wait(30);
+      const fr2 = frame.getBoundingClientRect();
+      chk(frame.classList.contains("is-fullscreen") && near(fr2.left, 0, 0.5) && near(fr2.top, 0, 0.5)
+          && near(fr2.width, innerWidth, 0.5) && near(fr2.height, innerHeight, 0.5),
+          `plein écran : la carte couvre tout l'écran (${Math.round(fr2.width)}×${Math.round(fr2.height)})`);
+      chk(map.invalidations > inv0, "invalidateSize() appelé à l'entrée du plein écran");
+      chk(near(map.getCenter().lat, c0.lat) && near(map.getCenter().lng, c0.lng) && map.getZoom() === z0,
+          "entrée : centre et zoom conservés");
+      const ok = frame.querySelector(".voyageur-map-fs-ok");
+      const close = frame.querySelector(".voyageur-map-fs-close");
+      chk(!!ok && ok.textContent.includes("Valider ce point") && reachable(ok), "« Valider ce point » visible et cliquable");
+      chk(!!close && reachable(close), "bouton de sortie visible et cliquable");
+      chk(document.documentElement.classList.contains("voyageur-map-locked"), "la page derrière ne défile plus");
+      if (window.__touch) chk(map.dragging.enabled(), "tactile : dragging réactivé en plein écran");
+      const A = { lat: 37.93412, lng: -0.72105 };
+      map.fire("click", { latlng: A });
+      chk(near(window.__marker.getLatLng().lat, A.lat) && near(window.__marker.getLatLng().lng, A.lng),
+          "clic en plein écran : le repère se pose");
+      const c1 = map.getCenter(), z1 = map.getZoom();
+      ok.click();
+      await wait(30);
+      chk(!frame.classList.contains("is-fullscreen") && !document.documentElement.classList.contains("voyageur-map-locked"),
+          "« Valider ce point » ferme le plein écran");
+      chk(near(map.getCenter().lat, c1.lat) && near(map.getCenter().lng, c1.lng) && map.getZoom() === z1,
+          "sortie : centre et zoom conservés");
+      chk(near(frame.getBoundingClientRect().height, fr.height, 1), "la carte reprend sa taille agrandie");
+      if (window.__touch) chk(!map.dragging.enabled(), "tactile : dragging de nouveau coupé dans la page");
+      if (s === "tunnel") chk(!actionBtn.disabled, "le point posé en plein écran débloque le paiement");
+
+      // ── Plein écran n°2 : déplacer/zoomer, poser B, sortir par Échap.
+      fsBtn.click();
+      await wait(30);
+      map.setView([37.9461, -0.7012], 18);          // le client a déplacé et zoomé la carte
+      const B = { lat: 37.94633, lng: -0.70188 };
+      map.fire("click", { latlng: B });
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await wait(30);
+      chk(!frame.classList.contains("is-fullscreen"), "Échap ferme le plein écran");
+      chk(near(map.getCenter().lat, 37.9461) && near(map.getCenter().lng, -0.7012) && map.getZoom() === 18,
+          "Échap : centre et zoom choisis en plein écran conservés");
+      chk(near(window.__marker.getLatLng().lat, B.lat) && near(window.__marker.getLatLng().lng, B.lng),
+          "Échap : repère conservé");
+      const c2 = map.getCenter();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      chk(near(map.getCenter().lat, c2.lat), "Échap hors plein écran : sans effet");
+
+      // ── Envoi : le point envoyé est celui posé, rien d'autre ne change.
+      actionBtn.click();
+      await wait(60);
+      if (s === "tunnel") {
+        const b = window.__checkout || {};
+        chk(near(b.lat, B.lat) && near(b.lon, B.lng), "commande : le point envoyé est celui posé en plein écran");
+        chk(b.anchor_kind === "placed", "commande : mode d'ancrage « placed » (inchangé)");
+        chk(JSON.stringify(Object.keys(b).sort()) === JSON.stringify(["address_line1", "anchor_kind", "city",
+            "country_code", "email", "lang", "lat", "lon", "postal_code", "region"]),
+            "commande : mêmes champs qu'avant");
+      } else {
+        const b = window.__retry || {};
+        chk(near(b.lat, B.lat) && near(b.lon, B.lng) && Object.keys(b).length === 2,
+            "reprise : le point envoyé est celui posé, seul (lat, lon)");
+      }
+    } catch (e) {
+      chk(false, "exception : " + ((e && e.message) || e));
+    }
+    done();
+  })();
+</script>
+</body>
+</html>

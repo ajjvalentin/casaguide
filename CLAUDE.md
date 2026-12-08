@@ -1643,6 +1643,21 @@ exposé, peer auth).
   `web_parallel=1` et compare TOUT le journal. Règle : un test qui compare le journal
   d'un job à l'identique fixe le plafond des collectes web à 1 (cf. le rejeu de
   Dublin de `test_web_location.py`, exact seulement au plafond 1).
+- **Carte de placement du parcours voyageur (V2-108)** : `mountAdjustMap`
+  (`views/voyageur.js`) garde son contrat (signature, getter) mais son conteneur est un
+  CADRE : Leaflet vit dans `.voyageur-map-canvas`, à côté du bouton « Plein écran » et de
+  la barre plein écran. Un remontage sur le même cadre DÉTRUIT la carte précédente
+  (`container.__adjust.destroy()`) — le vrai Leaflet refuse un second `L.map` sur le même
+  conteneur (« Map container is already initialized ») : avant V2-108 les puces de quartier
+  ne faisaient rien en production, alors que le harnais (stub sans ce refus) était vert ;
+  le stub de `voyageur-bigmap-frame.html` refuse désormais la double initialisation.
+  Taille : `setPlacing` pose `is-placing` sur la carte du parcours (900 px max, carte 62vh)
+  et `voyageur-placing` sur son enveloppe (téléphone : pleine largeur) ; le bouton d'action
+  est collant en bas. Plein écran = calque CSS fixe (pas l'API Fullscreen, absente sur
+  iPhone pour un `div`) ; centre/zoom relus, `invalidateSize({pan:false})`, `setView` ;
+  ResizeObserver → `invalidateSize`. Tactile (`pointer: coarse`) : `dragging: false` dans
+  la page (un doigt défile, deux doigts déplacent), réactivé en plein écran. Couvert par
+  `frontend-tests/voyageur-bigmap.test.mjs` (iframes 1280×800 et 390×844).
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

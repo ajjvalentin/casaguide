@@ -39,6 +39,10 @@ const STRINGS = {
     country_ph: "Choisir un pays", country_none: "Aucun pays ne correspond",
     locate: "Situer sur la carte",
     map_hint: "Déplacez le point (ou touchez la carte) pour marquer précisément le lieu.",
+    map_fs_open: "Plein écran",
+    map_fs_close: "Quitter le plein écran",
+    map_fs_validate: "Valider ce point",
+    map_touch_hint: "Un doigt fait défiler la page ; deux doigts déplacent la carte. Plus simple : « Plein écran ».",
     map_mismatch: "Emplacement incertain — vérifiez et déplacez le point sur le lieu voulu.",
     map_notfound: "Nous n'avons pas trouvé cette adresse — placez le point sur votre lieu de séjour.",
     need_precise: "Emplacement imprécis — indiquez une rue ou déplacez le point sur le lieu voulu.",
@@ -97,6 +101,10 @@ const STRINGS = {
     country_ph: "Choose a country", country_none: "No matching country",
     locate: "Locate on the map",
     map_hint: "Drag the point (or tap the map) to mark the place precisely.",
+    map_fs_open: "Full screen",
+    map_fs_close: "Exit full screen",
+    map_fs_validate: "Confirm this point",
+    map_touch_hint: "One finger scrolls the page; two fingers move the map. Easier: “Full screen”.",
     map_mismatch: "Location uncertain — check and move the point to the place you mean.",
     map_notfound: "We couldn't find this address — place the point on your holiday spot.",
     need_precise: "Imprecise location — enter a street or move the point to the place you mean.",
@@ -155,6 +163,10 @@ const STRINGS = {
     country_ph: "Elige un país", country_none: "Ningún país coincide",
     locate: "Situar en el mapa",
     map_hint: "Mueve el punto (o toca el mapa) para marcar el lugar con precisión.",
+    map_fs_open: "Pantalla completa",
+    map_fs_close: "Salir de pantalla completa",
+    map_fs_validate: "Confirmar este punto",
+    map_touch_hint: "Un dedo desplaza la página; dos dedos mueven el mapa. Más fácil: «Pantalla completa».",
     map_mismatch: "Ubicación incierta — comprueba y mueve el punto al lugar deseado.",
     map_notfound: "No hemos encontrado esta dirección — coloca el punto en tu lugar de estancia.",
     need_precise: "Ubicación imprecisa — indica una calle o mueve el punto al lugar deseado.",
@@ -230,6 +242,15 @@ function shell(...children) {
         el("span", { class: "mark" }, icon("map-pinned", 20)), "Holaguia"),
       ...children));
 }
+// V2-108 — étape de placement : la carte du parcours s'élargit (≈ 900 px) et la carte
+// prend ≥ 60 % de la fenêtre ; au téléphone, le cadre perd ses marges (pleine largeur).
+// Classe posée sur la carte du parcours ET son enveloppe ; aucune autre étape ne la porte.
+function setPlacing(node, on) {
+  const card = node && node.closest ? node.closest(".voyageur-card") : null;
+  if (!card) return;
+  card.classList.toggle("is-placing", on);
+  if (card.parentNode) card.parentNode.classList.toggle("voyageur-placing", on);
+}
 function backLink(hash) {
   return el("a", { class: "muted-link", href: hash },
     icon("arrow-left", 14), " ", tr("back"));
@@ -251,13 +272,47 @@ function exitDoors() {
 // `centerOnly` (V2-80) : cadrer sur un REPÈRE (pays, commune) sans en faire un point.
 // Le getter reste null tant qu'aucun point n'est posé (un centroïde de pays, ou le repli
 // par défaut, n'est jamais une position de commande).
+//
+// V2-108 — même contrat (signature, getter), mais `container` devient un CADRE : la
+// carte Leaflet vit dans un canevas enfant, à côté d'un bouton « Plein écran » et d'une
+// barre plein écran (« Valider ce point », « Quitter », touche Échap). Le plein écran est
+// un calque CSS (position fixe), pas l'API Fullscreen — absente sur iPhone pour un <div>.
+// Au tactile (pointeur grossier), la carte INSÉRÉE dans la page a `dragging: false` : un
+// doigt fait défiler la page (Leaflet pose alors `touch-action: pan-x pan-y`), deux doigts
+// zooment/déplacent la carte (touchZoom), un tap pose le repère. En plein écran, plus de
+// page à faire défiler : `dragging` est réactivé. Chaque changement de taille du cadre
+// rappelle `invalidateSize()` (ResizeObserver) ; à l'entrée/sortie du plein écran, centre
+// et zoom sont relus avant et reposés après, sans animation.
 function mountAdjustMap(container, { lat, lon, zoom, centerOnly }, onSet) {
+  // Remontage sur le même cadre (choix d'un quartier) : on détruit l'instance précédente
+  // — Leaflet refuse d'initialiser deux fois le même conteneur.
+  if (container.__adjust) { try { container.__adjust.destroy(); } catch (_) { /* déjà parti */ } }
+  clear(container);
   if (!window.L) { container.textContent = "(carte indisponible)"; return () => null; }
   const hasView = lat != null && lon != null;
   const hasPoint = hasView && !centerOnly;
   let la = hasView ? lat : 40.0, lo = hasView ? lon : -3.7;
   let placed = hasPoint;
-  const map = window.L.map(container).setView([la, lo], hasView ? (zoom || 16) : 5);
+  const coarse = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  const canvas = el("div", { class: "voyageur-map-canvas" });
+  const fsOpen = el("button", { type: "button", class: "voyageur-map-fs" },
+    icon("maximize-2", 15), " ", tr("map_fs_open"));
+  const fsClose = el("button", { type: "button", class: "voyageur-map-fs-close",
+                                 "aria-label": tr("map_fs_close") },
+    icon("x", 16), " ", tr("map_fs_close"));
+  const fsValidate = el("button", { type: "button", class: "btn btn-primary voyageur-map-fs-ok" },
+    icon("check", 16), " ", tr("map_fs_validate"));
+  const fsBar = el("div", { class: "voyageur-map-fsbar" }, fsValidate);
+  mount(container, canvas, fsOpen, fsClose, fsBar);
+  const next = container.nextElementSibling;
+  if (coarse && container.parentNode
+      && !(next && next.classList.contains("voyageur-map-touch"))) {
+    const hint = el("p", { class: "muted small voyageur-map-touch" }, tr("map_touch_hint"));
+    container.parentNode.insertBefore(hint, container.nextSibling);
+  }
+  refreshIcons();
+  const map = window.L.map(canvas, { dragging: !coarse })
+    .setView([la, lo], hasView ? (zoom || 16) : 5);
   window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     { attribution: "© OpenStreetMap", maxZoom: 19 }).addTo(map);
   const marker = window.L.marker([la, lo], { draggable: true }).addTo(map);
@@ -265,6 +320,49 @@ function mountAdjustMap(container, { lat, lon, zoom, centerOnly }, onSet) {
   marker.on("dragend", () => { const p = marker.getLatLng(); set(p.lat, p.lng); });
   map.on("click", (e) => { marker.setLatLng(e.latlng); set(e.latlng.lat, e.latlng.lng); });
   setTimeout(() => map.invalidateSize(), 80);
+  let ro = null;
+  if (window.ResizeObserver) {
+    ro = new ResizeObserver(() => map.invalidateSize());
+    ro.observe(container);
+  }
+
+  // Plein écran : relit centre + zoom, bascule la classe, invalide la taille, repose.
+  let full = false;
+  const resize = (on) => {
+    const c = map.getCenter ? map.getCenter() : null;
+    const z = map.getZoom ? map.getZoom() : null;
+    full = on;
+    container.classList.toggle("is-fullscreen", on);
+    document.documentElement.classList.toggle("voyageur-map-locked", on);
+    if (coarse && map.dragging) { if (on) map.dragging.enable(); else map.dragging.disable(); }
+    map.invalidateSize({ pan: false });
+    if (c && z != null) map.setView(c, z, { animate: false });
+  };
+  const onKey = (e) => { if (e.key === "Escape" && full) { e.preventDefault(); exitFull(); } };
+  const enterFull = () => {
+    if (full) return;
+    resize(true);
+    document.addEventListener("keydown", onKey);
+    fsValidate.focus();
+  };
+  const exitFull = () => {
+    if (!full) return;
+    resize(false);
+    document.removeEventListener("keydown", onKey);
+    fsOpen.focus();
+  };
+  fsOpen.onclick = enterFull;
+  fsClose.onclick = exitFull;
+  fsValidate.onclick = exitFull;      // le point est déjà retenu : valider = revenir au parcours
+  container.__adjust = {
+    destroy() {
+      exitFull();
+      if (ro) ro.disconnect();
+      map.remove();
+      container.__adjust = null;
+    },
+  };
+
   if (hasPoint && onSet) onSet(la, lo);
   // V2-80 : sans point posé, AUCUNE position — avant, le getter rendait le repli
   // (40.0, -3.7) : une reprise cliquée sans toucher la carte régénérait le guide au
@@ -446,6 +544,7 @@ async function renderAdresse(root) {
   const notOpen = (cc) => {
     showErr(tr("not_open"));
     mapWrap.classList.add("hidden");
+    setPlacing(mapWrap, false);
     request.open(cc);
     missingLink.setAttribute("aria-expanded", "true");
   };
@@ -550,7 +649,7 @@ async function renderAdresse(root) {
       // (appel synchrone du montage) est ignoré → un point imprécis ne débloque PAS le
       // paiement tant que le client ne l'a pas déplacé.
       mapWrap.classList.remove("hidden");
-      clear(mapEl);
+      setPlacing(mapWrap, true);       // V2-108 : AVANT le montage → Leaflet naît à la bonne taille
       // Repère de départ (V2-68c) : le point trouvé, ou — adresse introuvable — le
       // repère servi par l'API (commune → code postal → pays). Un géocodage
       // infructueux OUVRE le placement manuel, il ne ferme jamais le parcours.
@@ -577,7 +676,9 @@ async function renderAdresse(root) {
       mount(recap, el("h2", {}, tr("recap", { city: anchorCity })), payBtn);
       recap.classList.remove("hidden");
       syncPay();
-      recap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      // V2-108 : la carte agrandie s'amène en haut d'écran ; le bouton de paiement reste
+      // visible, collé en bas (`.voyageur-recap` sticky) tant qu'on parcourt la carte.
+      mapWrap.scrollIntoView({ behavior: "smooth", block: "start" });
 
       // Les quartiers d'une grande ville (V2-68 p2) sont un RACCOURCI, jamais un
       // PRÉALABLE : leur résolution passe par Overpass et peut demander près d'une minute
@@ -759,8 +860,9 @@ function renderReprise(root, token) {
     intro,
     okBox, errBox, mapEl,
     el("p", { class: "muted small" }, tr("map_hint")),
-    cta,
+    el("div", { class: "voyageur-actions" }, cta),
   ));
+  setPlacing(mapEl, true);           // V2-108 : même carte agrandie que le parcours
   // V2-80 — la carte s'ouvre sur le point ENREGISTRÉ de la commande, à défaut sur son
   // PAYS (`map_start`, calculé côté serveur) — jamais l'Espagne par défaut pour une
   // commande indonésienne. Le texte suit le MOTIF : un incident technique n'est pas une

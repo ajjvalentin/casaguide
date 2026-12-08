@@ -918,7 +918,48 @@ hr.soft{border:none;border-top:1px solid var(--line-soft);margin:16px 0}
 .voyageur-hoods .hood-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .voyageur-hoods .hood-chip { width: auto; padding: 6px 14px; font-size: 14px; }
 .voyageur-hoods .hood-chip.on { background: var(--sea, #0E5A73); color: #fff; border-color: var(--sea, #0E5A73); }
-.voyageur-map { height: 300px; border-radius: 10px; overflow: hidden; border: 1px solid #e3ded6; }
+.voyageur-map { height: 300px; border-radius: 10px; overflow: hidden;
+  position: relative; isolation: isolate; border: 1px solid #e3ded6; }
+/* V2-108 — placer le repère sur une carte assez grande. `container` de mountAdjustMap =
+   CADRE ; la carte Leaflet vit dans le canevas. `isolation` borne les z-index de Leaflet
+   (volets 400, contrôles 1000) au cadre : la barre d'action collante passe au-dessus. */
+.voyageur-map-canvas { position: absolute; inset: 0; }
+.voyageur-map-fs, .voyageur-map-fs-close { position: absolute; top: 10px; right: 10px; z-index: 1001;
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid rgba(30,42,50,.2); background: #fff; color: var(--ink, #1E2A32);
+  font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.voyageur-map-fs-close { display: none; top: calc(10px + env(safe-area-inset-top, 0px)); }
+.voyageur-map-fsbar { display: none; position: absolute; left: 0; right: 0; bottom: 0; z-index: 1001;
+  justify-content: center; padding: 14px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.28)); pointer-events: none; }
+.voyageur-map-fs-ok { pointer-events: auto; width: auto; min-width: 240px; font-size: 16px;
+  padding: 13px 24px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  box-shadow: 0 2px 10px rgba(0,0,0,.3); }
+/* Étape de placement : carte du parcours élargie, carte ≥ 60 % de la fenêtre. */
+.voyageur-card.is-placing { max-width: 900px; }
+.voyageur-card.is-placing .voyageur-map { height: 62vh; min-height: 320px; }
+/* Bouton d'action toujours atteignable : collé en bas d'écran tant qu'on parcourt la carte. */
+.voyageur-card.is-placing .voyageur-recap,
+.voyageur-card.is-placing .voyageur-actions { position: sticky; bottom: 0; z-index: 2;
+  background: var(--shell, #fff); padding: 10px 0 12px; margin-bottom: -12px;
+  box-shadow: 0 -8px 12px -10px rgba(30,42,50,.35); }
+.voyageur-card.is-placing .voyageur-recap h2 { font-size: 16px; margin: 0 0 8px; }
+@media (max-width: 560px) {
+  .auth-wrap.voyageur-placing { padding: 0; align-items: start; }
+  .auth-wrap.voyageur-placing .voyageur-card { max-width: none; min-height: 100vh;
+    border-radius: 0; border-left: 0; border-right: 0; padding: 20px 16px 24px; }
+  .voyageur-card.is-placing .voyageur-map { margin-left: -16px; margin-right: -16px;
+    border-radius: 0; border-left: 0; border-right: 0; }
+}
+/* Plein écran : calque fixe sur tout l'écran (pas l'API Fullscreen, absente sur iPhone). */
+.voyageur-card .voyageur-map.is-fullscreen { position: fixed; inset: 0; z-index: 3000;
+  width: auto; height: 100vh; height: 100dvh; min-height: 0; margin: 0;
+  border: 0; border-radius: 0; }
+.voyageur-map.is-fullscreen .voyageur-map-fs { display: none; }
+.voyageur-map.is-fullscreen .voyageur-map-fs-close { display: inline-flex; }
+.voyageur-map.is-fullscreen .voyageur-map-fsbar { display: flex; }
+html.voyageur-map-locked, html.voyageur-map-locked body { overflow: hidden; }
 .voyageur-recap { margin-top: 14px; }
 .voyageur-recap h2 { font-size: 18px; margin: 0 0 10px; }
 .voyageur-status { margin-top: 8px; }
