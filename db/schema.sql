@@ -108,6 +108,10 @@ CREATE TABLE properties (
     -- Étape d'un guide voyageur publié (V2-102a, migration 054) : 'preview' = aperçu
     -- publié pendant la génération, 'complete' = guide complet ; NULL sinon.
     guest_stage           TEXT CHECK (guest_stage IN ('preview', 'complete')),
+    -- Guide de QUALIFICATION d'un pays (V2-111, migration 057) : id du passage
+    -- (`guest_qualifications`) qui l'a fait naître ; NULL = guide ordinaire. Jamais
+    -- source de copie. Sans clé étrangère (comme `cloned_from`).
+    qualification_id      UUID,
     -- Publication
     guide_token      TEXT NOT NULL UNIQUE
                      DEFAULT encode(gen_random_bytes(16), 'hex'), -- lien secret 128 bits
@@ -1046,3 +1050,64 @@ CREATE UNIQUE INDEX IF NOT EXISTS guest_country_requests_once_idx
     ON guest_country_requests (country_code, lower(email));
 CREATE INDEX IF NOT EXISTS guest_country_requests_ip_idx
     ON guest_country_requests (ip, created_at);
+
+-- V2-111 (migration 057) : banc de qualification par pays — passages et lieux d'essai
+-- (rien n'écrit dans le registre des pays). Détail : la migration.
+CREATE TABLE IF NOT EXISTS guest_qualifications (
+    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    country_code    CHAR(2) NOT NULL
+                    CONSTRAINT guest_qualifications_code_check
+                    CHECK (country_code ~ '^[A-Z]{2}$'),
+    started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at     TIMESTAMPTZ,
+    -- running : en cours (ou interrompu — repris par la commande suivante) ;
+    -- done : rapport rendu ; stopped : arrêt propre (plafond de coût) ; failed : erreur.
+    state           TEXT NOT NULL DEFAULT 'running'
+                    CONSTRAINT guest_qualifications_state_check
+                    CHECK (state IN ('running', 'done', 'stopped', 'failed')),
+    -- Verdict des contrôles AUTOMATIQUES (jamais un état du registre des pays).
+    verdict         TEXT
+                    CONSTRAINT guest_qualifications_verdict_check
+                    CHECK (verdict IN ('vert', 'orange', 'rouge', 'non_concluant')),
+    sites_source    TEXT NOT NULL DEFAULT 'data'
+                    CONSTRAINT guest_qualifications_sites_source_check
+                    CHECK (sites_source IN ('data', 'imposed')),
+    max_cost_cts    NUMERIC(10,2) NOT NULL,
+    cost_cts        NUMERIC(10,2) NOT NULL DEFAULT 0,
+    data_versions   JSONB NOT NULL DEFAULT '{}',    -- release Overture, réglages du choix
+    prompt_versions JSONB NOT NULL DEFAULT '{}',    -- versions des prompts et modèles
+    selection       JSONB,                          -- chiffres qui ont conduit au choix
+    report          JSONB,                          -- rapport complet (JSON)
+    report_path     TEXT,                           -- fichier lisible hors dépôt
+    error           TEXT
+);
+CREATE INDEX IF NOT EXISTS guest_qualifications_country_idx
+    ON guest_qualifications (country_code, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS guest_qualification_sites (
+    id                UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    qualification_id  UUID NOT NULL REFERENCES guest_qualifications(id) ON DELETE CASCADE,
+    ord               SMALLINT NOT NULL,
+    profile           TEXT NOT NULL
+                      CONSTRAINT guest_qualification_sites_profile_check
+                      CHECK (profile IN ('city', 'resort', 'village')),
+    label             TEXT NOT NULL,
+    lat               DOUBLE PRECISION NOT NULL,
+    lon               DOUBLE PRECISION NOT NULL,
+    why               JSONB NOT NULL DEFAULT '{}',  -- chiffres du choix (ou « imposé »)
+    state             TEXT NOT NULL DEFAULT 'pending'
+                      CONSTRAINT guest_qualification_sites_state_check
+                      CHECK (state IN ('pending', 'generating', 'done', 'failed')),
+    property_id       UUID,                         -- fiche générée (sans clé étrangère)
+    started_at        TIMESTAMPTZ,
+    finished_at       TIMESTAMPTZ,
+    duration_s        NUMERIC(10,1),
+    cost_cts          NUMERIC(10,2),
+    held              BOOLEAN,
+    checks            JSONB,                        -- résultats des contrôles
+    error             TEXT,
+    UNIQUE (qualification_id, ord)
+);
+
+CREATE INDEX IF NOT EXISTS idx_properties_qualification
+    ON properties (qualification_id) WHERE qualification_id IS NOT NULL;

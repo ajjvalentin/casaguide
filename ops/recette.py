@@ -375,6 +375,7 @@ def check_guest_generation(ctx: Context) -> Section:
     s = Section()
     job = ctx.db.execute(
         """SELECT j.id, j.status, j.steps, j.started_at, j.finished_at, j.error,
+                  j.property_id,
                   (SELECT round(coalesce(sum(c.cost_cts), 0)::numeric, 2)
                      FROM api_costs c WHERE c.job_id = j.id) AS cost_cts
              FROM enrichment_jobs j WHERE j.trigger = 'guest'
@@ -382,6 +383,9 @@ def check_guest_generation(ctx: Context) -> Section:
     if not job:
         s.lines.append("aucune")
         return s
+    # V2-111 : un guide de QUALIFICATION (hors vente) est dit comme tel.
+    if _qualification_ids(ctx, [job["property_id"]]):
+        s.lines.append("guide de QUALIFICATION d'un pays (hors vente, V2-111)")
     steps = job["steps"] or {}
     total = (steps.get("timing") or {}).get("total_s")
     if total is None and job["started_at"] and job["finished_at"]:
@@ -614,14 +618,20 @@ def check_web_failures(ctx: Context) -> Section:
         _web_search_countries_line(ctx, s, wl)
         return s
     bad.sort(key=lambda t: t[0]["started_at"], reverse=True)
+    # V2-111 : un guide de qualification est dit comme tel ; ses pannes sont dans le
+    # rapport de qualification, pas dans « À REGARDER » (aucun client ne l'a reçu).
+    qual = _qualification_ids(ctx, [r["property_id"] for r, _f in bad])
     for r, fails in bad:
         reasons = sorted({f.get("reason") or "?" for f in fails})
-        line = (f"{(r['guide_token'] or '?')[:8]} — {r['city'] or '?'}, "
+        is_q = str(r["property_id"]) in qual
+        line = (("[qualification] " if is_q else "")
+                + f"{(r['guide_token'] or '?')[:8]} — {r['city'] or '?'}, "
                 f"{r['country_code'] or '?'} — {len(fails)} collecte(s) perdue(s) "
                 f"({_fmt_dt(r['started_at'])}, job {r['status']}) : "
                 + " ; ".join(reasons))
         s.lines.append(line)
-        s.alerts.append("collectes web perdues : " + line)
+        if not is_q:
+            s.alerts.append("collectes web perdues : " + line)
     s.lines.append("relance : ops/web_failures.py --rerun <jeton> (à blanc, puis --run)")
     _web_search_countries_line(ctx, s, wl)
     return s
@@ -659,6 +669,64 @@ def _web_search_countries_line(ctx: Context, s: Section, wl) -> None:
         s.alerts.append(f"sondage des pays de la recherche web vieux de {age_d:.0f} j : "
                         f"relancer {cmd}")
     s.lines.append(line)
+
+
+def _qualification_ids(ctx: Context, property_ids) -> set[str]:
+    """V2-111 : parmi `property_ids`, les guides de QUALIFICATION d'un pays (colonne
+    `properties.qualification_id`, migration 057 ; absente → aucun)."""
+    ids = [str(i) for i in property_ids if i]
+    if not ids or not ctx.db.execute(
+            """SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                               WHERE table_name = 'properties'
+                                 AND column_name = 'qualification_id') AS ok"""
+    ).fetchone()["ok"]:
+        return set()
+    return {str(r["id"]) for r in ctx.db.execute(
+        "SELECT id FROM properties WHERE id = ANY(%s::uuid[]) "
+        "AND qualification_id IS NOT NULL", (ids,))}
+
+
+@check("Qualification des pays")
+def check_qualifications(ctx: Context) -> Section:
+    """V2-111 : dernier passage TERMINÉ du banc de qualification, par pays (date, verdict
+    des contrôles automatiques, coût). À REGARDER si un pays OUVERT a un dernier verdict
+    rouge. Un passage inachevé est signalé (sans alerte). Lecture seule."""
+    s = Section()
+    if not ctx.db.execute("SELECT to_regclass('guest_qualifications') IS NOT NULL AS ok"
+                          ).fetchone()["ok"]:
+        s.lines.append("table absente (migration 057 non appliquée)")
+        return s
+    rows = ctx.db.execute(
+        """SELECT DISTINCT ON (country_code) country_code, finished_at, verdict,
+                  cost_cts, state
+             FROM guest_qualifications WHERE state IN ('done', 'stopped')
+            ORDER BY country_code, finished_at DESC NULLS LAST""").fetchall()
+    opened: set[str] = set()
+    if ctx.db.execute("SELECT to_regclass('guest_countries') IS NOT NULL AS ok"
+                      ).fetchone()["ok"]:
+        opened = {r["country_code"] for r in ctx.db.execute(
+            "SELECT country_code FROM guest_countries WHERE status = 'open'")}
+    if not rows:
+        s.lines.append("aucun passage terminé")
+    for r in rows:
+        when = _fmt_dt(r["finished_at"]) if r["finished_at"] else "?"
+        verdict = (r["verdict"] or "?").replace("_", " ")
+        line = (f"{r['country_code']} — {when} — verdict {verdict.upper()}, "
+                f"{float(r['cost_cts'] or 0):.2f} ct"
+                + (" (arrêté par le plafond)" if r["state"] == "stopped" else "")
+                + (" — pays OUVERT" if r["country_code"] in opened else ""))
+        s.lines.append(line)
+        if r["verdict"] == "rouge" and r["country_code"] in opened:
+            s.alerts.append(f"qualification : {r['country_code']} est OUVERT et son dernier "
+                            "passage est ROUGE (rapport : backend/var/qualification/)")
+    running = ctx.db.execute(
+        """SELECT country_code, started_at FROM guest_qualifications
+            WHERE state = 'running' ORDER BY started_at""").fetchall()
+    for r in running:
+        s.lines.append(f"{r['country_code']} — passage en cours ou interrompu depuis "
+                       f"{_fmt_dt(r['started_at'])} (reprise : ops/qualify_country.py "
+                       f"{r['country_code']} --run)")
+    return s
 
 
 @check("Mémoire par lieu")

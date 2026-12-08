@@ -898,3 +898,75 @@ def test_breaker_closed_country_listed_and_alerted(world):
     assert "ops/guest_countries.py --open IE --run" in cut[0]
     assert "IE fermé par le coupe-circuit" in text
     assert "ES fermé" not in text and "PT fermé" not in text
+
+
+# ── V2-111 : qualification des pays ──────────────────────────────────────────
+
+def _qualif_tables(dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("""CREATE TABLE guest_qualifications (id uuid PRIMARY KEY,
+                         country_code text, started_at timestamptz DEFAULT now(),
+                         finished_at timestamptz, state text, verdict text,
+                         cost_cts numeric)""")
+
+
+def test_qualifications_last_run_per_country_red_open_is_alerted(world):
+    """Dernier passage TERMINÉ par pays (date, verdict, coût) ; À REGARDER seulement si
+    un pays OUVERT a un dernier verdict rouge. Un rouge plus ancien suivi d'un vert ne
+    compte pas ; un pays fermé rouge n'alerte pas ; un passage en cours est signalé."""
+    _seed(world.db)
+    _countries_tables(world.db)
+    _qualif_tables(world.db)
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("INSERT INTO guest_countries (country_code, status) VALUES "
+                  "('ES','open'), ('CH','open'), ('IE','closed')")
+        for cc, ago, state, verdict, cost in (
+                ("ES", "3 days", "done", "vert", 900), ("ES", "1 day", "done", "rouge", 950),
+                ("CH", "5 days", "done", "rouge", 800), ("CH", "2 days", "done", "orange", 700),
+                ("IE", "1 day", "done", "rouge", 1000),
+                ("FR", "1 day", "stopped", "non_concluant", 1500)):
+            c.execute("INSERT INTO guest_qualifications (id, country_code, finished_at, "
+                      f"state, verdict, cost_cts) VALUES (%s, %s, now() - interval '{ago}',"
+                      " %s, %s, %s)", (uuid.uuid4(), cc, state, verdict, cost))
+        c.execute("INSERT INTO guest_qualifications (id, country_code, state) VALUES "
+                  "(%s, 'IT', 'running')", (uuid.uuid4(),))
+    text, alerts = world.report()
+    sec = text.split("── Qualification des pays", 1)[1].split("\n──", 1)[0]
+    assert "ES — " in sec and "verdict ROUGE, 950.00 ct — pays OUVERT" in sec
+    assert "CH — " in sec and "verdict ORANGE, 700.00 ct — pays OUVERT" in sec
+    assert "verdict ROUGE, 1000.00 ct" in sec and "IE — " in sec
+    assert "verdict NON CONCLUANT, 1500.00 ct (arrêté par le plafond)" in sec
+    assert "IT — passage en cours ou interrompu" in sec
+    q = [a for a in alerts if a.startswith("qualification")]
+    assert len(q) == 1 and "ES est OUVERT" in q[0]
+    assert "qualification : ES" in _block(text)
+
+
+def test_qualifications_none_and_missing_migration(world):
+    _seed(world.db)
+    text, _a = world.report()
+    assert "table absente (migration 057 non appliquée)" in text
+    _qualif_tables(world.db)
+    text, alerts = world.report()
+    assert "aucun passage terminé" in text
+    assert not any(a.startswith("qualification") for a in alerts)
+
+
+def test_web_failures_of_a_qualification_guide_labelled_not_alerted(world):
+    """Une collecte perdue sur un guide de QUALIFICATION (hors vente) : listée avec
+    l'étiquette [qualification], hors « À REGARDER » — aucun client ne l'a reçu."""
+    _seed(world.db)
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("ALTER TABLE properties ADD COLUMN qualification_id uuid")
+    _seed_web_failures(world.db, {"markets": {"ok": False, "error": "x"}},
+                       cc="CH", token="9a9a9a9a9a9a")
+    with psycopg.connect(world.db, autocommit=True) as c:
+        c.execute("UPDATE properties SET qualification_id = %s WHERE guide_token = "
+                  "'9a9a9a9a9a9a'", (uuid.uuid4(),))
+    _seed_web_failures(world.db, {"markets": {"ok": False, "error": "y"}},
+                       cc="ES", token="5b5b5b5b5b5b")
+    text, alerts = world.report()
+    assert "[qualification] 9a9a9a9a — Grangegorman, CH" in text
+    assert "9a9a9a9a" not in _block(text)
+    assert "5b5b5b5b — Grangegorman, ES" in _block(text)
+    assert sum("collectes web perdues" in a for a in alerts) == 1

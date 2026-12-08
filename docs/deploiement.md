@@ -832,6 +832,46 @@ relances faites, prochaine relance (ou « main à l'exploitant ») — chacune d
 « À REGARDER ». Section « Pays du guide voyageur » : pays fermés par le coupe-circuit, dans
 « À REGARDER » avec la commande de réouverture.
 
+### 1.26 Banc de qualification par pays, partie A (V2-111)
+
+Qualifier un pays = trois guides d'essai hors vente (grande ville, station, village choisis
+par les données Overture), contrôlés automatiquement, et un rapport d'une page. **Le banc
+n'ouvre ni ne ferme aucun pays** : c'est André qui décide, avec `ops/guest_countries.py`.
+
+Migration **057** (appliquée par `deploy.sh`) : `guest_qualifications`,
+`guest_qualification_sites`, `properties.qualification_id`. Rejouable sans effet.
+
+```bash
+# À blanc (par défaut) : lieux retenus et pourquoi, coût maximal et durée estimés.
+# Aucun appel IA, aucune fiche. Le premier repérage d'un pays lit Overture sur S3
+# (ES ≈ 5 min, FR ≈ 9 min, mémoire < 300 Mo) puis le garde en cache.
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/qualify_country.py ES
+
+# Dérouler (≈ 3 guides, plafond 1500 ct par défaut — vérifié AVANT chaque guide)
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/qualify_country.py ES --run
+
+# Lieux imposés (ville ; station ; village)
+… qualify_country.py CH --run --sites "46.23,7.36,Sion;46.02,7.75,Zermatt;46.29,7.13,Ovronnaz"
+
+# Reprise : relancer la même commande (au besoin --max-cost-cts plus haut) ;
+# --restart abandonne le passage inachevé ; --rescan relit Overture.
+```
+
+Exige la retenue V2-107 (`CASAGUIDE_GUEST_HOLD_ON` non vide), sinon refus.
+Plafond par défaut réglable par `CASAGUIDE_QUALIFY_MAX_COST_CTS`. Seuils des contrôles et du
+choix des lieux : `backend/api/qualify_rules.py` (un seul fichier).
+
+**Rapport** : affiché, stocké en JSON (`guest_qualifications.report`) et écrit dans
+`backend/var/qualification/CC-AAAA-MM-JJ.md` (hors dépôt). Verdict vert / orange / rouge /
+non concluant (moins de trois lieux, ou passage arrêté par le plafond). Limites dites dans
+le rapport : exactitude des numéros d'urgence et existence réelle des lieux non vérifiées
+(partie B, auditeur).
+
+**Guides de qualification** : publiés (lien dans le rapport), jamais vendus, jamais source
+de copie, sans commande. Recette : section « Qualification des pays » (À REGARDER si un pays
+OUVERT a un dernier verdict rouge) ; « Collectes web en échec » les étiquette
+`[qualification]` sans alerte.
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

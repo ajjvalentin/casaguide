@@ -545,12 +545,16 @@ def find_recent_guest_guide_near(conn, lat: float, lon: float,
     écarte un guide de l'autre côté d'une frontière (numéros d'urgence, faits de zone).
 
     V2-102a : un APERÇU n'est jamais une source de copie — seuls les guides à l'étape
-    `complete` sont retenus."""
+    `complete` sont retenus.
+
+    V2-111 : un guide de QUALIFICATION d'un pays (`qualification_id` posé dès la création
+    de sa fiche, avant toute publication) n'est JAMAIS une source de copie."""
     return conn.execute(
         f"""SELECT {_PROP_COLS} FROM properties
             WHERE guest_guide AND NOT demo AND status = 'published' AND geom IS NOT NULL
               AND guest_stage = 'complete'
               AND cloned_from IS NULL
+              AND qualification_id IS NULL
               AND (%s::text IS NULL OR country_code = upper(%s::text))
               AND created_at > now() - make_interval(days => %s)
               AND ST_DWithin(geom::geography,

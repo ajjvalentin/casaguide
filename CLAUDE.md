@@ -617,6 +617,7 @@ psql -d casaguide -f db/migrations/050_poi_has_location.sql # fiche sans emplace
 psql -d casaguide -f db/migrations/051_sector_memory_by_place.sql # mémoire de secteur par LIEU : area_facts.geom/density/commune_norm/superseded_at/legacy_key, properties.official_commune/place_label/area_fact_ids, editorial_picks.sector_fact_id (V2-97)
 psql -d casaguide -f db/migrations/055_guest_countries.sql # registre des pays du guide voyageur (guest_countries + journal guest_country_events + demandes guest_country_requests ; ES/CH ouverts une fois) (V2-106)
 psql -d casaguide -f db/migrations/056_guest_order_hold.sql # commande voyageur RETENUE : état held + colonnes held_at/hold_attempts/hold_next_at/hold_reason/hold_email_at/hold_exhausted_at, guest_countries.held_streak (coupe-circuit) (V2-107)
+psql -d casaguide -f db/migrations/057_guest_qualifications.sql # banc de qualification par pays : passages guest_qualifications + lieux d'essai guest_qualification_sites + properties.qualification_id (V2-111)
 
 # Backend
 cd backend
@@ -1739,6 +1740,44 @@ exposé, peer auth).
   `voyageur-pin.test.mjs` (harnais 390×844 tactile + 1280×800 souris, Leaflet simulé à
   état : Mercator, `<img>` sans icône, glissement façon `L.Draggable`, double init
   refusée) ; les stubs Leaflet des autres harnais du parcours ont `divIcon`.
+- **Banc de qualification par pays, partie A (V2-111, migration 057, `api/qualify*.py`,
+  `ops/qualify_country.py`)** : trois lieux d'essai (grande ville, station, village)
+  choisis par les DONNÉES Overture (aucune liste de villes, aucune IA) — grille de mailles
+  de `SITE_CELL_DEG` comptant hébergements / sorties / commerces, ancre = centre des
+  hébergements de la maille, libellé = commune la plus citée, tri TOTAL (ex æquo départagés
+  par les coordonnées de maille), ≥ `SITE_MIN_DISTANCE_KM` entre eux sinon contrainte levée
+  et dite ; un profil sans candidat est omis → moins de trois lieux = « non concluant »,
+  jamais un lieu inventé. Repérage d'un pays lu sur S3 (ES 289 s / pic 273 Mo, FR 542 s —
+  dominé par le réseau) puis mis en cache par (pays, release, maille) dans
+  `backend/var/qualification/grid_*.json` (`--rescan` pour relire). **Seuils et réglages
+  dans UN fichier** : `api/qualify_rules.py`. Trois guides générés EN SÉQUENCE par
+  `generate_guest_guide` (sans commande, paiement ni e-mail client) ; `--run` refusé si la
+  retenue V2-107 est éteinte (un guide retenu compte comme panne). **Hors vente** :
+  `properties.qualification_id` posé par `on_property` AVANT toute publication ;
+  `repo.find_recent_guest_guide_near` exige `qualification_id IS NULL` (seul changement du
+  chemin de vente) — un guide de qualification n'est JAMAIS source de copie ; il n'a pas
+  de commande, donc n'entre dans aucun compteur de ventes (`guest_guide_orders`). Pendant
+  SA génération le processus coupe le cache de proximité (`guest_cache_max_age_days = 0`,
+  rétabli dans un `finally`) : il génère, il ne recopie jamais un guide vendu voisin.
+  Mémoire de secteur et mémoire par lieu en profitent (voulu). Contrôles PURS
+  (`api/qualify_checks.py`, vert / orange / rouge / « non mesurable », chiffres, défauts
+  bornés à `MAX_DEFECTS_LISTED`) sur ce que voit le client (`_assemble_guide`), tolérance
+  du village nommée (`VILLAGE_TOLERANT`) ; urgences : présence, forme, identité entre les
+  trois — **aucune table de numéros de référence** (exactitude = partie B) ; téléphones :
+  indicatif seulement (`content_rules._CODE_OF`, aucune dépendance) ; sites web : un GET
+  par site, sans redirection, échantillon déterministe de 20, 5 s, rythme 0,5 s (seul
+  réseau du banc). Plafond `--max-cost-cts` (1500) vérifié AVANT chaque guide (un guide
+  entamé va à son terme) ; coût = somme d'`api_costs` des fiches du passage. Reprise :
+  passage `running`/`stopped` repris au guide suivant, guide `done` jamais refait ni
+  repayé, `--restart` abandonne. **N'écrit JAMAIS** dans `guest_countries` /
+  `guest_country_events` : le verdict est une information, André ouvre le pays. Rapport :
+  terminal, `guest_qualifications.report`, `backend/var/qualification/CC-AAAA-MM-JJ.md`.
+  Recette « Qualification des pays » (À REGARDER si pays OUVERT + dernier verdict rouge) ;
+  « Collectes web en échec » étiquette `[qualification]` sans alerte. Couvert par
+  `tests/test_qualify_sites.py` (vraie requête DuckDB sur parquet local),
+  `test_qualify_checks.py` (faux serveur httpx), `test_qualify_run.py` (pipeline réel,
+  achat simulé à 20 m sans copie), `test_migrations_replay.py` (057), `test_recette.py`.
+  Runbook : `docs/deploiement.md` § 1.26.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

@@ -516,3 +516,62 @@ def test_056_guest_order_hold_replays_without_touching_held_orders(scratch_db):
         r = _psql(scratch_db, ROOT / "db" / "migrations" / "056_guest_order_hold.sql")
         assert r.returncode == 0, r.stderr[-800:]
         assert snapshot() == first
+
+
+def test_057_guest_qualifications_replays_without_effect(scratch_db):
+    """V2-111 (migration 057) : passages du banc de qualification, lieux d'essai, et
+    `properties.qualification_id` (sans clé étrangère, comme `cloned_from`). Base portant
+    un passage dans CHAQUE état, un lieu dans chaque état et une fiche marquée : le rejeu
+    COMPLET des migrations passe, puis 057 rejouée deux fois de plus ne change rien."""
+    for f in (ROOT / "db" / "schema.sql", ROOT / "db" / "seed.sql"):
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    with psycopg.connect(scratch_db) as conn:
+        qids = []
+        for st, verdict in (("running", None), ("done", "vert"), ("stopped", "non_concluant"),
+                            ("failed", None), ("done", "rouge"), ("done", "orange")):
+            qids.append(conn.execute(
+                "INSERT INTO guest_qualifications (country_code, state, verdict, "
+                " sites_source, max_cost_cts) VALUES ('ES', %s, %s, 'data', 1500) "
+                "RETURNING id", (st, verdict)).fetchone()[0])
+        for i, (st, prof) in enumerate((("pending", "city"), ("generating", "resort"),
+                                        ("done", "village"), ("failed", "city"))):
+            conn.execute(
+                "INSERT INTO guest_qualification_sites (qualification_id, ord, profile, "
+                " label, lat, lon, state) VALUES (%s, %s, %s, 'L', 1, 1, %s)",
+                (qids[0], i + 1, prof, st))
+        owner = conn.execute("SELECT id FROM owners LIMIT 1").fetchone()
+        if owner is None:
+            owner = conn.execute("INSERT INTO owners (email, full_name) VALUES "
+                                 "('rejeu57@example.invalid', 'R') RETURNING id").fetchone()
+        conn.execute("INSERT INTO properties (owner_id, name, address_line1, city, country_code, "
+                     "qualification_id) VALUES (%s, 'Q', 'Rue 1', 'Sion', 'CH', %s)",
+                     (owner[0], qids[1]))
+        conn.commit()
+
+    def snapshot():
+        with psycopg.connect(scratch_db) as conn:
+            return (conn.execute("SELECT id, state, verdict FROM guest_qualifications "
+                                 "ORDER BY id").fetchall(),
+                    conn.execute("SELECT qualification_id, ord, state FROM "
+                                 "guest_qualification_sites ORDER BY ord").fetchall(),
+                    conn.execute("SELECT qualification_id FROM properties WHERE "
+                                 "qualification_id IS NOT NULL").fetchall(),
+                    conn.execute("SELECT indexname FROM pg_indexes WHERE tablename IN "
+                                 "('guest_qualifications', 'guest_qualification_sites', "
+                                 "'properties') ORDER BY 1").fetchall(),
+                    conn.execute("SELECT conname FROM pg_constraint WHERE conrelid IN "
+                                 "('guest_qualifications'::regclass, "
+                                 "'guest_qualification_sites'::regclass) ORDER BY 1"
+                                 ).fetchall())
+
+    for f in MIGRATIONS:
+        r = _psql(scratch_db, f)
+        assert r.returncode == 0, f"{f.name} : {r.stderr[-800:]}"
+    first = snapshot()
+    assert len(first[0]) == 6 and len(first[1]) == 4 and len(first[2]) == 1
+    assert ("idx_properties_qualification",) in first[3]
+    for _ in range(2):
+        r = _psql(scratch_db, ROOT / "db" / "migrations" / "057_guest_qualifications.sql")
+        assert r.returncode == 0, r.stderr[-800:]
+        assert snapshot() == first
