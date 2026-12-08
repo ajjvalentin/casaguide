@@ -295,6 +295,7 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
         summary["service_dropped"] += len(dropped)
         summary["service_qualified"] += qualified
         return kept
+    unanswered: set[int] = set()
     try:
         with conn.transaction():
             with web_location.scope(prop.get("_web_loc"), step):
@@ -310,16 +311,27 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
             # mémoire → il restait « inconnu » et relançait l'appel à CHAQUE guide (Altea :
             # trois appels, 33,5 ct). « Demandé, rien trouvé » est une réponse : on la
             # retient comme `{}` — jamais redemandée dans le délai de fraîcheur.
-            learned = {claude_enrich._norm_service_name(p.get("name")): {} for p in todo}
+            # V2-112 — réponse TRONQUÉE au plafond : un lieu absent de la réponse n'a pas
+            # été « demandé, rien trouvé », il n'a pas été RÉPONDU. Ni mémoire négative
+            # (il sera redemandé au guide suivant), ni retrait (ci-dessous).
+            truncated = bool(meta.get("truncated"))
+            learned = ({} if truncated else
+                       {claude_enrich._norm_service_name(p.get("name")): {} for p in todo})
             learned.update(qual)
             merged = sector.merge_map((dec.content or {}).get("by_name"), learned)
             mem.put(conn, fact_type,
-                    {"by_name": merged, "v": claude_enrich.SERVICE_RULES_SCHEMA_V},
+                    {"by_name": merged, "v": claude_enrich.SERVICE_RULES_SCHEMA_V,
+                     **claude_enrich.truncation_mark(meta)},
                     settings.anthropic_model)
             qual = merged
+            if truncated:
+                unanswered = {id(p) for p in todo
+                              if claude_enrich._norm_service_name(p.get("name"))
+                              not in merged}
             db.job_step(conn, job_id, step,
                         {"ok": True, **dec.step_note(meta["cost_cts"]), **mem.note(fact_type),
-                         "asked": len(todo), "from_memory": len(pois) - len(todo)})
+                         "asked": len(todo), "from_memory": len(pois) - len(todo),
+                         **({"unanswered_kept": len(unanswered)} if unanswered else {})})
     except Exception as exc:  # noqa: BLE001 — best-effort : jamais de retrait faute de web
         log.warning("Règles de service (%s / %s) non résolues : %s",
                     code, prop["city"], exc)
@@ -330,7 +342,14 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
                      "cost_cts": round(c, 2)})
         conn.commit()
         return pois
-    kept, dropped, qualified = claude_enrich.apply_service_rules(pois, qual)
+    # Lieux non répondus d'une réponse tronquée : gardés tels quels, jamais retirés.
+    ruled = [p for p in pois if id(p) not in unanswered]
+    kept_r, dropped, qualified = claude_enrich.apply_service_rules(ruled, qual)
+    if unanswered:
+        keep_ids = {id(p) for p in kept_r} | unanswered
+        kept = [p for p in pois if id(p) in keep_ids]
+    else:
+        kept = kept_r
     summary["service_dropped"] += len(dropped)
     summary["service_qualified"] += qualified
     if dropped:
@@ -373,7 +392,8 @@ def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
                                   _label(prop), prop["country_code"], ai, today=today)
         renters = sector.merge_items((dec.content or {}).get("renters"), renters)
         mem.put(conn, claude_enrich.RENTAL_WEB_FACT_TYPE,
-                {"renters": renters, "v": claude_enrich.RENTAL_WEB_SCHEMA_V},
+                {"renters": renters, "v": claude_enrich.RENTAL_WEB_SCHEMA_V,
+                 **claude_enrich.truncation_mark(meta)},
                 settings.anthropic_model)
         spent = meta["cost_cts"]
       except Exception as exc:  # noqa: BLE001 — best-effort (web/parse)
@@ -595,7 +615,7 @@ def _discover_editorial_sorties(conn, prop: dict, ai, job_id: str,
                      # V2-81 : coût RÉEL de la collecte du secteur, et ce qui l'a
                      # dimensionnée
                      "cost_cts": round(meta["cost_cts"], 2), "density": density,
-                     "target": target},
+                     "target": target, **claude_enrich.truncation_mark(meta)},
                     settings.anthropic_model)
         elif reserved:
             mem.forget(conn, REPUTED_FACT_TYPE, sector_id)
@@ -2107,6 +2127,16 @@ def _record_web_health(conn, prop: dict, job_id: str, summary: dict) -> None:
                     db.job_step_merge(conn, job_id, name, mark)
                 db.job_step(conn, job_id, "web_location", loc)
             summary["web_location"] = loc
+        # V2-112 : réponses restées TRONQUÉES au plafond — objets entiers gardés, étape
+        # `ok` (ce n'est pas une panne) ; l'étape le dit.
+        trunc = dict(job_log.truncated) if job_log is not None else {}
+        for name, kept in sorted(trunc.items()):
+            db.job_step_merge(conn, job_id, name,
+                              {"truncated": True, "truncated_kept": kept})
+        if trunc:
+            summary["web_truncated"] = trunc
+            _progress("  ⚠ réponse(s) tronquée(s) au plafond, objets entiers gardés : "
+                      + ", ".join(f"{k} ({v})" for k, v in sorted(trunc.items())))
         with steptime.phase("web_failures"):
             steps, _costs = db.job_steps_and_costs(conn, job_id)
             failures = web_location.web_failures(steps)
@@ -3429,7 +3459,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                     (bs_dec.content or {}).get("sitters"), sitters)
                                 mem.put(conn, claude_enrich.BABYSITTER_FACT_TYPE,
                                         {"sitters": sitters,
-                                         "v": claude_enrich.BABYSITTER_SCHEMA_V},
+                                         "v": claude_enrich.BABYSITTER_SCHEMA_V,
+                                         **claude_enrich.truncation_mark(meta)},
                                         settings.anthropic_model)
                             created = 0
                             for s in sitters:

@@ -211,6 +211,15 @@ _UI7: dict[str, dict[str, str]] = {
                               "de": "U-Bahn am Flughafen: {name}",
                               "nl": "Metro op de luchthaven: {name}",
                               "sq": "Metro në aeroport: {name}"},
+    # V2-112 : aéroport joignable SEULEMENT par ferry (aucun autre par la route) — le
+    # temps n'est pas « en voiture », il comprend une traversée.
+    "drive_ferry": {"fr": "min, traversée en ferry comprise",
+                    "en": "min, including a ferry crossing",
+                    "es": "min, travesía en ferry incluida",
+                    "it": "min, traversata in traghetto inclusa",
+                    "de": "Min., inklusive Fährüberfahrt",
+                    "nl": "min, inclusief overtocht per veerboot",
+                    "sq": "min, përfshirë kalimin me traget"},
     "rail_planner": {"fr": "Horaires des trains ({operator})",
                      "en": "Train times ({operator})", "es": "Horarios de trenes ({operator})",
                      "it": "Orari dei treni ({operator})", "de": "Zugverbindungen ({operator})",
@@ -1171,6 +1180,16 @@ def _drive_or_estimate(poi: dict) -> int | None:
     return max(1, round(d / 1000 / _DRIVE_EST_KMH * 60)) if d else None
 
 
+def _by_ferry(poi: dict) -> bool:
+    """Aéroport joignable seulement par ferry (V2-112, `completion_meta._airport.ferry`)."""
+    return poi.get("category_code") == "airport" and _airport_meta(poi).get("ferry") is True
+
+
+def _drive_unit(poi: dict, lang: str) -> str:
+    """Unité du temps « en voiture » — sauf traversée en ferry (V2-112)."""
+    return _t7(lang, "drive_ferry") if _by_ferry(poi) else _t(lang, "drive")
+
+
 def _fmt_dist(poi: dict, lang: str = "fr") -> tuple[str, str]:
     """Distance « voyageur » (V2-24). Le mode de trajet préféré de la catégorie
     (`travel_mode`) prime sur l'auto :
@@ -1184,13 +1203,13 @@ def _fmt_dist(poi: dict, lang: str = "fr") -> tuple[str, str]:
     drive = _drive_or_estimate(poi)
     mode = poi.get("travel_mode")
     if mode == "driving" and drive is not None:
-        return str(drive), _t(lang, "drive")
+        return str(drive), _drive_unit(poi, lang)
     if mode == "walking" and walk is not None and (drive is None or walk <= _WALK_MODE_MAX):
         return str(walk), _t(lang, "walk")
     if walk is not None and walk <= _WALK_AUTO_MAX:
         return str(walk), _t(lang, "walk")
     if drive is not None:
-        return str(drive), _t(lang, "drive")
+        return str(drive), _drive_unit(poi, lang)
     if walk is not None:
         return str(walk), _t(lang, "walk")
     return "–", ""
@@ -1621,7 +1640,7 @@ def _render_transport(pois: list[dict], home_lat: Any, home_lon: Any,
         local_html = _render_poi_local(p, lang, addr=False, echo=False,
                                        disp=_name_pair(p)[0])
         drive = p.get("drive_min")
-        dur = (f'<span class="trip-dur">{_esc(str(drive))} {_esc(_t(lang, "drive"))}</span>'
+        dur = (f'<span class="trip-dur">{_esc(str(drive))} {_esc(_drive_unit(p, lang))}</span>'
                if drive is not None else "")
         # Itinéraire de PLANIFICATION Google Maps : origine lieu → logement.
         if p.get("lat") is not None and p.get("lon") is not None:
@@ -3115,6 +3134,8 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
                 # de la carte des urgences côté client (`fitEmergency`).
                 "dist_m": _poi_dist_m(p),
                 "travel_mode": p.get("travel_mode"), "phone": p.get("phone"),
+                # V2-112 : clé présente SEULEMENT pour un aéroport atteint par ferry.
+                **({"ferry": True} if _by_ferry(p) else {}),
                 # V2-86 : le site, comme dans la fiche — seulement une URL http(s) (jamais
                 # un `javascript:` dans un lien de popup).
                 "website": (p.get("website") if re.match(r"(?i)^https?://", p.get("website") or "")

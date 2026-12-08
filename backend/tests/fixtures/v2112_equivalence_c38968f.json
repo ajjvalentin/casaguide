@@ -1,0 +1,113 @@
+{
+ "costs": [
+  [
+   "estancos",
+   1853,
+   3.4185
+  ]
+ ],
+ "fact": {
+  "estancos": [
+   {
+    "name": "Estanco nº 12",
+    "phone": "+34 932 00 00 12",
+    "place_address": "Carrer de Mallorca 12, 08029 Barcelona",
+    "source_url": "https://estanco12.test/contacto",
+    "verified_on": "2026-12-08",
+    "website": "https://estanco12.test"
+   },
+   {
+    "name": "Expendeduría nº 245",
+    "place_address": "Carrer d'Aragó 245, 08007 Barcelona",
+    "source_url": "https://expendeduria245.test",
+    "verified_on": "2026-12-08"
+   }
+  ],
+  "raw": 2,
+  "v": 2
+ },
+ "pois": [
+  {
+   "address": "Carrer de Mallorca 12, 08029 Barcelona",
+   "category_code": "tobacco",
+   "completion_meta": {
+    "_estanco": {
+     "approx": false,
+     "source_url": "https://estanco12.test/contacto"
+    }
+   },
+   "name": "Estanco nº 12",
+   "phone": "+34 932 00 00 12",
+   "source": "claude",
+   "source_ref": "claude:estancos:estanco-no-12",
+   "status": "suggested",
+   "subtype": "estanco",
+   "website": "https://estanco12.test"
+  },
+  {
+   "address": "Carrer d'Aragó 245, 08007 Barcelona",
+   "category_code": "tobacco",
+   "completion_meta": {
+    "_estanco": {
+     "approx": false,
+     "source_url": "https://expendeduria245.test"
+    }
+   },
+   "name": "Expendeduría nº 245",
+   "phone": null,
+   "source": "claude",
+   "source_ref": "claude:estancos:expendeduria-no-245",
+   "status": "suggested",
+   "subtype": "estanco",
+   "website": null
+  }
+ ],
+ "requests": [
+  {
+   "max_tokens": 4000,
+   "messages": [
+    {
+     "content": "Tu recenses les ESTANCOS (bureaux de tabac LICENCIÉS) de la commune de L'Eixample, Barcelona (ES).\n\nCE QU'ON CHERCHE — le réseau d'État, sous son nom local : « estanco » / « expendeduría de\ntabaco y timbre » (Espagne), « tabaccheria » (Italie), « bureau de tabac » (France),\n« tabacaria » (Portugal), « Trafik » (Autriche). C'est le commerce qui vend AUSSI les\ntimbres, les tickets de transport, les recharges téléphoniques, parfois la vignette de\nstationnement — c'est POUR CELA que le voyageur le cherche.\n\nCE QU'ON NE VEUT PAS : les caves à cigares et boutiques à touristes (« La Casa del Habano »,\n« Cigar Shop »), les boutiques de vapotage/CBD, les supérettes qui vendent des cigarettes.\nElles ne rendent AUCUN de ces services.\n\nMÉTHODE : recherche web. Sources fiables : annuaire officiel du monopole, site de la MAIRIE,\npages jaunes locales, presse locale. Pour chaque estanco :\n- `name` : le nom ou l'enseigne (« Estanco nº 12 », « Expendeduría 3 — Tabacos Pérez ») ;\n- `place_address` : l'ADRESSE POSTALE telle qu'elle figure sur la source (rue + numéro +\n  code postal + commune) — INDISPENSABLE pour le placer ; sans elle, écarte l'entrée ;\n- `phone` : si disponible, sinon \"\" ;\n- `website` : l'URL du site officiel si le lieu en a un, sinon \"\" ;\n- `source_url` : l'URL de la preuve (https), `verified_on` : « 2026-12-08 ».\n\nRÈGLES STRICTES :\n- PREUVE OU RIEN : pas d'adresse précise + pas de source https → écartée. N'invente JAMAIS.\n- CHAQUE établissement a SON ADRESSE PROPRE. N'emprunte JAMAIS l'adresse (ni le nom) d'un\n  autre lieu de la liste : deux établissements distincts au même point sont un MENSONGE sur\n  la carte. Si tu n'as pas l'adresse propre d'un lieu, laisse `place_address` VIDE plutôt\n  que d'en recopier une autre — il sera rattaché autrement, ou écarté.\n- Reste DANS la commune de L'Eixample, Barcelona, pas la ville voisine.\n- Une liste VIDE est un résultat parfaitement valide.\n\nRéponds UNIQUEMENT avec un objet JSON valide, sans markdown ni commentaire :\n{\n  \"estancos\": [\n    {\"name\": \"Estanco nº 12\", \"place_address\": \"12 calle Grande, L'Eixample, Barcelona\",\n      \"phone\": \"\", \"source_url\": \"https://...\", \"verified_on\": \"2026-12-08\"}\n  ]\n}\n",
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-4-6",
+   "tools": [
+    {
+     "max_uses": 5,
+     "name": "web_search",
+     "type": "web_search_20250305",
+     "user_location": {
+      "city": "L'Eixample, Barcelona",
+      "country": "ES",
+      "type": "approximate"
+     }
+    }
+   ]
+  }
+ ],
+ "steps": {
+  "estancos": {
+   "cost_cts": 3.42,
+   "created": 2,
+   "dropped_unproven": 0,
+   "kept": 2,
+   "key": "near",
+   "marked": 0,
+   "memory_m": 0,
+   "ok": true,
+   "radius_m": 5000,
+   "raw": 2,
+   "skipped_no_place": 0,
+   "skipped_stacked": 0,
+   "source": "fresh",
+   "why": "absent"
+  },
+  "web_failures": {
+   "count": 0,
+   "failures": []
+  }
+ },
+ "summary_cost": 3.4185,
+ "web_failures": []
+}

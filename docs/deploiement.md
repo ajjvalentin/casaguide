@@ -872,6 +872,35 @@ de copie, sans commande. Recette : section « Qualification des pays » (À REGA
 OUVERT a un dernier verdict rouge) ; « Collectes web en échec » les étiquette
 `[qualification]` sans alerte.
 
+### 1.27 Réponses tronquées et aéroports par ferry (V2-112)
+
+Aucune migration. Un réglage nouveau, facultatif :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `CASAGUIDE_JSON_RETRY_MAX_TOKENS` | `16000` | Plafond de sortie maximal d'un essai relancé après une réponse tronquée (`stop_reason=max_tokens`). Le plafond double à chaque essai tronqué, sans dépasser cette valeur. Le nombre d'essais reste `CASAGUIDE_WEB_SEARCH_ATTEMPTS` (2). |
+
+Ce qui change à l'exploitation :
+
+- Une collecte dont la réponse reste coupée garde les objets entiers reçus : l'étape est
+  `ok` avec `truncated: true` et `truncated_kept: N` dans `steps.<étape>`, la ligne
+  « ⚠ réponse(s) tronquée(s) au plafond » s'affiche dans la progression. **Ce n'est pas
+  une panne** : le guide n'est pas retenu. Le fait de secteur mémorisé porte
+  `truncated: true` ; `ops/sector_memory.py` l'affiche « TRONQUÉ ».
+- Les aéroports : un appel de plus au service de routage (`OSRM_DRIVE_URL`, route
+  détaillée) par aéroport retenu. `steps.airports` dit `ferry`, `ferry_excluded`,
+  `ferry_kept`.
+
+Mesure de l'existant, lecture seule, sans réseau :
+
+```bash
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/airports_abroad.py
+```
+
+Liste les guides publiés (voyageur et logement séparément) dont un aéroport retenu est dans
+un autre pays que le guide. **Ce n'est pas la preuve d'un ferry** (Genève, Bâle-Mulhouse
+sont légitimes) : c'est la liste à regarder. Aucun rattrapage n'est fait.
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

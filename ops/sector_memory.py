@@ -99,6 +99,11 @@ def decide(conn, mem, rules: dict, sector, pipeline) -> list[dict]:
             why += " ; écarté(s) plus proche(s) : " + ", ".join(
                 f"{_WHY.get(p['why'], p['why'])} à {p['dist_m']} m ({p['age_days']} j)"
                 for p in passed)
+        if row is not None and (row["content"] or {}).get("truncated") is True:
+            # V2-112 : fait né d'une réponse tronquée au plafond — liste INCOMPLÈTE.
+            why += (f" ; TRONQUÉ ({(row['content'] or {}).get('truncated_kept', '?')} "
+                    f"objet(s) gardé(s))")
+            line["truncated"] = True
         line.update(action="mémoire" if dec.use else "collecte", why=why)
         out.append(line)
     return out

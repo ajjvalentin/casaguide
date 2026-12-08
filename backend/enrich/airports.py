@@ -515,6 +515,105 @@ def _drive_minutes(origin: tuple[float, float], cands: list[Airport],
     return out
 
 
+# ── Ferry (V2-112) : un aéroport ne se « rejoint par la route » que par la route ──
+#
+# Constat (Zahora, Barbate, 8/12) : la table OSRM emprunte les ferries comme des routes ;
+# la règle proposait Tanger (49 min) et Tétouan (55 min) — une traversée maritime vers un
+# autre continent. La table ne dit pas le mode ; l'itinéraire DÉTAILLÉ, si : chaque étape
+# (`RouteStep`) porte `mode` (« A string signifying the mode of transportation », API
+# OSRM v5) ; le profil voiture pose `mode.ferry` sur les voies `route=ferry` (et
+# `route=shuttle_train`), sérialisé « ferry » (`travelModeToString`). Un appel `route`
+# par aéroport que la règle s'apprête à retenir, jamais pour toute la liste.
+# Le PAYS n'est jamais un critère : Genève pour la Haute-Savoie reste légitime.
+
+FERRY_UNKNOWN = "inconnu"
+
+
+def route_uses_ferry(origin: tuple[float, float], dest: tuple[float, float],
+                     client, base_url: str | None = None) -> bool | None:
+    """L'itinéraire routier OSRM origine → destination emprunte-t-il un FERRY ? True /
+    False ; None si le service ne répond pas, refuse (HTTP 400, `code` ≠ « Ok » : NoRoute,
+    NoSegment…), ou ne dit pas le mode d'une étape. Ne fait jamais échouer l'appelant et
+    ne déclenche pas le disjoncteur de la table (une panne de `route` ne dit rien de
+    `table`)."""
+    import httpx  # noqa: PLC0415
+    from . import distance   # noqa: PLC0415
+    base = base_url or settings.osrm_drive_url
+    if base in distance._UNAVAILABLE:
+        return None
+    coords = f"{origin[1]},{origin[0]};{dest[1]},{dest[0]}"
+    try:
+        resp = client.get(f"{base}/route/v1/driving/{coords}",
+                          params={"overview": "false", "steps": "true"},
+                          headers={"User-Agent": settings.user_agent},
+                          timeout=distance._OSRM_TIMEOUT_S)
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        if data.get("code") != "Ok" or not data.get("routes"):
+            return None
+        modes = [st.get("mode") for leg in (data["routes"][0].get("legs") or [])
+                 for st in (leg.get("steps") or [])]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError,
+            IndexError):
+        return None
+    if not modes or any(not isinstance(m, str) for m in modes):
+        return None
+    return "ferry" in modes
+
+
+def choose_by_road(origin: tuple[float, float], matched: list[Airport],
+                   drive_minutes: dict[str, float | None],
+                   ferry_of) -> tuple[list[Choice], list[Choice], dict]:
+    """`choose`, puis la garde du FERRY (V2-112). `ferry_of(airport) -> True|False|None`
+    n'est appelé que pour un aéroport que la règle RETIENT, une fois au plus par aéroport.
+
+    Un aéroport retenu atteint par ferry sort du classement et la règle se rejoue sur les
+    candidats restants (les suivants entrent alors en jeu), jusqu'à une sélection sans
+    ferry. Si la règle ne retient plus RIEN (île sans aéroport joignable par la route), la
+    première sélection est gardée, ses aéroports à ferry marqués. Un mode inconnu (`None`)
+    vaut le comportement d'avant : l'aéroport reste, noté « inconnu ». PURE hors `ferry_of`.
+
+    Rend `(final, abandonnés faute d'OSM, note)` ; `note` = `{checked: {iata: True|False|
+    "inconnu"}, excluded: [...], kept_with_ferry: [...]}`."""
+    first, missing = choose(origin, matched, drive_minutes)
+    checked: dict[str, bool | None] = {}
+    excluded: list[Choice] = []
+    all_missing = list(missing)
+    final = first
+    while True:
+        for c in final:
+            if c.airport.iata not in checked:
+                checked[c.airport.iata] = ferry_of(c.airport)
+        by_sea = [c for c in final if checked[c.airport.iata] is True]
+        if not by_sea:
+            break
+        excluded.extend(by_sea)
+        gone = {c.airport.iata for c in excluded}
+        pool = [a for a in matched if a.iata not in gone]
+        again, miss = choose(origin, pool, drive_minutes) if pool else ([], [])
+        for m in miss:
+            if all(m.airport.iata != x.airport.iata for x in all_missing):
+                all_missing.append(m)
+        if not again:
+            final = None
+            break
+        final = again
+    kept_with_ferry: list[str] = []
+    if final is None:                       # aucun aéroport joignable par la route
+        final, excluded = first, []
+        all_missing = list(missing)
+        kept_with_ferry = [c.airport.iata for c in first
+                           if checked.get(c.airport.iata) is True]
+    note = {"checked": {k: (FERRY_UNKNOWN if v is None else v)
+                        for k, v in checked.items()},
+            "excluded": [{"iata": c.airport.iata, "name": c.airport.name,
+                          "reason": c.reason, "drive_min": c.drive_min}
+                         for c in excluded],
+            "kept_with_ferry": kept_with_ferry}
+    return final, all_missing, note
+
+
 def harvest(origin: tuple[float, float], client, country_lang: str | None = None,
             *, airports_list: list[Airport] | None = None) -> tuple[list[dict], dict]:
     """POI `airport` d'un logement selon la règle V2-96, et la trace du choix.
@@ -544,13 +643,25 @@ def harvest(origin: tuple[float, float], client, country_lang: str | None = None
                                            timeout_s=timeout_s)
         matched = match_osm(cands, elements)
         drive = _drive_minutes(origin, matched, client)
+        # V2-112 : un appel `route` par aéroport que la règle retient (mode « ferry »).
+        final, missing, ferry = choose_by_road(
+            origin, matched, drive,
+            lambda a: route_uses_ferry(origin, a.access or (a.lat, a.lon), client))
     finally:
         if owned:
             client.close()
-    final, missing = choose(origin, matched, drive)
     trace["not_in_osm"] = [{"iata": c.airport.iata, "name": c.airport.name,
                             "reason": c.reason} for c in missing]
     trace["military"] = [a.iata for a in matched if a.military]
+    # V2-112 : mode de l'itinéraire de chaque aéroport retenu à un tour de la règle
+    # (« inconnu » = routage muet : comportement d'avant), aéroports écartés pour ferry,
+    # aéroports gardés malgré le ferry (aucun autre joignable par la route).
+    trace["ferry"] = ferry["checked"]
+    if ferry["excluded"]:
+        trace["ferry_excluded"] = ferry["excluded"]
+    if ferry["kept_with_ferry"]:
+        trace["ferry_kept"] = ferry["kept_with_ferry"]
+    by_sea = set(ferry["kept_with_ferry"])
     trace["chosen"] = [{"iata": c.airport.iata, "reason": c.reason,
                         "drive_min": c.drive_min, "crow_km": c.crow_km,
                         "pax": c.airport.pax}
@@ -562,6 +673,9 @@ def harvest(origin: tuple[float, float], client, country_lang: str | None = None
             continue
         p.pop("_tags", None)
         meta = choice_meta(c)
+        if c.airport.iata in by_sea:
+            # Joignable seulement par ferry : la fiche ne dira pas « en voiture ».
+            meta["ferry"] = True
         if c.airport.access:
             # La fiche se pose à l'aérogare (point OSM) : c'est là que le voyageur va,
             # et le temps affiché par le guide est celui de la route réelle.

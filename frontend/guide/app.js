@@ -38,6 +38,8 @@ function driveOrEstimate(p) {
 function fmtDist(p) {
   const mode = p.travel_mode;
   const drive = driveOrEstimate(p);
+  // V2-112 : aéroport joignable seulement par ferry — le temps comprend une traversée.
+  if (p.ferry === true && drive != null) return `${drive} min, traversée en ferry comprise`;
   if (mode === "driving" && drive != null) return `${drive} min en voiture`;
   if (mode === "walking" && p.walk_min != null && (drive == null || p.walk_min <= WALK_MODE_MAX))
     return `${p.walk_min} min à pied`;

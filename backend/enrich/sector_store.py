@@ -33,6 +33,11 @@ from enrich import db, sector
 from enrich.settings import settings
 
 
+def _is_truncated(content) -> bool:
+    """Le fait est-il né d'une réponse TRONQUÉE (V2-112, `claude_enrich.truncation_mark`) ?"""
+    return isinstance(content, dict) and content.get("truncated") is True
+
+
 class SectorMemory:
     def __init__(self, *, country_code: str, lat: float, lon: float,
                  density: int | None, place: dict, density_source: str = "none",
@@ -46,6 +51,8 @@ class SectorMemory:
         self.place_source = place_source
         self._found: dict[str, dict | None] = {}
         self._passed: dict[str, list[dict]] = {}   # plus proches refusés (V2-97c)
+        # V2-112 : faits retenus (relus ou écrits) nés d'une réponse TRONQUÉE.
+        self._truncated: dict[str, bool] = {}
         self.used: dict[str, str] = {}
 
     # ── Lecture ─────────────────────────────────────────────────────────────
@@ -93,6 +100,7 @@ class SectorMemory:
         self._passed[fact_type] = passed
         if chosen is not None:
             self.used[fact_type] = str(chosen["id"])
+        self._truncated[fact_type] = bool(dec.use and _is_truncated(chosen["content"]))
         return dec
 
     def get(self, conn, fact_type: str) -> tuple[dict | None, int | None]:
@@ -144,6 +152,7 @@ class SectorMemory:
                 self._found[fact_type] = {"id": fid, "content": content, "age_days": 0,
                                           "dist_m": 0}
         self.used[fact_type] = fid
+        self._truncated[fact_type] = _is_truncated(content)
         return fid
 
     def put_many(self, conn, facts: dict[str, dict], source: str) -> None:
@@ -167,6 +176,9 @@ class SectorMemory:
         out: dict = {"key": "near", "radius_m": self.radius_m}
         if row is not None and row.get("dist_m") is not None:
             out["memory_m"] = row["dist_m"]
+        if self._truncated.get(fact_type):
+            # V2-112 : le fait retenu est né d'une réponse tronquée (liste incomplète).
+            out["fact_truncated"] = True
         passed = self._passed.get(fact_type)
         if passed:
             # V2-97c : des faits plus proches ont été écartés (périmés / ancienne version)

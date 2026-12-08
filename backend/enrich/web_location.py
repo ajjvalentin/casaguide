@@ -361,6 +361,13 @@ class JobLog:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.by_step: dict[str, dict] = {}
+        # V2-112 : collectes dont la réponse est restée TRONQUÉE au plafond (objets
+        # entiers gardés) — {étape: objets gardés}, posé dans l'étape en fin de job.
+        self.truncated: dict[str, int] = {}
+
+    def add_truncated(self, step: str, kept: int) -> None:
+        with self._lock:
+            self.truncated[step] = self.truncated.get(step, 0) + kept
 
     def add(self, step: str, country: str, *, retried: bool,
             parent: str | None = None) -> None:
@@ -409,6 +416,14 @@ def note(country: str, *, retried: bool, parent: str | None = None) -> None:
     cur = _scope.get()
     if cur is not None:
         cur[0].add(cur[1], country, retried=retried, parent=parent)
+
+
+def note_truncated(kept: int) -> None:
+    """V2-112 : la réponse de la collecte en cours est restée tronquée au plafond ; `kept`
+    objets entiers gardés. Hors d'une collecte de job (tests, scripts) : rien."""
+    cur = _scope.get()
+    if cur is not None:
+        cur[0].add_truncated(cur[1], kept)
 
 
 # ── 5. Collectes web en échec d'un job (pur) ────────────────────────────────

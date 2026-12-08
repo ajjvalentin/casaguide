@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import datetime as _dt
 import json
+import logging
 import re
 import unicodedata
 
@@ -21,6 +22,8 @@ import anthropic
 from . import parallel, web_location
 from .overpass import TOBACCO_LICENSED_COUNTRIES, haversine_m
 from .settings import settings
+
+log = logging.getLogger("casaguide.claude_enrich")
 
 AREA_FACT_TYPES = ("emergency_numbers", "waste_rules", "noise_rules")
 
@@ -347,22 +350,40 @@ def _json_retry(one_call, *, label: str, max_tokens: int) -> tuple[dict, dict]:
     de prose/clôtures (`_parse_strict_json`), on **régénère UNE fois** la réponse sur
     JSON invalide (jamais un re-parse ; borné par `web_search_max_attempts`), on
     comptabilise le coût de CHAQUE essai (`meta['attempts']`), et l'échec final lève
-    `ClaudeJSONError` PORTANT les coûts + le `stop_reason` du dernier essai."""
+    `ClaudeJSONError` PORTANT les coûts + le `stop_reason` du dernier essai.
+
+    V2-112 : un essai TRONQUÉ (`stop_reason=max_tokens`) relance avec un plafond doublé
+    (borné par `json_retry_max_tokens`) ; le dernier essai encore tronqué rend les objets
+    ENTIERS reçus (`salvage_truncated_json`, `meta.truncated`), sinon l'échec d'avant.
+    Une réponse qui tient dans la limite suit exactement le chemin d'avant."""
     attempts: list[dict] = []
     last_stop: str | None = None
+    mt = max_tokens
+    tried: list[int] = []
     for attempt in range(1, settings.web_search_max_attempts + 1):
-        text, cost, stop_reason = one_call(max_tokens)
+        text, cost, stop_reason = one_call(mt)
         attempts.append(cost)
+        tried.append(mt)
         last_stop = stop_reason
+        salvaged: tuple[dict, int] | None = None
         try:
             data = _parse_strict_json(text)
         except ValueError:
             if attempt < settings.web_search_max_attempts:
+                # V2-112 : une réponse TRONQUÉE n'est jamais rejouée à l'identique —
+                # l'essai suivant part avec un plafond doublé (borné). Un JSON invalide
+                # pour une autre raison garde le plafond d'avant (chemin du HEAD).
+                if stop_reason == "max_tokens":
+                    mt = max(mt, min(mt * 2, settings.json_retry_max_tokens))
                 continue  # réponse RÉGÉNÉRÉE au tour suivant (jamais un re-parse)
-            raise ClaudeJSONError(
-                f"Réponse {label} non parsable après {attempt} essai(s) "
-                f"(stop_reason={stop_reason})", attempts=attempts,
-                stop_reason=last_stop)
+            if stop_reason == "max_tokens":
+                salvaged = salvage_truncated_json(text)
+            if salvaged is None:
+                raise ClaudeJSONError(
+                    f"Réponse {label} non parsable après {attempt} essai(s) "
+                    f"(stop_reason={stop_reason})", attempts=attempts,
+                    stop_reason=last_stop)
+            data = salvaged[0]
         meta = {
             "units": sum(c["units"] for c in attempts),
             "cost_cts": round(sum(c["cost_cts"] for c in attempts), 4),
@@ -370,7 +391,109 @@ def _json_retry(one_call, *, label: str, max_tokens: int) -> tuple[dict, dict]:
             "attempts": attempts,
             "stop_reason": last_stop,
         }
+        if tried[-1] != tried[0]:
+            meta["max_tokens"] = tried            # plafonds essayés, dans l'ordre
+        if salvaged is not None:
+            # Troncature au plafond : seuls les objets ENTIERS sont gardés. Ce n'est
+            # pas une panne de collecte ; l'étape le dit (`truncated`, `truncated_kept`).
+            meta["truncated"] = True
+            meta["truncated_kept"] = salvaged[1]
+            web_location.note_truncated(salvaged[1])
+            log.warning("Réponse %s tronquée au plafond (%s jetons) : %d objet(s) "
+                        "entier(s) gardé(s)", label, tried[-1], salvaged[1])
         return data, meta
+
+
+def truncation_mark(meta: dict | None) -> dict:
+    """Marque d'un FAIT DE SECTEUR né d'une réponse tronquée (V2-112) : `{truncated: True,
+    truncated_kept: n}` à poser dans le contenu mémorisé, `{}` sinon (contenu inchangé à
+    l'octet pour une réponse complète). Ce n'est PAS une version de schéma : le fait reste
+    consommable (`sector.memory_decision` ne lit que `v` et l'âge) ; la marque dit qu'il
+    est INCOMPLET (journal, `ops/sector_memory.py`)."""
+    if not (meta or {}).get("truncated"):
+        return {}
+    return {"truncated": True, "truncated_kept": int(meta.get("truncated_kept") or 0)}
+
+
+def salvage_truncated_json(text: str) -> tuple[dict, int] | None:
+    """Ce qui est COMPLET dans une réponse JSON coupée (`stop_reason=max_tokens`) — V2-112.
+    PURE. Rend `(objet, n)` ou None.
+
+    On lit l'objet racine clé par clé avec le décodeur standard (`raw_decode`) : une valeur
+    entière est gardée telle quelle ; la valeur coupée, si c'est une LISTE, est relue
+    élément par élément et seuls les éléments que le décodeur a lus en ENTIER sont gardés
+    — un objet n'est rendu par le décodeur qu'à son accolade fermante, donc un objet coupé
+    ne peut pas être gardé (pas d'heuristique de réparation, pas d'accolade ajoutée). Les
+    éléments qui ne sont pas des objets sont écartés (un nombre coupé « 12 » de « 123 »
+    serait lu entier). La lecture s'arrête à la coupure : rien de ce qui suit n'existe.
+
+    `n` = nombre d'objets entiers gardés dans les listes. Rien de récupérable (aucun objet
+    entier dans une liste, réponse non JSON, racine qui n'est pas un objet) → None : l'échec
+    reste celui d'avant."""
+    s = text.strip().removeprefix("```json").removeprefix("```").strip()
+    i = s.find("{")
+    if i == -1:
+        return None
+    dec = json.JSONDecoder()
+    n = len(s)
+
+    def ws(k: int) -> int:
+        while k < n and s[k] in " \t\r\n":
+            k += 1
+        return k
+
+    out: dict = {}
+    kept = 0
+    k = ws(i + 1)
+    while k < n:
+        if s[k] == "}":
+            break                                  # racine fermée (ne devrait pas arriver)
+        try:
+            key, k = dec.raw_decode(s, k)
+        except ValueError:
+            break
+        if not isinstance(key, str):
+            break
+        k = ws(k)
+        if k >= n or s[k] != ":":
+            break
+        k = ws(k + 1)
+        if k >= n:
+            break
+        try:
+            val, k = dec.raw_decode(s, k)
+        except ValueError:
+            if s[k] != "[":
+                break                              # valeur coupée, pas une liste : rien
+            items: list = []
+            j = ws(k + 1)
+            while j < n:
+                try:
+                    it, j = dec.raw_decode(s, j)
+                except ValueError:
+                    break                          # l'élément coupé : écarté
+                if isinstance(it, dict):
+                    items.append(it)
+                j = ws(j)
+                if j < n and s[j] == ",":
+                    j = ws(j + 1)
+                else:
+                    break
+            out[key] = items
+            kept += len(items)
+            break                                  # la coupure est ici : rien après
+        if isinstance(val, list):
+            kept += sum(1 for it in val if isinstance(it, dict))
+        out[key] = val
+        k = ws(k)
+        if k < n and s[k] == ",":
+            k = ws(k + 1)
+        else:
+            break
+    if not any(isinstance(v, list) and any(isinstance(x, dict) for x in v)
+               for v in out.values()):
+        return None
+    return out, kept
 
 
 def _one_plain_call(client: anthropic.Anthropic, prompt: str,
@@ -562,7 +685,8 @@ def fetch_food_delivery(city: str, country_code: str,
         clean.append(entry)
     note = (data.get("note") or "").strip() if isinstance(data.get("note"), str) else ""
     return {FOOD_DELIVERY_FACT_TYPE: {"platforms": clean, "note": note,
-                                      "v": FOOD_DELIVERY_SCHEMA_V}}, meta
+                                      "v": FOOD_DELIVERY_SCHEMA_V,
+                                      **truncation_mark(meta)}}, meta
 
 
 # ── Complétion des fiches de service : tel / site / horaires (V2-07 volet 2) ──
@@ -1280,7 +1404,7 @@ def fetch_estancos(city: str, country_code: str, client: anthropic.Anthropic,
         max_tokens=settings.estanco_max_tokens)
     clean, raw = _clean_web_places(data, "estancos", require_address=True, today=today)
     return {ESTANCO_FACT_TYPE: {"estancos": clean, "raw": raw,
-                                "v": ESTANCO_SCHEMA_V}}, meta
+                                "v": ESTANCO_SCHEMA_V, **truncation_mark(meta)}}, meta
 
 
 def fetch_shisha_bars(city: str, country_code: str, client: anthropic.Anthropic,
@@ -1298,7 +1422,7 @@ def fetch_shisha_bars(city: str, country_code: str, client: anthropic.Anthropic,
         max_tokens=settings.shisha_max_tokens)
     clean, raw = _clean_web_places(data, "bars", require_address=False, today=today)
     return {SHISHA_FACT_TYPE: {"bars": clean, "raw": raw,
-                               "v": SHISHA_SCHEMA_V}}, meta
+                               "v": SHISHA_SCHEMA_V, **truncation_mark(meta)}}, meta
 
 
 # ── Boutiques de tabac SPÉCIALISÉES (V2-89) ─────────────────────────────────────
@@ -1348,7 +1472,8 @@ def fetch_tobacco_shops(city: str, country_code: str, client: anthropic.Anthropi
         max_tokens=settings.tobacco_shop_max_tokens)
     clean, raw = _clean_web_places(data, "shops", require_address=True, today=today)
     return {TOBACCO_SHOP_FACT_TYPE: {"shops": clean, "raw": raw,
-                                     "v": TOBACCO_SHOP_SCHEMA_V}}, meta
+                                     "v": TOBACCO_SHOP_SCHEMA_V,
+                                     **truncation_mark(meta)}}, meta
 
 
 # ── Marchés hebdomadaires par zone : découverte CLAUDE + web (V2-07 volet 3) ──
@@ -1492,7 +1617,8 @@ def fetch_markets(city: str, country_code: str, client: anthropic.Anthropic,
         if lat is not None and lon is not None:
             entry["lat"], entry["lon"] = lat, lon
         clean.append(entry)
-    return {MARKET_FACT_TYPE: {"markets": clean, "v": MARKET_SCHEMA_V}}, meta
+    return {MARKET_FACT_TYPE: {"markets": clean, "v": MARKET_SCHEMA_V,
+                               **truncation_mark(meta)}}, meta
 
 
 # ── Activités du secteur : « que fait-on ici ? » (V2-71) ──────────────────────
@@ -1618,7 +1744,8 @@ def fetch_activities(city: str, country_code: str, client: anthropic.Anthropic,
                       "source_url": source_url, "verified_on": _s("verified_on") or today})
     # V2-73b : le fait porte sa version de schéma ; le positionnement (cascade stricte)
     # est tenté juste après par le pipeline → « v présent » = « positions tentées ».
-    return {ACTIVITIES_FACT_TYPE: {"activities": clean, "v": ACTIVITIES_SCHEMA_V}}, meta
+    return {ACTIVITIES_FACT_TYPE: {"activities": clean, "v": ACTIVITIES_SCHEMA_V,
+                                   **truncation_mark(meta)}}, meta
 
 
 # ── Commerces & services de village (V2-74) ──────────────────────────────────
@@ -1775,7 +1902,8 @@ def fetch_local_commerces(city: str, country_code: str, client: anthropic.Anthro
                       "phone": _s("phone") or None, "source_url": source_url,
                       "verified_on": _s("verified_on") or today})
     return {LOCAL_COMMERCE_FACT_TYPE: {"commerces": clean,
-                                       "v": LOCAL_COMMERCE_SCHEMA_V}}, meta
+                                       "v": LOCAL_COMMERCE_SCHEMA_V,
+                                       **truncation_mark(meta)}}, meta
 
 
 # ── Déduplication des marchés (pure — testée sans base ni réseau) ─────────────

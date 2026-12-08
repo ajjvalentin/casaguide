@@ -215,6 +215,11 @@ class Settings:
     # re-parsée) — motif commun, hérité par tous les volets. 2 = un seul retry.
     web_search_max_attempts: int = int(
         os.getenv("CASAGUIDE_WEB_SEARCH_ATTEMPTS", "2"))
+    # V2-112 — une réponse TRONQUÉE (`stop_reason=max_tokens`) n'est jamais rejouée à
+    # l'identique : l'essai suivant part avec un plafond de sortie DOUBLÉ, borné ici.
+    # Motif commun `_json_retry` (toutes les collectes, avec ou sans recherche web).
+    json_retry_max_tokens: int = int(
+        os.getenv("CASAGUIDE_JSON_RETRY_MAX_TOKENS", "16000"))
 
     # Fusion de sources — Overture Maps (V2-52 volet 1). Décision de sources
     # (benchmark 2026-09-09) : OSM le factuel, Overture le commercial. Le fetch

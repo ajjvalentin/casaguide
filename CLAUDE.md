@@ -1778,6 +1778,48 @@ exposé, peer auth).
   `test_qualify_checks.py` (faux serveur httpx), `test_qualify_run.py` (pipeline réel,
   achat simulé à 20 m sans copie), `test_migrations_replay.py` (057), `test_recette.py`.
   Runbook : `docs/deploiement.md` § 1.26.
+- **Une réponse TRONQUÉE n'est jamais rejouée à l'identique (V2-112, `claude_enrich.
+  _json_retry`)** : Barcelone (8/12), estancos `stop_reason=max_tokens` quatre fois sur
+  quatre, le second essai repartait avec le même plafond — guide retenu sans fin (V2-107),
+  pays coupé. Motif COMMUN (toutes les collectes, avec ou sans web) : un essai tronqué
+  relance à plafond ×2, borné par `CASAGUIDE_JSON_RETRY_MAX_TOKENS` (16000) ; nombre
+  d'essais inchangé (`web_search_max_attempts`). Dernier essai encore tronqué →
+  `salvage_truncated_json` (PURE) : relit la racine clé par clé avec `raw_decode` ; dans la
+  liste coupée, seuls les éléments OBJETS que le décodeur a lus en ENTIER (accolade
+  fermante) sont gardés — aucune réparation, aucune accolade ajoutée. Rien d'entier → échec
+  d'avant. JSON invalide SANS troncature : chemin d'avant (même plafond, pas de
+  récupération). `meta.truncated/truncated_kept` ; l'étape est `ok` (pas une panne, pas de
+  retenue) et le dit : `web_location.note_truncated` → `JobLog.truncated` → `steps.<étape>.
+  truncated|truncated_kept` au bilan (`_record_web_health`). Le fait de secteur porte
+  `truncated: true, truncated_kept` (`claude_enrich.truncation_mark`, posé dans le contenu,
+  PAS une version : il reste consommé jusqu'à péremption — non repayé) ; `mem.note` ajoute
+  `fact_truncated` quand le fait retenu l'est ; `ops/sector_memory.py` affiche « TRONQUÉ ».
+  Règles de service tronquées : un lieu ABSENT de la réponse n'est ni retiré ni mémorisé
+  « demandé, rien trouvé » (`unanswered_kept`). Réponse complète : requêtes, coûts, journal,
+  écritures identiques à c38968f (`tests/fixtures/v2112_equivalence_c38968f.json`, produite
+  par `tests/v2112_scenario.py` sur ce commit). **Attention** : la passe estancos n'a AUCUN
+  plafond de lieux (le 4 de `NEAREST_BY_TRAVEL` ne vaut que pour la moisson OSM) — une
+  grande ville récupère ~100 estancos, chacun géocodé (Nominatim 1,1 s, jusqu'à 2 requêtes)
+  et créé s'il est à ≤ 10 km ; borner la demande = décision d'André (rapport V2-112).
+  Couvert par `tests/test_json_truncation.py`.
+- **Aéroport : la route, pas le ferry (V2-112, `airports.choose_by_road`)** : près de
+  Barbate la règle proposait Tanger et Tétouan — la TABLE OSRM emprunte les ferries comme
+  des routes et ne dit pas le mode. Pour chaque aéroport que la règle RETIENT (jamais toute
+  la liste), UN appel `route/v1/driving/…?overview=false&steps=true`
+  (`airports.route_uses_ferry`) : une étape `mode == "ferry"` (profil voiture
+  `WayHandlers.ferries`, aussi `route=shuttle_train`) ⇒ l'aéroport sort du classement et la
+  règle se rejoue sur les autres candidats, jusqu'à une sélection sans ferry. Aucune
+  sélection possible ⇒ première sélection gardée, `completion_meta._airport.ferry = true`,
+  et la fiche dit « min, traversée en ferry comprise » (`_UI7.drive_ferry`, 7 langues ;
+  `_fmt_dist`, bloc de trajet ; popup `app.js`, SW v61). Jamais de filtre sur le PAYS
+  (Genève pour la Haute-Savoie reste). Routage muet / sans mode / disjoncteur ouvert ⇒
+  comportement d'avant, noté `"inconnu"` ; jamais d'échec du guide (l'appel `route` ne
+  déclenche pas le disjoncteur de la table). Trace : `steps.airports.ferry`
+  (`{iata: true|false|"inconnu"}`), `ferry_excluded`, `ferry_kept`. Hôpital, gare, toute
+  autre catégorie : temps de la TABLE, ferry non détecté (dette). Mesure en lecture seule :
+  `ops/airports_abroad.py` (aéroports retenus dans un autre pays que le guide, voyageur et
+  logement séparés). Couvert par `tests/test_airport_ferry.py` (OSRM simulé fidèle aux
+  refus de l'API v5).
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue
