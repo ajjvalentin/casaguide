@@ -1637,6 +1637,12 @@ exposé, peer auth).
   équivalence), `test_migrations_replay.py` (056), `test_recette.py`,
   `frontend-tests/voyageur-merci-held-harness.html`, `guide-preview-held-harness.html`.
   Runbook : `docs/deploiement.md` § 1.25.
+  **Correction du 8/12** : le commit 979d22b annonçait la suite verte ; le test
+  d'équivalence échouait en réalité 3 fois sur 8 (`retried_after_refusal` dépend de
+  l'ordre de départ des collectes parallèles). Il tourne désormais avec
+  `web_parallel=1` et compare TOUT le journal. Règle : un test qui compare le journal
+  d'un job à l'identique fixe le plafond des collectes web à 1 (cf. le rejeu de
+  Dublin de `test_web_location.py`, exact seulement au plafond 1).
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

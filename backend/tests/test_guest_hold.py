@@ -551,7 +551,14 @@ def _written(pid: str, job_id: str) -> dict:
 
 
 def test_clean_guide_equivalent_with_hold_on_and_off(w, monkeypatch, tmp_path):
+    """Le journal ENTIER est comparé, compteurs de refus compris. Les collectes partent
+    une par une (plafond 1) : avec 4 à la fois, toutes celles déjà parties avant que le
+    premier refus de IE soit mémorisé sont refusées puis refaites, et
+    `web_location.retried_after_refusal` variait de 1 à 3 d'un passage à l'autre (échec
+    3 fois sur 8, constat du 7/12) — un écart d'ordonnancement, pas de la retenue. En
+    séquentiel : un seul refus, à chaque passage."""
     from tests.test_web_location import _wipe_ie
+    monkeypatch.setattr(settings, "web_parallel", 1)
     w.ai.messages.always = False
     snaps, mails = [], []
     for kinds in (("web", "translate"), ()):
