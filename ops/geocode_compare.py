@@ -30,11 +30,19 @@ contre les POI moissonnés (loueurs exceptés, toutes les passes l'essaient AVAN
 le repli OSM par tag des activités, l'anti-empilement, les plafonds et budgets de géocodage.
 Le baby-sitting n'est pas rejoué : il ne géocode rien (fiche posée au point du logement).
 
+V2-116 : le chemin rejoué est celui du code INSTALLÉ. Les loueurs passent désormais par
+`pipeline._place_rental` (adresse découpée, position précise dans le rayon de la rubrique).
+Le second recours de géocodage est COUPÉ par défaut dans le rejeu, quel que soit
+`CASAGUIDE_GEOCODE_FALLBACK` ; `--with-fallback` l'ouvre (CartoCiudad pour ES) pour
+mesurer en production AVANT d'activer le réglage, et retire CartoCiudad des candidats
+comparés (il est dans le chemin rejoué ; la file de requêtes est celle du pipeline).
+
 Usage (sur le serveur, dans le venv de l'app) :
 
     PY=/opt/casaguide/.venv/bin/python; P=/opt/casaguide/ops/geocode_compare.py
     sudo -u casaguide $PY $P --country ES --types markets,estancos --limit 50
     sudo -u casaguide $PY $P --save /tmp/geocode_compare.json        # réponses BRUTES
+    sudo -u casaguide $PY $P --country ES --limit 150 --with-fallback  # chemin NOUVEAU
     $PY $P --addresses adresses.txt                                    # sans base
 
 Fichier `--addresses` : une adresse par ligne, champs facultatifs séparés par « | » :
@@ -81,93 +89,21 @@ PASSES: dict[str, tuple[str, str]] = {
 }
 
 
-# ── Découpage d'adresse pour les CANDIDATS (pur) ─────────────────────────────
+# ── Découpage d'adresse et lecture CartoCiudad : dans le BACKEND (V2-116) ────
 #
-# Constat (9/12, CartoCiudad) : « Carrer de Sardenya, 209 bis, local 2, 08013 Barcelona »
-# ne rend RIEN, « Carrer de Sardenya 209, Barcelona » rend le portail 209. Les candidats
-# reçoivent donc une requête NETTOYÉE (rue + numéro, commune). `geocode.split_address`
-# n'est pas réutilisé : il perd « 209 bis » et lit « A-2233 » comme un code postal — ce
-# sont des propriétés du chemin ACTUEL, qu'on mesure, pas qu'on corrige ici.
-_ROAD_RE = re.compile(r"\b([A-Z]{1,3}-\d{1,4}[A-Z]?)\b")
-_KM_RE = re.compile(r"\bkm\.?\s*(\d+)(?:\.\d+)?", re.IGNORECASE)
-_ROAD_HINT_RE = re.compile(r"\b(ctra|carretera|km|route|nationale|strada)\b", re.IGNORECASE)
-_POSTCODE_RE = re.compile(r"\b(\d{4,5})\b")
-_NUM_SEG_RE = re.compile(r"^(?:n[º°o]\.?\s*)?(\d+)\s*(?:[a-z]|bis|ter)?$", re.IGNORECASE)
-_TRAIL_NUM_RE = re.compile(r"^(.*?[^\d\s])\s+(\d+)\s*(?:[a-z]|bis|ter)?$", re.IGNORECASE)
-_LEAD_NUM_RE = re.compile(r"^(\d+)\s*(?:bis|ter|[a-z])?\s+(\D.*)$", re.IGNORECASE)
-_STREET_WORD_RE = re.compile(
-    r"\b(calle|c/|carrer|avenida|avda|avinguda|plaza|pla[çc]a|paseo|passeig|camino|cam[ií]|"
-    r"traves[ií]a|rue|route|avenue|chemin|boulevard|bd|place|all[ée]e|impasse|quai|"
-    r"strasse|stra[sß]e|gasse|weg|platz|via|viale|piazza|corso)\b", re.IGNORECASE)
-_NOISE_RE = re.compile(
-    r"^(urbanizaci[oó]n|urb\.?|edificio|edif\.?|residencial|local|bajo|planta|piso|"
-    r"puerta|lieu-dit|zona|pol[ií]gono|km\b)", re.IGNORECASE)
-
+# Les fonctions pures de V2-115 (`parse_address`, `query_text`, lecture WKT et précision
+# CartoCiudad) vivent désormais dans `enrich/geocode_fallback.py`, que le second recours du
+# pipeline emploie : la mesure et la production lisent le service par le MÊME code.
+# Importées à l'appel (le `.env` choisi par `--env-file` est chargé avant `enrich`).
 
 def parse_address(address: str, city: str | None = None) -> dict:
-    """`{"street", "number", "road", "km", "postcode", "city"}` d'une adresse libre (PUR).
-    Mentions entre parenthèses, « local N », « Edificio X » et province retirés ; une
-    route à point kilométrique (« Ctra. N-332, km 169 ») donne `road`/`km`."""
-    text = re.sub(r"\([^)]*\)", " ", address or "")
-    text = re.sub(r"(\d),(\d)", r"\1.\2", text)        # « km 10,3 » n'est pas deux segments
-    road = km = None
-    if _ROAD_HINT_RE.search(text):
-        m = _ROAD_RE.search(text)
-        k = _KM_RE.search(text)
-        if m:
-            road = m.group(1)
-            km = int(k.group(1)) if k else None
-    segs = [re.sub(r"\s+", " ", s).strip(" .") for s in text.split(",")]
-    segs = [s for s in segs if s]
-    postcode = town = None
-    head: list[str] = []                               # segments AVANT le code postal
-    for i, seg in enumerate(segs):
-        bare = _ROAD_RE.sub(" ", seg)                  # « A-2233 » n'est pas un code postal
-        m = _POSTCODE_RE.search(bare)
-        if m and not _NUM_SEG_RE.match(seg) and not _KM_RE.search(seg):
-            postcode = m.group(1)
-            rest = (bare[:m.start()] + bare[m.end():]).strip(" -")
-            town = rest or (segs[i + 1] if i + 1 < len(segs) else None)
-            break
-        head.append(seg)
-    if postcode is None and len(head) > 1:
-        town = head.pop()                              # « …, Barcelona » sans code postal
-    useful = [s for s in head if not _NOISE_RE.match(s)]
-    street = number = None
-    number_first = False
-    # La RUE : un segment « 1 route de Saint-Saturnin » (numéro en tête) d'abord, puis un
-    # segment qui porte un mot de voie, sinon le premier — « Pharmacie Puyjoursain, 1 route
-    # de … » ou « Le Gurp, route de l'océan » ne prennent pas le nom du lieu pour la rue.
-    lead = next((s for s in useful
-                 if _LEAD_NUM_RE.match(s) and not _NUM_SEG_RE.match(s)), None)
-    typed = next((s for s in useful if _STREET_WORD_RE.search(s)), None)
-    pick = lead or typed or (useful[0] if useful else None)
-    if pick is not None:
-        if pick is lead:
-            m = _LEAD_NUM_RE.match(pick)
-            street, number, number_first = m.group(2).strip(), int(m.group(1)), True
-        else:
-            t = _TRAIL_NUM_RE.match(pick)
-            street, number = (t.group(1).strip(), int(t.group(2))) if t else (pick, None)
-            nxt = useful.index(pick) + 1
-            if number is None and nxt < len(useful) and _NUM_SEG_RE.match(useful[nxt]):
-                number = int(_NUM_SEG_RE.match(useful[nxt]).group(1))
-    return {"street": street, "number": number, "number_first": number_first,
-            "road": road, "km": km, "postcode": postcode, "city": (town or city or None)}
+    from enrich import geocode_fallback
+    return geocode_fallback.parse_address(address, city)
 
 
 def query_text(parts: dict, *, with_postcode: bool = False) -> str:
-    """Requête libre nettoyée : « rue numéro, [CP] commune » ou « N-332 km 169, commune »."""
-    if parts.get("road"):
-        head = parts["road"] + (f" km {parts['km']}" if parts.get("km") is not None else "")
-    else:
-        pair = (parts.get("street"), parts.get("number"))
-        if parts.get("number_first"):
-            pair = pair[::-1]                          # « 18 rue du Huit Mai »
-        head = " ".join(str(x) for x in pair if x)
-    tail = " ".join(x for x in ((parts.get("postcode") if with_postcode else None),
-                                parts.get("city")) if x)
-    return ", ".join(x for x in (head, tail) if x)
+    from enrich import geocode_fallback
+    return geocode_fallback.query_text(parts, with_postcode=with_postcode)
 
 
 # ── Distances ────────────────────────────────────────────────────────────────
@@ -180,30 +116,13 @@ def haversine_m(lat1, lon1, lat2, lon2) -> float:
 # ── Lecture des réponses des services (PUR, testé sur réponses réelles) ─────
 
 def _wkt_point(wkt: str | None) -> tuple[float, float] | None:
-    """Un point d'une géométrie WKT CartoCiudad (`POINT`, `LINESTRING`, `MULTILINESTRING`) :
-    le sommet du MILIEU de la liste — un point SUR la rue, pas un centroïde hors voie."""
-    pts = re.findall(r"(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)", wkt or "")
-    if not pts:
-        return None
-    lon, lat = pts[len(pts) // 2]
-    return float(lat), float(lon)
+    from enrich import geocode_fallback
+    return geocode_fallback.wkt_point(wkt)
 
 
 def cartociudad_precision(item: dict, parts: dict) -> str:
-    """`type` CartoCiudad (Guía técnica, § Geocoder) → précision. `portal` = portail OU point
-    kilométrique : « numero » si son numéro est celui demandé, « rue » sinon (le service rend
-    le portail VOISIN quand le numéro manque : « La Niña 7 » → 6). `callejero`/`carreteras`
-    = la voie entière → « rue ». Code postal, commune, population → « localite ». Topónimo,
-    expendeduría, borne… → « autre » (un point, mais pas une adresse)."""
-    t = (item.get("type") or "").lower()
-    if t == "portal":
-        want = parts.get("km") if parts.get("road") else parts.get("number")
-        return "numero" if want is not None and item.get("portalNumber") == want else "rue"
-    if t in ("callejero", "carreteras", "carretera"):
-        return "rue"
-    if t in ("codpost", "municipio", "poblacion", "provincia", "comunidad autonoma"):
-        return "localite"
-    return "autre"
+    from enrich import geocode_fallback
+    return geocode_fallback.cartociudad_precision(item, parts)
 
 
 def geoadmin_precision(body: dict, res: dict, parts: dict) -> str:
@@ -315,10 +234,9 @@ class CartoCiudad(Service):
     BASE = "https://www.cartociudad.es/geocoder/api/geocoder"
 
     def locate(self, parts, ref, raw):
-        if parts.get("road"):
-            q = parts["road"] + (f" {parts['km']}" if parts.get("km") is not None else "")
-        else:
-            q = query_text(parts)
+        from enrich import geocode_fallback
+        q = geocode_fallback.cartociudad_query(parts) if parts.get("road") \
+            else query_text(parts)
         if not q:
             return dict(NOT_FOUND)
         body = self.get(f"{self.BASE}/candidates", {"q": q, "limit": 5}, raw)
@@ -329,20 +247,12 @@ class CartoCiudad(Service):
     def read(body, parts, find=None) -> dict:
         """Premier candidat (ordre du service). Une VOIE entière (`callejero`) arrive sans
         coordonnées (`lat = lng = 0`) : `find` rend sa géométrie (`find` injecté)."""
-        items = body if isinstance(body, list) else []
-        if not items:
+        from enrich import geocode_fallback
+        c = geocode_fallback.read_cartociudad(body, parts, find=find and (
+            lambda c: find({"id": c["id"], "type": c["type"]})))
+        if not c["found"]:
             return dict(NOT_FOUND)
-        it = items[0]
-        prec = cartociudad_precision(it, parts)
-        lat, lon = it.get("lat") or 0, it.get("lng") or 0
-        if not lat and not lon:
-            if find is None:
-                return dict(NOT_FOUND)
-            pt = _wkt_point((find(it) or {}).get("geom"))
-            if pt is None:
-                return dict(NOT_FOUND)
-            lat, lon = pt
-        return _found(lat, lon, prec, it.get("address"), it.get("muni"))
+        return _found(c["lat"], c["lon"], c["precision"], c["label"], c["muni"])
 
 
 class GeoAdmin(Service):
@@ -480,32 +390,51 @@ def _precision_at(trace: list, lat, lon) -> str | None:
     return None
 
 
-def replay_current(case: "Case", client: httpx.Client, centres: dict) -> dict:
-    """Rejoue le chemin de placement de la passe, à l'identique (fonctions du pipeline).
-    Renvoie `{"placed", "lat", "lon", "precision", "motif", "trace"}`."""
-    from enrich import geocode, pipeline
+# Rayon de la passe des loueurs quand la base ne le dit pas (`--addresses`) : celui du seed,
+# `poi_categories.max_radius_m` de `rental` (V2-44), lu dans la base sinon.
+RENTAL_RADIUS_M = 25000
+
+
+def replay_current(case: "Case", client: httpx.Client, centres: dict, *,
+                   with_fallback: bool = False,
+                   rental_radius_m: float = RENTAL_RADIUS_M) -> dict:
+    """Rejoue le chemin de placement de la passe, à l'identique (fonctions du pipeline
+    installé). Sans `with_fallback`, le second recours est COUPÉ (session à liste vide,
+    quel que soit `CASAGUIDE_GEOCODE_FALLBACK`) : c'est le chemin d'aujourd'hui. Avec, il
+    est ouvert pour le pays (V2-116, `--with-fallback`). Renvoie `{"placed", "lat", "lon",
+    "precision", "motif", "trace", "fallback"}` — `fallback` = trace d'origine quand la
+    position vient du second recours."""
+    from enrich import geocode, geocode_fallback, pipeline
     from enrich.settings import settings
     prop, item, cc = _prop_of(case), case.item, case.country
     origin = case.ref
     trace: list = []
     out = {"placed": False, "lat": None, "lon": None, "precision": None, "motif": None,
-           "trace": trace}
+           "trace": trace, "fallback": None}
+    countries = frozenset(geocode_fallback.SERVICES) if with_fallback else frozenset()
+    fb: dict = {}
     kind = PASSES[case.pass_][1]
     if kind == "web_place":
         key = (case.city, cc)
         if key not in centres:                      # hors trace : ce n'est pas l'adresse
             centres[key] = pipeline._commune_center(prop, client)
-    with geocode.request_cache(), trace_geocode(trace):
+    with geocode.request_cache(), trace_geocode(trace), \
+            geocode_fallback.session(countries=countries):
         if kind == "rental":
-            # `_discover_web_rentals` : l'adresse libre, AUCUNE garde de précision ni de
-            # distance — tout résultat est posé.
-            try:
-                geo = geocode.geocode(address=case.address, country_code=cc, client=client)
-                pos, prec = (geo["lat"], geo["lon"]), geo.get("accuracy")
-            except geocode.GeocodeError:
-                pos, out["motif"] = None, "adresse non géocodable"
+            # `_discover_web_rentals` (V2-116) : adresse découpée, position précise dans le
+            # rayon de la rubrique, puis second recours.
+            geo, why = pipeline._place_rental(case.address, prop, origin, rental_radius_m,
+                                              client)
+            pos = (geo["lat"], geo["lon"]) if geo else None
+            prec = None
+            if geo and geo.get("origin"):
+                fb["origin"] = geo["origin"]
+            if geo is None:
+                out["motif"] = {"far": "trouvée hors du rayon de la rubrique",
+                                "imprecise": "position non fiable (précision ville ou "
+                                             "autre commune)"}.get(why)
         elif kind == "market":
-            lat, lon = pipeline._resolve_market_position(item, prop, client)
+            lat, lon = pipeline._resolve_market_position(item, prop, client, fb=fb)
             pos = (lat, lon) if lat is not None else None
             prec = None
         elif kind == "web_place":
@@ -515,7 +444,7 @@ def replay_current(case: "Case", client: httpx.Client, centres: dict) -> dict:
                 kw["max_home_m"] = settings.tobacco_shop_radius_m
             got = pipeline._geocode_local_commerce(
                 {**item, "place_address": case.address}, prop, centres[(case.city, cc)],
-                client, origin, why=why, **kw)
+                client, origin, why=why, fallback_pass=case.pass_, fb=fb, **kw)
             pos = (got[0], got[1]) if got else None
             prec = None
             if got and got[3] and centres[(case.city, cc)] == (got[0], got[1]):
@@ -526,7 +455,7 @@ def replay_current(case: "Case", client: httpx.Client, centres: dict) -> dict:
                                     why[-1] if why else "", "aucune position acceptable")
         else:  # activity — moisson et repli OSM absents : étapes 2 et 3 seules
             got = pipeline._position_activity(item, [], prop, origin, client,
-                                              osm_places=None)
+                                              osm_places=None, fb=fb)
             pos = (got[0], got[1]) if got else None
             prec = None
     if pos is None:
@@ -534,6 +463,10 @@ def replay_current(case: "Case", client: httpx.Client, centres: dict) -> dict:
             out["motif"] = _motif_from_trace(trace, kind)
         return out
     out.update(placed=True, lat=pos[0], lon=pos[1])
+    if fb.get("origin"):
+        out["fallback"] = fb["origin"]
+        out["precision"] = f"second recours : {fb['origin']['precision']}"
+        return out
     out["precision"] = prec or _precision_at(trace, *pos) or (
         "coordonnées de la source" if kind == "market" else None)
     return out
@@ -604,10 +537,12 @@ def totals(results: list[dict]) -> dict:
                 1 if s["verdict"] in ("gain", "desaccord", "perdu") else 0)
             row["erreur"] += int(s["candidate"].get("status") != "ok")
             anyone = anyone or s["verdict"] == "gain"
-        tot = out.setdefault((*key0, "*"), {"n": 0, "actuel": 0, "personne": 0})
+        tot = out.setdefault((*key0, "*"), {"n": 0, "actuel": 0, "personne": 0,
+                                            "second_recours": 0})
         tot["n"] += 1
         tot["actuel"] += int(r["current"]["placed"])
         tot["personne"] += int(not anyone)
+        tot["second_recours"] += int(bool(r["current"].get("fallback")))
     return out
 
 
@@ -710,16 +645,18 @@ def _km(m: float | None) -> str:
 
 
 def run(cases: list[Case], client: httpx.Client, services: list[Service],
-        out=print) -> list[dict]:
+        out=print, *, with_fallback: bool = False,
+        rental_radius_m: float = RENTAL_RADIUS_M) -> list[dict]:
     results: list[dict] = []
     centres: dict = {}
     for case in cases:
         try:
-            current = replay_current(case, client, centres)
+            current = replay_current(case, client, centres, with_fallback=with_fallback,
+                                     rental_radius_m=rental_radius_m)
         except Exception as exc:  # noqa: BLE001 — Nominatim en erreur : noté, on continue
             current = {"placed": False, "lat": None, "lon": None, "precision": None,
                        "motif": f"chemin actuel en erreur ({type(exc).__name__})",
-                       "trace": []}
+                       "trace": [], "fallback": None}
         parts = parse_address(case.address, case.city)
         res = {"country": case.country, "pass": case.pass_, "address": case.address,
                "source": case.source, "ref": case.ref, "ref_note": case.ref_note,
@@ -752,6 +689,10 @@ def _print_case(r: dict, out) -> None:
         out(f"    actuel      : placée ({c['precision'] or '?'}) à {_km(d)} du repère")
     else:
         out(f"    actuel      : PERDUE — {c['motif']}")
+    if c.get("fallback"):
+        fbm = c["fallback"]
+        out(f"    second recours : {fbm['precision']} « {fbm.get('label')} » "
+            f"(commune par {fbm.get('commune')})")
     for name, s in r["services"].items():
         k = s["candidate"]
         if k.get("status") != "ok":
@@ -778,7 +719,9 @@ def print_totals(results: list[dict], out=print) -> None:
     for key in sorted(k for k in t if k[2] == "*"):
         r = t[key]
         out(f"  {key[0]} · {key[1]:<15} · tous services   : {r['n']:>3} adr., actuel "
-            f"{r['actuel']:>3}, placées par PERSONNE {r['personne']:>3}")
+            f"{r['actuel']:>3}, placées par PERSONNE {r['personne']:>3}"
+            + (f" (dont {r['second_recours']} par le second recours)"
+               if r.get("second_recours") else ""))
 
 
 def build_services(client, names: list[str] | None, sleep=time.sleep,
@@ -813,6 +756,10 @@ def main(argv=None, *, client: httpx.Client | None = None, sleep=time.sleep,
                     + ",".join(c.name for c in SERVICE_CLASSES))
     ap.add_argument("--dsn", help="base (défaut : CASAGUIDE_DB)")
     ap.add_argument("--env-file", help="chemin du .env (défaut : backend/.env)")
+    ap.add_argument("--with-fallback", action="store_true",
+                    help="rejoue le chemin NOUVEAU (second recours V2-116 ouvert pour le "
+                         "pays) à la place de l'actuel ; CartoCiudad sort alors des "
+                         "candidats comparés (il est dans le chemin rejoué)")
     args = ap.parse_args(argv)
     opsenv.load_env(args.env_file)
     types = [t.strip() for t in (args.types or ",".join(PASSES)).split(",") if t.strip()]
@@ -821,6 +768,7 @@ def main(argv=None, *, client: httpx.Client | None = None, sleep=time.sleep,
         ap.error(f"passe(s) inconnue(s) : {', '.join(bad)}")
     own = client is None
     client = client or httpx.Client(timeout=20)
+    rental_radius = RENTAL_RADIUS_M
     try:
         if args.addresses:
             lines = parse_addresses_file(Path(args.addresses).read_text(encoding="utf-8"),
@@ -833,6 +781,10 @@ def main(argv=None, *, client: httpx.Client | None = None, sleep=time.sleep,
             conn = open_readonly(dsn)
             try:
                 cases = load_cases(conn, args.country, types, args.limit)
+                row = conn.execute("SELECT COALESCE(max_radius_m, default_radius_m) AS r "
+                                   "FROM poi_categories WHERE code = 'rental'").fetchone()
+                if row and row["r"]:
+                    rental_radius = row["r"]
             finally:
                 conn.rollback()        # rien à valider : transaction en lecture seule
                 conn.close()           # refermée AVANT tout appel réseau
@@ -840,8 +792,12 @@ def main(argv=None, *, client: httpx.Client | None = None, sleep=time.sleep,
         services = build_services(client, names, sleep=sleep)
         ccs = {c.country for c in cases}
         services = [s for s in services if any(s.serves(cc) for cc in ccs)]
-        out(f"{len(cases)} adresse(s) — services : {', '.join(s.name for s in services)}")
-        results = run(cases, client, services, out=out)
+        if args.with_fallback:
+            services = [s for s in services if s.name != "cartociudad"]
+        out(f"{len(cases)} adresse(s) — services : {', '.join(s.name for s in services)}"
+            + (" — chemin NOUVEAU (second recours ouvert)" if args.with_fallback else ""))
+        results = run(cases, client, services, out=out, with_fallback=args.with_fallback,
+                      rental_radius_m=rental_radius)
         print_totals(results, out=out)
         if args.save:
             save(args.save, results)

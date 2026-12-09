@@ -1,0 +1,1562 @@
+{
+ "_provenance": "tests/v2116_equivalence_cases.py exécuté sur c47a0b7 (avant V2-116), second recours inexistant",
+ "cases": [
+  {
+   "address": "Calle Mayor 5, 03720 Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    38.67,
+    0.08
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Mayor 5"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Mayor 5, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": [
+    38.67,
+    0.08,
+    "Benissa",
+    false
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Mayor 5"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Mayor 5, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": [
+    38.67,
+    0.08,
+    "Benissa",
+    false
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Mayor 5"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Mayor 5, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": [
+    38.67,
+    0.08,
+    "Benissa",
+    false
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Mayor 5"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Mayor 5, 03720 Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": [
+    38.67,
+    0.08,
+    false,
+    null
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Calle Mayor 5, 03720 Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Rambla 3, 03720 Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    38.668,
+    0.079
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Rambla 3"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Rambla 3, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": [
+    38.668,
+    0.079,
+    "Benissa",
+    false
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Rambla 3"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Rambla 3, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": [
+    38.668,
+    0.079,
+    "Benissa",
+    false
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Rambla 3"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Rambla 3, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": [
+    38.668,
+    0.079,
+    "Benissa",
+    false
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Rambla 3"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Rambla 3, 03720 Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": [
+    38.668,
+    0.079,
+    false,
+    null
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Calle Rambla 3, 03720 Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Lejos 9, 03720 Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    null,
+    null
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Lejos 9"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Lejos 9, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": null,
+   "why": [
+    "far"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Lejos 9"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Lejos 9, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": null,
+   "why": [
+    "far"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Lejos 9"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Lejos 9, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": null,
+   "why": [
+    "far"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Lejos 9"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Lejos 9, 03720 Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": null,
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Calle Lejos 9, 03720 Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Sitio, Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Medio 4, 03720 Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    38.74,
+    0.08
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Medio 4"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Medio 4, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": [
+    38.74,
+    0.08,
+    "Benissa",
+    false
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Medio 4"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Medio 4, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": [
+    38.74,
+    0.08,
+    "Benissa",
+    false
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Medio 4"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Medio 4, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": [
+    38.74,
+    0.08,
+    "Benissa",
+    false
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Medio 4"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Medio 4, 03720 Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": [
+    38.74,
+    0.08,
+    false,
+    null
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Calle Medio 4, 03720 Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Ciudad 2, 03720 Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    null,
+    null
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Ciudad 2"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Ciudad 2, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": [
+    38.669,
+    0.081,
+    "Benissa",
+    true
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Ciudad 2"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Ciudad 2, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": [
+    38.669,
+    0.081,
+    "Benissa",
+    true
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Ciudad 2"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Ciudad 2, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": [
+    38.669,
+    0.081,
+    "Benissa",
+    true
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Ciudad 2"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Ciudad 2, 03720 Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": null,
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Calle Ciudad 2, 03720 Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Sitio, Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Otra 7, 03720 Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    38.67,
+    0.081
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Otra 7"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Otra 7, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": [
+    38.67,
+    0.081,
+    "Teulada",
+    true
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Otra 7"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Otra 7, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": [
+    38.67,
+    0.081,
+    "Teulada",
+    true
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Otra 7"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Otra 7, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": [
+    38.67,
+    0.081,
+    "Teulada",
+    true
+   ],
+   "why": [
+    "placed"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Otra 7"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Otra 7, 03720 Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": [
+    38.67,
+    0.081,
+    false,
+    null
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Calle Otra 7, 03720 Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Nada 1, 03720 Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    null,
+    null
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Nada 1"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Calle Nada"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Nada 1, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Nada 1"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Calle Nada"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Nada 1, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Nada 1"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Calle Nada"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Nada 1, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Nada 1"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Calle Nada"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Calle Nada 1, 03720 Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": null,
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Calle Nada 1, 03720 Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Sitio, Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "12 Calle Nada, 03720 Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    null,
+    null
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "12 Calle Nada"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Calle Nada"
+     }
+    }
+   ]
+  },
+  {
+   "address": "12 Calle Nada, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "12 Calle Nada"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Calle Nada"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Nada"
+     }
+    }
+   ]
+  },
+  {
+   "address": "12 Calle Nada, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "12 Calle Nada"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Calle Nada"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Nada"
+     }
+    }
+   ]
+  },
+  {
+   "address": "12 Calle Nada, 03720 Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "12 Calle Nada"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Calle Nada"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "postalcode": "03720",
+      "street": "Calle Nada"
+     }
+    }
+   ]
+  },
+  {
+   "address": "12 Calle Nada, 03720 Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": null,
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "12 Calle Nada, 03720 Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Sitio, Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Partida Pla 22, Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    null,
+    null
+   ],
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Partida Pla 22"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Partida Pla"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Partida Pla 22, Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Partida Pla 22"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Partida Pla"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Partida Pla 22, Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Partida Pla 22"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Partida Pla"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Partida Pla 22, Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Partida Pla 22"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "city": "Benissa",
+      "street": "Partida Pla"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Partida Pla 22, Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": null,
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Partida Pla 22, Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Sitio, Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Urbanización El Tosalet, Benissa",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    null,
+    null
+   ],
+   "why": null,
+   "requests": []
+  },
+  {
+   "address": "Urbanización El Tosalet, Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Urbanización El Tosalet, Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Urbanización El Tosalet, Benissa",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "Urbanización El Tosalet, Benissa",
+   "kind": "activity",
+   "kw": {},
+   "result": null,
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Urbanización El Tosalet, Benissa"
+     }
+    },
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Sitio, Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "",
+   "kind": "market",
+   "kw": {},
+   "result": [
+    null,
+    null
+   ],
+   "why": null,
+   "requests": []
+  },
+  {
+   "address": "",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": false,
+    "max_home_m": 30000
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "",
+   "kind": "web_place",
+   "kw": {
+    "allow_centre_fallback": true
+   },
+   "result": null,
+   "why": [
+    "unplaced"
+   ],
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Benissa"
+     }
+    }
+   ]
+  },
+  {
+   "address": "",
+   "kind": "activity",
+   "kw": {},
+   "result": null,
+   "why": null,
+   "requests": [
+    {
+     "host": "nominatim.openstreetmap.org",
+     "path": "/search",
+     "params": {
+      "q": "Sitio, Benissa"
+     }
+    }
+   ]
+  }
+ ]
+}

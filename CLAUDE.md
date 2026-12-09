@@ -1940,6 +1940,36 @@ exposé, peer auth).
   `tests/fixtures/v2115_geocoders_20261209.json` (réponses BRUTES produites par le script
   lui-même). Couvert par `tests/test_geocode_compare.py`. Runbook :
   `docs/deploiement.md` § 1.31.
+- **Second recours de géocodage, Espagne (V2-116, `enrich/geocode_fallback.py`)** :
+  CartoCiudad n'est interrogé QUE là où une passe abandonnait (aucune position acceptable,
+  repli au centre d'un village compris) — loueurs web, marchés, estancos, boutiques de
+  tabac, commerces de village, activités (adresse postale seule) ; jamais l'ancrage du
+  guide, jamais la chicha. `CASAGUIDE_GEOCODE_FALLBACK` (pays) vide par défaut = rien,
+  équivalence à l'octet avec `c47a0b7` prouvée (`tests/v2116_equivalence_cases.py` exécuté
+  sur c47a0b7 → `fixtures/v2116_equivalence_c47a0b7.json`). Premier candidat seulement ;
+  gardes PURES (`judge`) : précision numero/rue, commune, distance au rayon de la passe.
+  **Règle de commune** (relevés `fixtures/v2116_geocoders_20261209.json`) : `muni` est le
+  nom officiel INE, bilingue « Xàbia/Jávea », monolingue « Calp » (jamais « Calpe »),
+  « Teulada » (jamais « Teulada-Moraira ») ; on compare par ÉGALITÉ normalisée les formes
+  (coupure sur « / », parties d'un trait d'union, `poblacion` pour les lieux-dits) à la
+  commune de l'adresse, la commune officielle et la saisie du guide — jamais un mot isolé
+  (« Alacant » ≠ « Sant Joan d'Alacant »), jamais un segment quelconque de l'adresse
+  (« Calle Alacant ») ; à défaut, code postal de l'adresse parmi ceux du résultat. Aucune
+  table. « rue » = approximative (cercle : `repo` lit `_geocode.approx` après
+  `_local.approx`). Origine : `completion_meta._geocode` (activités : `geocode`). Session
+  par job (`geocode_fallback.session`, posée avec `request_cache`) : trois erreurs de suite
+  = hors jeu ; file d'une requête par seconde ; `steps.<passe>.geocode_fallback` absent si
+  rien n'est demandé. Bornes de géocodage : le second recours compte une unité.
+  **Loueurs (partie B, sans réglage)** : `pipeline._place_rental` — découpage
+  (`geocode_place`), position précise dans le rayon de la rubrique (`max_radius_m`,
+  25 km), puis second recours ; avant, l'adresse brute partait en recherche libre et tout
+  résultat était posé. Mention « CC-BY 4.0 scne.es » au pied du guide seulement si une
+  position affichée en vient (`guide_page._geocode_credit`). `ops/geocode_compare.py`
+  rejoue le code installé, second recours coupé ; `--with-fallback` l'ouvre (mesure avant
+  activation). **Piège** : `geocode.split_address` ne retient une commune qu'après un code
+  postal ou si c'est celle du guide — « Rue X 4, AutreVille » est cherchée dans la commune
+  du guide (puis refusée « autre commune » par la garde V2-46 si homonyme ailleurs).
+  Couvert par `tests/test_geocode_fallback_v2116.py`. Runbook : `docs/deploiement.md` § 1.32.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue
@@ -3101,7 +3131,10 @@ de promettre quoi que ce soit au client.
   lus : **CartoCiudad** (ES, CC BY 4.0 « usage commercial ou non », mention « CC-BY 4.0
   scne.es »), **GeoAdmin** (CH, gratuit, « © Data: swisstopo », usage interactif). Sur les
   12 adresses espagnoles perdues le 9/12, CartoCiudad en place 10 (mesure à prendre avec
-  ses limites : `ops/geocode_compare.py`, rapport V2-115).
+  ses limites : `ops/geocode_compare.py`, rapport V2-115). **Branché en V2-116 pour
+  l'Espagne SEULEMENT, en second recours** (`enrich/geocode_fallback.py`, coupé par
+  défaut, `CASAGUIDE_GEOCODE_FALLBACK=ES` pour l'ouvrir) — pas avant Nominatim, et rien
+  pour FR/CH (Géoplateforme, GeoAdmin : non branchés).
 
 - **Une activité diffuse n'est pas plaçable, par construction.** Un sentier balisé, une
   route des vins, 16 circuits VTT, un marais Natura 2000 n'ont **pas de point** : ils ont

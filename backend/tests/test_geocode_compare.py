@@ -298,7 +298,9 @@ def test_current_path_replay_is_the_pipeline_function(monkeypatch):
     calls = []
 
     def fake(commerce, prop, centre, client, origin=None, allow_centre_fallback=True,
-             max_home_m=None, why=None):
+             max_home_m=None, why=None, fallback_pass=None, fb=None):
+        # V2-116 : le rejeu nomme la passe pour le second recours (coupé par défaut).
+        assert fallback_pass == pass_ and fb == {}
         calls.append((allow_centre_fallback, max_home_m, commerce["place_address"]))
         why.append("unplaced")
         return None
@@ -371,3 +373,35 @@ def test_script_never_imports_a_model_client():
     src = (ROOT / "ops" / "geocode_compare.py").read_text(encoding="utf-8")
     for word in ("anthropic", "claude_enrich", "_web_call", "messages.create"):
         assert word not in src
+
+
+def test_with_fallback_replays_the_new_path_without_network(monkeypatch):
+    """V2-116 — `--with-fallback` rejoue le chemin NOUVEAU (second recours ouvert pour ES,
+    quel que soit le réglage) sur les mêmes réponses relevées ; CartoCiudad sort des
+    candidats comparés. Sans l'option, le second recours reste coupé dans le rejeu."""
+    import anthropic
+    from enrich import geocode_fallback, pipeline
+
+    def no_model(*a, **k):
+        raise AssertionError("aucun appel au modèle")
+    monkeypatch.setattr(anthropic.Anthropic, "__init__", no_model)
+    monkeypatch.setattr(pipeline, "_web_call", no_model)
+    monkeypatch.setattr(geocode_fallback, "_sleep", lambda s: None)
+    monkeypatch.setattr(settings, "geocode_fallback_countries", frozenset({"ES"}))
+    for flag, expect in ((["--with-fallback"], True), ([], False)):
+        out: list[str] = []
+        with httpx.Client(transport=_replay_transport([])) as client:
+            G.main(["--addresses", str(ADDRESSES), "--services", "cartociudad", *flag],
+                   client=client, sleep=lambda s: None, out=out.append)
+        text = "\n".join(out)
+        if expect:
+            assert "chemin NOUVEAU (second recours ouvert)" in text
+            assert "· cartociudad   :" not in text
+            assert ("ES · rental_web      · tous services   :   8 adr., actuel   8, "
+                    "placées par PERSONNE   0 (dont 8 par le second recours)") in text
+            assert "(dont 2 par le second recours)" in text          # marchés
+            assert "commune par code postal" in text                  # « Calpe » → Calp
+        else:
+            assert "second recours" not in text
+            assert "ES · rental_web      · cartociudad   :   8 adr., actuel   0, GAIN   8" \
+                in text

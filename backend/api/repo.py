@@ -2177,7 +2177,11 @@ def guide_pois(conn, property_id: str) -> list[dict]:
                   p.completion_meta->>'_name_script' AS name_script,
                   p.completion_meta->>'_addr_local' AS addr_local,
                   p.completion_meta->>'_access' AS access,
-                  p.completion_meta->'_local'->>'approx' AS local_approx,
+                  -- V2-116 : une position de « rue » venue du second recours de
+                  -- géocodage (`_geocode`) est approximative comme le repli au centre.
+                  COALESCE(p.completion_meta->'_local'->>'approx',
+                           p.completion_meta->'_geocode'->>'approx') AS local_approx,
+                  p.completion_meta->'_geocode'->>'attribution' AS geocode_attribution,
                   -- V2-89 : OSM dit `tobacco=yes` → puce « vend du tabac ».
                   jsonb_exists(p.completion_meta, '_sells_tobacco') AS sells_tobacco_tag,
                   -- V2-96d : motif du choix d'aéroport → ordre d'affichage.
@@ -2193,6 +2197,11 @@ def guide_pois(conn, property_id: str) -> list[dict]:
                     p.dist_walk_m NULLS LAST, p.name""",
         (property_id, hidden_categories()),
     ).fetchall()
+    # V2-116 : la mention de source n'existe que sur une fiche placée par le second recours
+    # — absente ailleurs, pour que `/data` d'un guide sans telle fiche reste identique.
+    for r in rows:
+        if r.get("geocode_attribution") is None:
+            r.pop("geocode_attribution", None)
     # V2-96d : aéroports par motif (section d'arrivée, /data) ; le reste inchangé.
     return _airports.order_airports(rows)
 

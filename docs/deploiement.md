@@ -1096,6 +1096,64 @@ $PY $P --country CH --services geoadmin                         # un service seu
 
 Durée : environ 10 s par adresse (Nominatim 1 req/s, un à deux appels par service).
 
+### 1.32 Second recours de géocodage (Espagne) et loueurs gardés (V2-116)
+
+Aucune migration. **Second recours COUPÉ par défaut** : sans réglage, le placement des
+marchés, estancos, boutiques de tabac, commerces de village et activités est identique à
+`c47a0b7` (positions, motifs et requêtes Nominatim — test d'équivalence).
+
+**Ce qui change dès le déploiement (partie B, sans réglage) — les loueurs web** : l'adresse
+d'un loueur passe par le découpage (`geocode_place`) au lieu de la recherche libre, et
+n'est posée que si la position est précise (rue/toit, jamais « city » ni autre commune) et
+à moins du rayon maximal de la rubrique `rental` (`poi_categories.max_radius_m`, 25 km).
+`steps.rental_web` porte `radius_m` et, s'il y a des refus, `skipped_by_reason`
+(`far` / `imprecise` / `unplaced`). Un loueur jusqu'ici posé à tort (centroïde, rue
+homonyme lointaine) n'est plus proposé aux PROCHAINES générations ; rien n'est supprimé ni
+déplacé dans les guides existants.
+
+**Activer le second recours** (`backend/.env`, puis redémarrage) — après mesure :
+
+```bash
+# 1. Mesurer en production le chemin NOUVEAU (rien n'est écrit, aucun appel au modèle)
+PY=/opt/casaguide/.venv/bin/python; P=/opt/casaguide/ops/geocode_compare.py
+sudo -u casaguide $PY $P --country ES --limit 150 --with-fallback
+#    → par passe : « actuel N » (= chemin nouveau), « dont K par le second recours »,
+#      et pour chaque adresse sauvée la ligne « second recours : numero|rue « … »
+#      (commune par nom|code postal) » à lire à l'œil.
+# 2. Activer
+CASAGUIDE_GEOCODE_FALLBACK=ES
+```
+
+| Réglage | Défaut | Rôle |
+|---|---|---|
+| `CASAGUIDE_GEOCODE_FALLBACK` | *(vide)* | pays où le second recours s'applique (`ES` = CartoCiudad) ; vide = aucun |
+| `CASAGUIDE_GEOCODE_FALLBACK_TIMEOUT` | `5` | délai d'attente d'une requête (s) |
+| `CASAGUIDE_GEOCODE_FALLBACK_INTERVAL` | `1.0` | au plus une requête par intervalle (file du processus) |
+| `CASAGUIDE_GEOCODE_FALLBACK_MAX_ERRORS` | `3` | échecs de suite avant hors jeu pour le guide |
+| `CASAGUIDE_CARTOCIUDAD_URL` | `https://www.cartociudad.es/geocoder/api/geocoder` | point d'accès |
+
+- **Quand** : seulement si le chemin actuel ne rend AUCUNE position acceptable (repli au
+  centre d'un village compris) — jamais à la place d'une position trouvée.
+- **Gardes** (toutes) : précision « numero » ou « rue » du premier candidat ; commune du
+  service = commune de l'adresse ou commune officielle du guide (formes officielles
+  « Xàbia/Jávea », « Alacant/Alicante », trait d'union « Teulada-Moraira », lieu-dit en
+  `poblacion`), ou code postal de l'adresse parmi ceux du résultat (« 03710 Calpe » ↔ Calp) ;
+  distance au logement dans le rayon de la passe (loueurs 25 km, marchés et activités
+  25 km, estancos et commerces de village 10 km, boutiques de tabac 30 km).
+- **Fiche** : `completion_meta._geocode` = `{service, precision, approx, commune, label,
+  on, attribution}` (activités : clé `geocode` de l'entrée). « rue » = approximative
+  (cercle sur la carte). Compter : `SELECT count(*) FROM pois WHERE completion_meta ?
+  '_geocode';`. Revenir en arrière : réglage vide (les fiches déjà créées restent ; les
+  trouver par cette clé).
+- **Journal** : `steps.<passe>.geocode_fallback` = `{asked, placed, not_found, errors,
+  out_of_play, refused_precision, refused_commune, refused_distance}` (clés à zéro omises ;
+  absent si rien n'a été demandé) ; ligne de progression « second recours : … ».
+- **Bornes** : `estanco_max_geocode` et `local_commerce_max_geocode` comptent aussi ces
+  requêtes (une adresse qui passe au second recours consomme deux unités ; borne atteinte
+  → pas de requête).
+- **Mention de la source** : « CC-BY 4.0 scne.es » ajoutée au pied du guide (« … données
+  OpenStreetMap ») seulement si une position affichée en vient.
+
 ### 2sexies. Recette en une commande (OPS-8)
 
 À la fin de chaque `deploy.sh`, et à la demande :

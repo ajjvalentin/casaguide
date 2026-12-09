@@ -104,6 +104,22 @@ class Settings:
     nominatim_max_attempts: int = int(os.getenv("CASAGUIDE_NOMINATIM_ATTEMPTS", "5"))
     nominatim_backoff_s: float = float(os.getenv("CASAGUIDE_NOMINATIM_BACKOFF", "5.0"))
     nominatim_backoff_max_s: float = float(os.getenv("CASAGUIDE_NOMINATIM_BACKOFF_MAX", "60"))
+    # V2-116 — SECOND RECOURS de géocodage (`enrich/geocode_fallback.py`) : pays où un
+    # géocodeur national est interrogé quand le chemin actuel ne place PAS une adresse
+    # trouvée sur le web (« ES » = CartoCiudad). Vide (défaut) = aucun second recours,
+    # comportement d'avant à l'identique. Délai court, au plus une requête par intervalle,
+    # trois échecs de suite dans un guide = service hors jeu pour ce guide.
+    geocode_fallback_countries: frozenset = field(default_factory=lambda: frozenset(
+        c.strip().upper() for c in os.getenv("CASAGUIDE_GEOCODE_FALLBACK", "").split(",")
+        if c.strip()))
+    geocode_fallback_timeout_s: float = float(
+        os.getenv("CASAGUIDE_GEOCODE_FALLBACK_TIMEOUT", "5"))
+    geocode_fallback_min_interval_s: float = float(
+        os.getenv("CASAGUIDE_GEOCODE_FALLBACK_INTERVAL", "1.0"))
+    geocode_fallback_max_errors: int = int(
+        os.getenv("CASAGUIDE_GEOCODE_FALLBACK_MAX_ERRORS", "3"))
+    cartociudad_url: str = os.getenv(
+        "CASAGUIDE_CARTOCIUDAD_URL", "https://www.cartociudad.es/geocoder/api/geocoder")
     max_pois_per_category: int = int(os.getenv("CASAGUIDE_MAX_POIS", "8"))
     # Collecte adaptée à la ruralité (V2-44) : minimum de lieux garanti par
     # catégorie. Si le rayon de PRÉFÉRENCE (default_radius_m) n'en trouve pas

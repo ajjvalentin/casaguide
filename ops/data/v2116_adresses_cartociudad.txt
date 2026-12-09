@@ -1,0 +1,8 @@
+# V2-116 — erreurs de CartoCiudad relevées au passage de production du 9/12 (§ 1 de la
+# mission) et cas de commune. adresse | passe | point de référence | commune du guide | pays
+# Point : Nominatim « Ferrando, Benissa » (comme v2115_adresses_refusees.txt) — PAS le
+# point de collecte réel des faits ; la passe d'origine des deux erreurs n'est pas connue
+# (passes posées ici par hypothèse, sans effet sur la lecture du service).
+Avenida País Valencià, 66, 03720 Benissa | local_commerces | 38.6666181,0.0794460 | Benissa | ES
+Carrer Sant Josep, 6, 03720 Benissa | estancos | 38.6666181,0.0794460 | Benissa | ES
+Calle Alacant, 03725 Teulada | markets | 38.6666181,0.0794460 | Benissa | ES

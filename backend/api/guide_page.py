@@ -2524,6 +2524,20 @@ def _activities_tile(act: dict, lang: str) -> tuple[str, int, str] | None:
             f'<span class="svc-count">{count}</span></a>')
 
 
+def _geocode_credit(pois: list[dict], area_facts: dict) -> str:
+    """Mention de la source d'un géocodage de second recours (V2-116) — « CC-BY 4.0
+    scne.es » pour CartoCiudad —, ajoutée au pied du guide là où il crédite déjà ses
+    données (« données OpenStreetMap »), SEULEMENT si une position affichée en vient.
+    Chaîne d'attribution, jamais traduite (comme « © OpenStreetMap ») ; guide sans telle
+    position : rien n'est ajouté, rendu identique à l'octet."""
+    marks = {p.get("geocode_attribution") for p in pois or [] if p.get("geocode_attribution")}
+    for a in _activities_items((area_facts or {}).get("activities") or {}):
+        g = a.get("geocode") if a.get("lat") is not None else None
+        if isinstance(g, dict) and g.get("attribution"):
+            marks.add(g["attribution"])
+    return "".join(f" · {_esc(m)}" for m in sorted(marks))
+
+
 def _activities_map_points(act: dict) -> list[dict]:
     """Activités PLAÇABLES (lat/lon posés par le pipeline, cascade stricte V2-73) pour la
     carte « Autour » : marqueur distinct + popup (intitulé, saison, lien de source). Une
@@ -3416,7 +3430,7 @@ def _render_guide_impl(prop: dict, sections: list[dict], pois: list[dict],
   {tabs_nav}
   <main id="content">{"".join(panels_html)}</main>
   {_guest_footer_blocks(lang, prop.get("city"), base_url, holaquetal_url) if guest_guide else ''}
-  <footer>{_esc(_t(lang, "footer"))}{_watermark_html(lang) if watermark else ''}</footer>
+  <footer>{_esc(_t(lang, "footer"))}{_geocode_credit(pois, area_facts)}{_watermark_html(lang) if watermark else ''}</footer>
 </div>
 {back_float}
 <script id="guide-data" type="application/json">{data_json}</script>

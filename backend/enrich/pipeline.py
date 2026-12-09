@@ -30,8 +30,8 @@ import httpx
 
 from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
                overpass, overture)
-from . import (content_rules, journal, parallel, place_memory, sector, steptime, web_ahead,
-               web_location)
+from . import (content_rules, geocode_fallback, journal, parallel, place_memory, sector,
+               steptime, web_ahead, web_location)
 from .sector_store import SectorMemory
 from .settings import settings
 
@@ -362,9 +362,46 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
     return kept
 
 
+def _place_rental(address: str | None, prop: dict, origin: tuple, radius_m: float,
+                  http_client: httpx.Client | None) -> tuple[dict | None, str]:
+    """Position d'un loueur trouvé sur le web (V2-116, partie B) : `(geo, motif)`.
+
+    Avant V2-116, l'adresse BRUTE partait en recherche libre (« …, local 2, 08013
+    Barcelona » : rien) et TOUT résultat était posé, sans garde. Désormais, comme les
+    autres passes : (1) adresse DÉCOUPÉE (`geocode.geocode_place`, sans repli de zone) ;
+    (2) position PRÉCISE (`is_precise_enough` : rue, toit — jamais « city » ni
+    « mismatch ») à `radius_m` au plus du logement — le rayon maximal de la rubrique
+    `rental` (`poi_categories.max_radius_m`, 25 km), celui que la passe applique déjà à
+    l'OSM et à Overture ; (3) sinon SECOND RECOURS (`geocode_fallback`) dans ce rayon.
+    `geo` = `{"lat", "lon", "locality", "origin"?}` ; motif « placed », « far » (trouvée
+    hors du rayon), « imprecise » (centroïde, autre commune) ou « unplaced »."""
+    reason = "unplaced"
+    geo = None
+    try:
+        geo = geocode.geocode_place(address, prop["city"], prop["country_code"],
+                                    http_client)
+    except geocode.GeocodeError:
+        geo = None
+    if geo is not None:
+        if not geocode.is_precise_enough(geo.get("accuracy")):
+            reason = "imprecise"
+        elif overpass.haversine_m(origin[0], origin[1], geo["lat"], geo["lon"]) > radius_m:
+            reason = "far"
+        else:
+            return {"lat": geo["lat"], "lon": geo["lon"],
+                    "locality": geo.get("locality")}, "placed"
+    got = geocode_fallback.locate(address, pass_name="rental_web", prop=prop,
+                                  origin=origin, max_m=radius_m, client=http_client)
+    if got is not None:
+        return {"lat": got["lat"], "lon": got["lon"], "locality": got["locality"],
+                "origin": got["origin"]}, "placed"
+    return None, reason
+
+
 def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
                           http_client: httpx.Client | None, summary: dict,
-                          refresh_sector: bool = False) -> list[dict]:
+                          refresh_sector: bool = False,
+                          radius_m: float | None = None) -> list[dict]:
     """Découverte web des LOUEURS (V2-44 volet 2), prêts à fusionner avec l'OSM.
 
     Chaque loueur (vérifié avec preuve) est GÉOCODÉ par son adresse (l'adresse existe
@@ -414,18 +451,29 @@ def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
         db.record_costs(conn, property_id, job_id, "anthropic", "rental_web",
                         meta["attempts"])
         summary["cost_cts"] += spent
-    # Géocodage par adresse → position ; échec → écarté journalisé.
+    # Géocodage par adresse → position ; échec → écarté journalisé. V2-116 : adresse
+    # découpée, position précise dans le rayon de la rubrique, puis second recours.
+    if radius_m is None:                # appel direct : le rayon de la rubrique en base
+        row = conn.execute("SELECT COALESCE(max_radius_m, default_radius_m) AS r "
+                           "FROM poi_categories WHERE code = 'rental'").fetchone()
+        radius_m = row["r"] if row and row["r"] else claude_enrich.MARKET_MAX_DIST_M
     geocoded: list[dict] = []
     skipped_geo = 0
+    skipped_why: dict[str, int] = {}
     for r in renters:
-        try:
-            geo = geocode.geocode(address=r["address"],
-                                  country_code=prop["country_code"], client=http_client)
-        except geocode.GeocodeError:
+        geo, why = _place_rental(r.get("address"), prop, origin, radius_m, http_client)
+        if geo is None:
             skipped_geo += 1
-            log.warning("Loueur web « %s » sauté : adresse non géocodable (%s)",
-                        r["name"], r["address"])
+            skipped_why[why] = skipped_why.get(why, 0) + 1
+            log.warning("Loueur web « %s » sauté : %s (%s)", r["name"],
+                        {"far": "position hors du rayon de la rubrique",
+                         "imprecise": "position imprécise ou dans une autre commune"}.get(
+                             why, "adresse non géocodable"), r["address"])
             continue
+        meta = {"_web": {"source_url": r.get("source_url"),
+                         "verified_on": r.get("verified_on")}}
+        if geo.get("origin"):
+            meta["_geocode"] = geo["origin"]
         geocoded.append({
             "name": r["name"], "lat": geo["lat"], "lon": geo["lon"],
             "address": r["address"], "category": "rental", "source": "web",
@@ -433,8 +481,7 @@ def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
             "locality": geo.get("locality"),   # V2-38 : commune du géocodage
             "source_ref": "web:rental:" + _slug(r["name"]),
             "crow_m": overpass.haversine_m(origin[0], origin[1], geo["lat"], geo["lon"]),
-            "completion_meta": {"_web": {"source_url": r.get("source_url"),
-                                         "verified_on": r.get("verified_on")}},
+            "completion_meta": meta,
         })
     # Plafond : les N loueurs web les plus proches.
     geocoded.sort(key=lambda p: p["crow_m"])
@@ -449,10 +496,13 @@ def _discover_web_rentals(conn, prop: dict, origin: tuple, ai, job_id: str,
                 {"ok": True, **dec.step_note(spent if not dec.use else None),
                  **mem.note(claude_enrich.RENTAL_WEB_FACT_TYPE),
                  "discovered": len(renters), "kept": len(kept),
-                 "skipped_geocode": skipped_geo})
+                 "skipped_geocode": skipped_geo, "radius_m": int(radius_m),
+                 **({"skipped_by_reason": skipped_why} if skipped_why else {}),
+                 **geocode_fallback.step_note("rental_web")})
     conn.commit()
     _progress(f"  ✓ loueurs (web) : {len(kept)} retenu(s) / {len(renters)} trouvé(s)"
               + (f", {skipped_geo} sans position" if skipped_geo else "")
+              + geocode_fallback.progress_text("rental_web")
               + (f" — mémoire du secteur (âge {age} j)" if dec.use
                  else f" — {spent:.2f} ct"))
     return kept
@@ -992,14 +1042,18 @@ def _activity_name_match(place: str, candidates: list[dict] | None) -> dict | No
 
 def _position_activity(a: dict, harvested: list[dict], prop: dict, origin: tuple,
                        http_client: httpx.Client | None,
-                       osm_places: list[dict] | None = None) -> tuple | None:
+                       osm_places: list[dict] | None = None,
+                       fb: dict | None = None) -> tuple | None:
     """Position FIABLE d'une activité, cascade STRICTE (V2-73/c/d/g). Géocode le LIEU
     structuré (jamais la phrase `where`). Ordre : (1) appariement de nom contre la MOISSON
     (POI déjà collectés, position OSM VÉRIFIÉE — avant le géocodage, V2-73g), (2) géocodage
     de l'ADRESSE POSTALE `place_address`, (3) géocodage « nom, commune », (4) REPLI OSM PAR
     TAG, (5) abandon. Renvoie `(lat, lon, exact, poi)` — `exact=True` seulement pour un POI
     moissonné apparié (position exacte → pas de cercle d'approximation, V2-73f/g), `poi` = la
-    fiche appariée (pour le lien « voir dans le guide »). None → sans marqueur."""
+    fiche appariée (pour le lien « voir dans le guide »). None → sans marqueur.
+    V2-116 : avant l'abandon, SECOND RECOURS (`geocode_fallback`) sur l'ADRESSE POSTALE
+    seule (`place_address` — « lieu, commune » n'est pas une adresse), rayon 25 km ;
+    position approchée (cercle) ; `fb` reçoit la trace d'origine."""
     place, place_city = _activity_place(a)
     if not place:
         return None                                        # activité diffuse → pas de point
@@ -1018,6 +1072,15 @@ def _position_activity(a: dict, harvested: list[dict], prop: dict, origin: tuple
     om = _activity_name_match(place, osm_places)           # 4. repli OSM par tag
     if om is not None and om.get("lat") is not None and om.get("lon") is not None:
         return om["lat"], om["lon"], False, None           # approché → cercle
+    if addr:                                               # V2-116 : second recours
+        got = geocode_fallback.locate(addr, pass_name="activities", prop=prop,
+                                      origin=origin, max_m=_EDITORIAL_MAX_DIST_M,
+                                      client=http_client,
+                                      extra_communes=(place_city,) if place_city else ())
+        if got is not None:
+            if fb is not None:
+                fb["origin"] = got["origin"]
+            return got["lat"], got["lon"], False, None     # approché → cercle
     return None                                            # 5. sinon : abandon
 
 
@@ -1044,6 +1107,7 @@ def _dedup_activity_positions(activities: list[dict]) -> None:
                < _ACT_DUP_DIST_M for k in kept):
             a.pop("lat", None)
             a.pop("lon", None)                 # adresse empruntée → sans marqueur
+            a.pop("geocode", None)             # V2-116 : plus de position, plus d'origine
         else:
             kept.append(a)
 
@@ -1068,9 +1132,12 @@ def _place_activities(activities: list[dict], harvested: list[dict], prop: dict,
             continue
         if a.get("lat") is not None and a.get("lon") is not None:
             continue
-        res = _position_activity(a, harvested, prop, origin, http_client, osm_places)
+        fb: dict = {}
+        res = _position_activity(a, harvested, prop, origin, http_client, osm_places, fb=fb)
         if res is not None:
             a["lat"], a["lon"], a["exact"] = res[0], res[1], bool(res[2])
+            if fb.get("origin"):
+                a["geocode"] = fb["origin"]    # V2-116 : origine de la position
             poi = res[3]
             # V2-73g : accroche à un POI moissonné → lien « voir dans le guide » (cohérence
             # interne). Le POI vit dans sa catégorie (ancre `#autour/{code}`).
@@ -1106,6 +1173,7 @@ def _backfill_activity_positions(conn, prop: dict, harvested: list[dict], origin
         if isinstance(a, dict) and a.get("lat") is not None and not a.get("exact"):
             a.pop("lat", None)
             a.pop("lon", None)
+            a.pop("geocode", None)
     try:
         with conn.transaction():
             n_placed = _place_activities(acts, harvested, prop, origin, http_client)
@@ -1114,7 +1182,8 @@ def _backfill_activity_positions(conn, prop: dict, harvested: list[dict], origin
                     settings.anthropic_model)
             db.job_step(conn, job_id, "activities",
                         {"ok": True, "backfilled": True,
-                         "activities": len(acts), "placed": n_placed})
+                         "activities": len(acts), "placed": n_placed,
+                         **geocode_fallback.step_note("activities")})
         _progress(f"  ✓ activités : positions rattrapées "
                   f"({n_placed}/{len(acts)} sur la carte)")
     except Exception as exc:  # noqa: BLE001 — best-effort (le SAVEPOINT annule le rattrapage)
@@ -1202,7 +1271,10 @@ def _place_web_address(commerce: dict, prop: dict, commune_center: tuple,
                        http_client: httpx.Client | None,
                        origin: tuple | None = None,
                        allow_centre_fallback: bool = True,
-                       max_home_m: int | None = None) -> tuple[tuple | None, str]:
+                       max_home_m: int | None = None,
+                       fallback_pass: str | None = None,
+                       fallback_allowed: bool = True,
+                       fb: dict | None = None) -> tuple[tuple | None, str]:
     """Position d'un lieu trouvé sur le web, et le MOTIF quand il n'est pas placé (V2-113).
 
     Renvoie `((lat, lon, locality, approx), "placed")`, ou `(None, "far")` (une position a
@@ -1218,7 +1290,14 @@ def _place_web_address(commerce: dict, prop: dict, commune_center: tuple,
     numéro). (4) repli au centre de la commune, marqué approximatif, SEULEMENT pour un
     village : `allow_centre_fallback` ET centre à moins de
     `settings.local_centre_fallback_max_home_m` du logement. Sans logement (`origin`
-    None), rien n'est vérifiable : rien n'est placé."""
+    None), rien n'est vérifiable : rien n'est placé.
+
+    (5) V2-116 — SECOND RECOURS (`geocode_fallback`, pays de `CASAGUIDE_GEOCODE_FALLBACK`)
+    quand rien de ce qui précède n'a placé l'adresse, centre de village compris : jamais
+    à la place d'une position trouvée. Même rayon que la position précise (`max_home_m`,
+    sinon `web_place_max_home_m`). `fallback_pass` = nom de la passe (compteurs) ;
+    `fallback_allowed=False` = borne de géocodage atteinte ; `fb` reçoit `asked` (une
+    requête est partie) et `origin` (trace à poser dans la fiche)."""
     addr = (commerce.get("place_address") or "").strip()
     cc, city = prop["country_code"], prop["city"]
     if origin is None:
@@ -1276,10 +1355,27 @@ def _place_web_address(commerce: dict, prop: dict, commune_center: tuple,
     if (allow_centre_fallback and commune_center and commune_center[0] is not None
             and d_centre <= settings.local_centre_fallback_max_home_m):
         return (commune_center[0], commune_center[1], city, True), "placed"
+    # (5) V2-116 — second recours : l'adresse n'a AUCUNE position acceptable.
+    if fallback_pass and addr:
+        trace: dict = {}
+        got = geocode_fallback.locate(addr, pass_name=fallback_pass, prop=prop,
+                                      origin=origin, max_m=home_max, client=http_client,
+                                      allowed=fallback_allowed, trace=trace)
+        if fb is not None:
+            fb["asked"] = bool(trace.get("asked"))
+        if got is not None:
+            if fb is not None:
+                fb["origin"] = got["origin"]
+            return (got["lat"], got["lon"], got["locality"], got["approx"]), "placed"
     # « trop loin » = une position a été TROUVÉE puis écartée pour sa distance au logement ;
     # une adresse que rien ne résout reste « sans position », même quand le centre de la
     # commune (refusé, trop loin) était disponible.
     return None, ("far" if far else "unplaced")
+
+
+# V2-116 : passes du moteur commun qui ont droit au second recours de géocodage (la chicha,
+# rubrique supprimée par défaut — V2-96 —, n'en fait pas partie).
+_FALLBACK_WEB_STEPS = frozenset({"estancos", "tobacco_shops"})
 
 
 def _geocode_local_commerce(commerce: dict, prop: dict, commune_center: tuple,
@@ -1287,14 +1383,19 @@ def _geocode_local_commerce(commerce: dict, prop: dict, commune_center: tuple,
                             origin: tuple | None = None,
                             allow_centre_fallback: bool = True,
                             max_home_m: int | None = None,
-                            why: list | None = None) -> tuple | None:
+                            why: list | None = None,
+                            fallback_pass: str | None = None,
+                            fallback_allowed: bool = True,
+                            fb: dict | None = None) -> tuple | None:
     """Position d'un lieu trouvé sur le web : `(lat, lon, locality, approx)` ou None. Règle
     et motifs : `_place_web_address` (V2-113) ; `why` (liste) reçoit le motif (« placed »,
     « far », « unplaced ») pour le journal des passes. `allow_centre_fallback=False`
     (V2-77f) : le régime des passes web (estanco, chicha, boutiques de tabac) — jamais de
     repli au centre. Point d'appel UNIQUE des passes (et de leurs doublures de test)."""
     pos, reason = _place_web_address(commerce, prop, commune_center, http_client, origin,
-                                     allow_centre_fallback, max_home_m)
+                                     allow_centre_fallback, max_home_m,
+                                     fallback_pass=fallback_pass,
+                                     fallback_allowed=fallback_allowed, fb=fb)
     if why is not None:
         why.append(reason)
     return pos
@@ -1523,10 +1624,15 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
                     commune_center = _commune_center(prop, http_client)
                 geocoded += 1
                 why: list[str] = []
-                geo = _geocode_local_commerce({"place_address": addr}, prop,
-                                              commune_center, http_client, origin,
-                                              allow_centre_fallback=False,
-                                              max_home_m=max_home_m, why=why)
+                fb: dict = {}
+                geo = _geocode_local_commerce(
+                    {"place_address": addr}, prop, commune_center, http_client, origin,
+                    allow_centre_fallback=False, max_home_m=max_home_m, why=why,
+                    fallback_pass=(step_name if step_name in _FALLBACK_WEB_STEPS
+                                   else None),
+                    fallback_allowed=max_geocode is None or geocoded < max_geocode, fb=fb)
+                if fb.get("asked"):
+                    geocoded += 1      # V2-116 : la borne compte aussi le second recours
                 if geo is None:
                     if why[-1:] == ["far"]:
                         far += 1
@@ -1544,7 +1650,9 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
                        "locality": locality or city, "subtype": subtype, "source_ref": ref,
                        "completion_meta": {meta_key: {"source_url": item.get("source_url"),
                                                       "verified_on": item.get("verified_on"),
-                                                      "approx": approx}}}
+                                                      "approx": approx},
+                                           **({"_geocode": fb["origin"]}
+                                              if fb.get("origin") else {})}}
                 plan.append((home_d(lat, lon), "create", item, poi))
             keep = set(range(len(plan)))
             if max_items is not None and len(plan) > max_items:
@@ -1581,12 +1689,14 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
                              "skipped_geocode_budget": budget})
             db.job_step(conn, job_id, step_name,
                         {"ok": True, **dec.step_note(spent if not dec.use else None),
-                         **mem.note(fact_type), **note})
+                         **mem.note(fact_type), **note,
+                         **geocode_fallback.step_note(step_name)})
         _progress(f"  ✓ {step_name} : {raw_count} rendu(s) par le web, {len(found)} "
                   f"retenu(s) — {marked} qualifiée(s), {created} créée(s), "
                   f"{stacked} empilée(s), {far} trop loin, {skipped} sans position "
                   f"écartée(s)" + (f", {capped} au-delà du plafond" if capped else "")
-                  + (f", {budget} non géocodée(s) (budget)" if budget else ""))
+                  + (f", {budget} non géocodée(s) (budget)" if budget else "")
+                  + geocode_fallback.progress_text(step_name))
     except Exception as exc:  # noqa: BLE001 — best-effort, le job continue
         log.warning("Passe %s en échec (%s) : %s", step_name, city, exc, exc_info=True)
         # Coût des essais APRÈS le rollback du SAVEPOINT (V2-07 3bis) : l'argent est
@@ -1782,8 +1892,12 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                 # V2-74b/V2-113 : la distance au logement décide ; repli au centre réservé
                 # au village (centre à moins de `local_centre_fallback_max_home_m`).
                 why: list[str] = []
+                fb: dict = {}
                 geo = _geocode_local_commerce(c, prop, commune_center, http_client, origin,
-                                              why=why)
+                                              why=why, fallback_pass="local_commerces",
+                                              fallback_allowed=geocoded < max_geo, fb=fb)
+                if fb.get("asked"):
+                    geocoded += 1      # V2-116 : la borne compte aussi le second recours
                 if geo is None:
                     if why[-1:] == ["far"]:
                         skipped_far += 1       # trouvé, mais trop loin du logement
@@ -1800,7 +1914,9 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                        "locality": locality or city, "source_ref": ref,
                        "completion_meta": {"_local": {"source_url": c.get("source_url"),
                                                       "verified_on": c.get("verified_on"),
-                                                      "approx": approx}}}
+                                                      "approx": approx},
+                                           **({"_geocode": fb["origin"]}
+                                              if fb.get("origin") else {})}}
                 plan.setdefault(cat, []).append((home_d(lat, lon), "create", poi))
             for cat in sorted(plan):
                 lst = plan[cat]
@@ -1818,7 +1934,8 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                     "skipped_far": skipped_far, "skipped_stacked": skipped_stacked,
                     "max_per_cat": max_n, "skipped_capped": capped,
                     "max_geocode": max_geo, "geocoded": geocoded,
-                    "skipped_geocode_budget": budget}
+                    "skipped_geocode_budget": budget,
+                    **geocode_fallback.step_note("local_commerces")}
             if not dec.use:
                 note["merged_memory"] = merged_old is not None
             db.job_step(conn, job_id, "local_commerces",
@@ -1828,6 +1945,7 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                   f"position, {skipped_stacked} empilé(s), {skipped_far} trop loin écarté(s)"
                   + (f", {capped} au-delà du plafond" if capped else "")
                   + (f", {budget} non géocodé(s) (borne)" if budget else "")
+                  + geocode_fallback.progress_text("local_commerces")
                   + f" (catégories vides : {', '.join(sorted(void_codes))}"
                   + (f" ; exclues car en échec : {', '.join(sorted(excluded_failed))}"
                      if excluded_failed else "") + ")")
@@ -1950,14 +2068,17 @@ def _normalize_market_pois(conn, property_id: str, prop: dict,
 
 
 def _resolve_market_position(market: dict, prop: dict,
-                             http_client: httpx.Client | None
+                             http_client: httpx.Client | None,
+                             fb: dict | None = None
                              ) -> tuple[float | None, float | None]:
     """Position FIABLE d'un marché (V2-07 volet 3) — sinon (None, None) et l'appelant
     saute + journalise. Règle de précision : (1) coordonnées de la SOURCE si
     plausibles (à ≤ MARKET_MAX_DIST_M du logement — garde-fou anti-hallucination) ;
     (2) sinon géocodage de l'adresse par le module existant, accepté SEULEMENT si la
     précision N'EST PAS « city » (jamais de marqueur au niveau ville — un marché mal
-    placé est pire qu'absent) et reste dans le rayon plausible."""
+    placé est pire qu'absent) et reste dans le rayon plausible. (3) V2-116 — sans
+    position acceptable, SECOND RECOURS (`geocode_fallback`) dans le même rayon ; `fb`
+    reçoit la trace d'origine (`origin`) à poser dans la fiche."""
     plat, plon = prop["lat"], prop["lon"]
     lat, lon = market.get("lat"), market.get("lon")
     if lat is not None and lon is not None:
@@ -1971,11 +2092,19 @@ def _resolve_market_position(market: dict, prop: dict,
             geo = geocode.geocode_place(addr, prop["city"], prop["country_code"],
                                         http_client)
         except geocode.GeocodeError:
-            return None, None
-        if (geo["accuracy"] != "city"
+            geo = None
+        if (geo is not None and geo["accuracy"] != "city"
                 and overpass.haversine_m(plat, plon, geo["lat"], geo["lon"])
                 <= claude_enrich.MARKET_MAX_DIST_M):
             return geo["lat"], geo["lon"]
+        got = geocode_fallback.locate(addr, pass_name="markets", prop=prop,
+                                      origin=(plat, plon),
+                                      max_m=claude_enrich.MARKET_MAX_DIST_M,
+                                      client=http_client)
+        if got is not None:
+            if fb is not None:
+                fb["origin"] = got["origin"]
+            return got["lat"], got["lon"]
     return None, None
 
 
@@ -2978,7 +3107,8 @@ def _nominatim_job_cache(fn):
     commune ne change pas pendant un run — il était redemandé une fois PAR pick)."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        with geocode.request_cache():
+        # V2-116 : et une session du second recours (hors jeu après trois échecs, compteurs).
+        with geocode.request_cache(), geocode_fallback.session():
             return fn(*args, **kwargs)
     return wrapper
 
@@ -3284,7 +3414,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                     with steptime.phase("rental_web"):
                         pois = pois + _discover_web_rentals(
                             conn, prop, origin, ai, job_id, http_client, summary,
-                            refresh_sector)
+                            refresh_sector,
+                            radius_m=cat.get("max_radius_m") or cat["default_radius_m"])
                 # ── V2-52 volet 1 : fusion Overture (contacts + comblement) ──
                 # Gain 3 : enrichir les contacts des POI OSM appariés (tél/site NULL).
                 # Gain 1 : `atm` AUGMENTÉ des banques Overture (toujours). Gain 2 : les
@@ -3859,7 +3990,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                 _fill_market_twin(conn, twin, mk)       # V2-90
                                 m_dup += 1
                                 continue
-                            lat, lon = _resolve_market_position(mk, prop, http_client)
+                            mk_fb: dict = {}
+                            lat, lon = _resolve_market_position(mk, prop, http_client,
+                                                                fb=mk_fb)
                             if lat is None:
                                 m_nopos += 1
                                 log.warning("Marché « %s » sauté : position non fiable",
@@ -3880,7 +4013,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                    "completion_meta": {"_market": {
                                        "source_url": mk.get("source_url"),
                                        "verified_on": mk.get("verified_on"),
-                                       "doubtful": mk.get("doubtful", False)}}}
+                                       "doubtful": mk.get("doubtful", False)},
+                                   **({"_geocode": mk_fb["origin"]}
+                                      if mk_fb.get("origin") else {})}}
                             _distances(origin, [poi], client=http_client)
                             m_created += db.insert_market_poi(conn, property_id, poi)
                             existing.append({"name": mk["name"], "weekday": mk["weekday"],
@@ -3895,7 +4030,8 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                                      **mem.note(claude_enrich.MARKET_FACT_TYPE),
                                      "discovered": len(discovered),
                                      "created": m_created, "skipped_duplicate": m_dup,
-                                     "skipped_position": m_nopos})
+                                     "skipped_position": m_nopos,
+                                     **geocode_fallback.step_note("markets")})
                     _progress(
                         f"  ✓ marchés : {m_created} créé(s), {m_dup} doublon(s), "
                         f"{m_nopos} sans position — {mk_cost:.2f} ct")
@@ -3954,6 +4090,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                             db.job_step(conn, job_id, "activities",
                                         {"ok": True, "activities": n_act,
                                          "placed": n_placed, "source": "fresh",
+                                         **geocode_fallback.step_note("activities"),
                                          "why": ac_why,
                                          **({"previous_age_days": ac_age}
                                             if ac_age is not None else {}),

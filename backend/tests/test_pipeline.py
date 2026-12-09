@@ -2157,7 +2157,9 @@ def test_empty_categories_reported_in_steps_and_summary(property_id):
 
 # ── V2-44 volet 2 : location par découverte web avec preuve ──────────────────
 
-_KASSTEELE = {"name": "Kassteele Tweewielers", "address": "Kloosterweg 44, Noordgouwe",
+# V2-116 (partie B) : l'adresse d'un loueur passe par le DÉCOUPAGE (`geocode_place`), qui ne
+# retient la commune qu'après un code postal (sinon : celle du guide) — d'où « 4326 ».
+_KASSTEELE = {"name": "Kassteele Tweewielers", "address": "Kloosterweg 44, 4326 Noordgouwe",
               "phone": "+31 20 500 31 70", "website": "https://kassteele.nl",
               "source_url": "https://kassteele.nl/verhuur", "verified_on": "2026-08-31"}
 _RENTER_DLAT = 0.0135   # ~1,5 km au nord du logement
@@ -2219,7 +2221,7 @@ def test_web_rental_discovered_geocoded_and_suggested(property_id):
                             (summary["job_id"],)).fetchone()["steps"]["rental_web"]
     assert r["name"] == "Kassteele Tweewielers" and r["source"] == "web"
     assert r["status"] == "suggested" and r["phone"] and r["website"]
-    assert r["address"] == "Kloosterweg 44, Noordgouwe"
+    assert r["address"] == "Kloosterweg 44, 4326 Noordgouwe"
     assert r["locality"] == "Noordgouwe"                 # V2-38 depuis le géocodage
     assert r["completion_meta"]["_web"]["source_url"].startswith("http")
     assert r["walk_min"] and r["drive_min"]              # distances OSRM calculées
@@ -2232,7 +2234,8 @@ def test_web_rental_discarded_when_address_not_geocodable(property_id):
     """Adresse non géocodable → loueur ÉCARTÉ (jamais de POI sans position), journalisé."""
     orig = _no_mirrors(); orig_backoff = settings.overpass_backoff_s
     settings.overpass_backoff_s = 0
-    ghost = {**_KASSTEELE, "name": "Loueur Fantôme", "address": "Rue Introuvable 99"}
+    ghost = {**_KASSTEELE, "name": "Loueur Fantôme",
+             "address": "Rue Introuvable 99, 9999 Nulle-Part"}
     handler = _rental_handler(renter_coords={})   # aucune adresse ne matche → []
     try:
         with httpx.Client(transport=httpx.MockTransport(handler)) as client:
