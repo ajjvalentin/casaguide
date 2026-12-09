@@ -64,6 +64,24 @@ def head_ce():
         spec.loader.exec_module(mod)
     finally:
         path.unlink()
+    # V2-113 — la demande `estancos` a changé VOLONTAIREMENT (les N plus proches, plus « la
+    # commune »). Ce que ces tests comparent au HEAD pour elle est donc la CONSTRUCTION de
+    # la requête (pays, outil, texte qui situe le lieu), pas le texte de la demande : le
+    # `fetch_estancos` de BASE_REV est rejoué tel quel (chaîne formatée avec le code pays,
+    # SON `_ask_web_search_json`), sur le gabarit d'aujourd'hui sans commune.
+    def head_fetch_estancos(city, country_code, client, today=None):
+        today = today or mod._dt.date.today().isoformat()
+        data, meta = mod._ask_web_search_json(
+            client, claude_enrich._ESTANCO_PROMPT.format(
+                city=city, country_code=country_code, today=today, commune_clause="",
+                max_items=settings.estanco_max_items),
+            city=city, country_code=country_code,
+            max_searches=settings.estanco_max_searches,
+            max_tokens=settings.estanco_max_tokens)
+        clean, raw = mod._clean_web_places(data, "estancos", require_address=True,
+                                           today=today)
+        return {mod.ESTANCO_FACT_TYPE: {"estancos": clean, "raw": raw}}, meta
+    mod.fetch_estancos = head_fetch_estancos
     yield mod
     sys.modules.pop("enrich._head_claude_enrich", None)
 

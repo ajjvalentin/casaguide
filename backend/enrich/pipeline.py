@@ -1124,23 +1124,56 @@ def _backfill_activity_positions(conn, prop: dict, harvested: list[dict], origin
         conn.commit()
 
 
-# Garde de cohérence du géocodage d'un commerce découvert (V2-74b, esprit V2-46) : au-delà de
-# ce rayon du CENTRE DE LA COMMUNE annoncée, le géocodage a raté (numéro rural absent d'OSM →
-# Nominatim retombe loin, cas « 59 min à pied pour la pharmacie du village »). Repli : le
-# centre de la commune, marqué approximatif — « au village » vaut mieux qu'un point faux.
-_LOCAL_COMMUNE_MAX_M = 2000
-# V2-77e — LE LOGEMENT EST AUSSI UN ANCRAGE VALIDE. Le garde de cohérence V2-74b ne
-# mesurait que depuis le CENTRE ADMINISTRATIF de la commune, ce qui convient à un village
-# compact (Bégadan) mais MENT sur une grande commune dont la zone touristique est ailleurs.
-# Mesuré à Adeje (18/09) : centre de la commune 28.1394,-16.7395 ; le logement de Costa
-# Adeje est à 5,2 km ; « Avenida de España, Costa Adeje » géocode en ROOFTOP à 6,7 km du
-# centre — donc REJETÉE — mais à 1,5 km du logement. Résultat : six lounges parfaitement
-# adressés retombaient TOUS au centre-ville, puis cinq étaient écartés par l'anti-empilement
-# (V2-77c). Une position précise et proche DU LOGEMENT est cohérente : c'est le logement
-# qui ancre le guide. Le garde conserve sa raison d'être — écarter l'homonyme à 40 km
-# (Casa Murcia, V2-46) — car 10 km reste très en deçà.
-_LOCAL_PROPERTY_MAX_M = 10000
+# Garde de cohérence du géocodage d'un lieu trouvé sur le web (V2-74b → V2-77e → V2-113).
+#
+# V2-74b mesurait depuis le CENTRE DE LA COMMUNE (2 km) ; V2-77e y ajoutait le LOGEMENT
+# (10 km, Costa Adeje à 5,2 km de la mairie). V2-113 — LA DISTANCE AU LOGEMENT DÉCIDE,
+# SEULE. Constat de production (La Zenia, 9/12) : la commune d'un guide de La Zenia est
+# Orihuela, dont le centre géocodé (`q=Orihuela` → le CENTROÏDE de la limite
+# administrative, 38.02756,-0.91310, réponse brute de Nominatim relevée le 9/12) est à
+# ~20 km à vol d'oiseau et 30 km de route. Sept bureaux de tabac d'Orihuela-ville
+# (03300), géocodés précisément dans la vieille ville, étaient REJETÉS (à 7 km de ce
+# centroïde, à ~26 km du logement) puis tous REPLIÉS sur le centroïde : sept fiches au même
+# point, à 30 km. « Proche du centre de la commune » ne dit rien d'utile quand la commune
+# mesure 30 km ; seul le logement ancre le guide.
+#   · rayon : `settings.web_place_max_home_m` (10 km par défaut, ex-`_LOCAL_PROPERTY_MAX_M`),
+#     `max_home_m` (V2-89, boutiques de tabac régionales) prioritaire ;
+#   · repli au centre de la commune : seulement si ce centre est à moins de
+#     `settings.local_centre_fallback_max_home_m` (3 km) du logement — le logement est
+#     DANS le village ; « au village » est alors vrai. Au-delà, une adresse non placée est
+#     ABANDONNÉE.
 _LEADING_NUMBER_RE = re.compile(r"^\s*\d+\s*(bis|ter|quater)?\s*[,]?\s*", re.IGNORECASE)
+
+
+def _point_locality(prop: dict) -> str | None:
+    """LOCALITÉ du point du guide quand elle diffère de la commune officielle (V2-113) :
+    « La Zenia » pour le libellé « La Zenia, Orihuela ». None si inconnue ou confondue
+    avec la commune (Bégadan, Adeje)."""
+    label, commune = _label(prop), _commune_label(prop)
+    first = (label or "").split(",")[0].strip()
+    if not first or not commune:
+        return None
+    if geocode._norm_place(first) == geocode._norm_place(commune):
+        return None
+    return first
+
+
+def _locality_street(addr: str, locality: str, city: str) -> str | None:
+    """Rue d'une adresse qui SE DIT dans la localité du point (« Calle San Antonio La Zenia,
+    12 ») débarrassée du nom de la localité et du numéro → « Calle San Antonio ». None si
+    l'adresse ne nomme pas la localité (jamais de recherche d'une rue d'Orihuela-ville à
+    La Zenia : une rue homonyme y poserait le lieu à tort). PUR."""
+    loc_n = geocode._norm_place(locality)
+    if not loc_n or loc_n not in geocode._norm_place(addr):
+        return None
+    street = geocode.split_address(addr, city).get("street") or ""
+    pattern = r"\s+".join(re.escape(w) for w in locality.split())
+    street = re.sub(pattern, " ", street, flags=re.IGNORECASE)
+    street = geocode._strip_house_number(re.sub(r"\s+", " ", street).strip(" ,-"))
+    street = re.sub(r"\s+", " ", street).strip(" ,-")
+    if not street or geocode._norm_place(street) == loc_n or not re.search(r"[^\W\d]", street):
+        return None
+    return street
 
 
 def _commune_center(prop: dict, http_client: httpx.Client | None) -> tuple:
@@ -1151,7 +1184,12 @@ def _commune_center(prop: dict, http_client: httpx.Client | None) -> tuple:
     centre de la commune » exactement sur le point du client (cercle d'approximation autour
     de son adresse) — et, dans une copie, sur le point d'un autre acheteur. Commune
     introuvable ⇒ aucun centre : la garde de cohérence s'appuie sur la proximité du
-    logement seule, et un commerce non placé n'entre pas (règle « commune introuvable »)."""
+    logement seule, et un commerce non placé n'entre pas (règle « commune introuvable »).
+
+    V2-113 : pour une grande commune, ce « centre » est le centroïde de sa LIMITE
+    administrative (Orihuela : 38.02756,-0.91310, ni la ville ni la côte). Il ne sert plus
+    qu'au repli d'un VILLAGE, quand il est à moins de
+    `settings.local_centre_fallback_max_home_m` du logement."""
     try:
         geo = geocode.geocode(city=prop["city"], country_code=prop["country_code"],
                               client=http_client)
@@ -1160,70 +1198,114 @@ def _commune_center(prop: dict, http_client: httpx.Client | None) -> tuple:
         return None, None
 
 
-def _geocode_local_commerce(commerce: dict, prop: dict, commune_center: tuple,
-                            http_client: httpx.Client | None,
-                            origin: tuple | None = None,
-                            allow_centre_fallback: bool = True,
-                            max_home_m: int | None = None) -> tuple | None:
-    """Position d'un commerce de village (V2-74b), avec GARDE DE COHÉRENCE + ESCALADE.
-    (1) géocode l'adresse (avec numéro), (2) escalade sur la RUE SEULE sans numéro (les
-    numéros ruraux manquent souvent d'OSM) — accepte une position PRÉCISE (rue/toit)
-    cohérente avec le secteur : à moins de 2 km du centre de la commune **OU** à moins de
-    10 km du LOGEMENT (`origin`, V2-77e — une grande commune a sa zone touristique loin de
-    son centre administratif) ; (3) sinon REPLI sur le centre de la commune, marqué
-    APPROXIMATIF. Renvoie `(lat, lon, locality, approx)` ou None (commune introuvable).
+def _place_web_address(commerce: dict, prop: dict, commune_center: tuple,
+                       http_client: httpx.Client | None,
+                       origin: tuple | None = None,
+                       allow_centre_fallback: bool = True,
+                       max_home_m: int | None = None) -> tuple[tuple | None, str]:
+    """Position d'un lieu trouvé sur le web, et le MOTIF quand il n'est pas placé (V2-113).
 
-    `allow_centre_fallback=False` (V2-77f) : pas de repli au centre — un lieu dont
-    l'adresse ne se résout pas est ABANDONNÉ. C'est le régime des passes web (estanco,
-    chicha) ; le repli reste celui des commerces de village, pour qui « au village,
-    position approximative » est vrai."""
+    Renvoie `((lat, lon, locality, approx), "placed")`, ou `(None, "far")` (une position a
+    été trouvée, mais trop loin du LOGEMENT), ou `(None, "unplaced")` (aucune position).
+
+    (1) l'adresse (avec numéro), (2) la RUE SEULE sans numéro de tête (numéros ruraux absents
+    d'OSM) : une position PRÉCISE (rue/toit) est retenue à moins de `max_home_m` (sinon
+    `settings.web_place_max_home_m`) du logement ; une position IMPRÉCISE, à moins de
+    `web_place_max_home_m` ET strictement plus proche du logement que le centre de la commune
+    (V2-77e, 2e tier), marquée approximative. (3) V2-113 — une adresse qui SE DIT dans la
+    localité du point (« Calle San Antonio La Zenia, 12 ») et ne se résout pas dans la
+    commune est cherchée UNE fois dans cette localité (recherche structurée, rue sans
+    numéro). (4) repli au centre de la commune, marqué approximatif, SEULEMENT pour un
+    village : `allow_centre_fallback` ET centre à moins de
+    `settings.local_centre_fallback_max_home_m` du logement. Sans logement (`origin`
+    None), rien n'est vérifiable : rien n'est placé."""
     addr = (commerce.get("place_address") or "").strip()
     cc, city = prop["country_code"], prop["city"]
+    if origin is None:
+        return None, "unplaced"
+    home_max = max_home_m or settings.web_place_max_home_m
+    web_max = settings.web_place_max_home_m
+    d_centre = (overpass.haversine_m(origin[0], origin[1],
+                                     commune_center[0], commune_center[1])
+                if commune_center and commune_center[0] is not None else float("inf"))
+    far = False
+
+    def judge(geo: dict) -> tuple | None:
+        nonlocal far
+        d_geo = overpass.haversine_m(origin[0], origin[1], geo["lat"], geo["lon"])
+        if geocode.is_precise_enough(geo.get("accuracy")):
+            if d_geo <= home_max:
+                return geo["lat"], geo["lon"], geo.get("locality"), False
+            far = True
+            return None
+        # V2-77e, 2e tier — MIEUX QUE LE CENTRE-VILLE (Adeje : « Calle París 3 » géocode en
+        # `city` à 0,6 km du logement, le centre est à 5,2 km) : imprécise mais proche,
+        # marquée approximative (cercle + « position approximative », V2-73f).
+        if d_geo <= web_max and d_geo < d_centre:
+            return geo["lat"], geo["lon"], geo.get("locality"), True
+        if d_geo > web_max:
+            far = True
+        return None
+
     candidates = [addr] if addr else []
     no_num = _LEADING_NUMBER_RE.sub("", addr).strip()
     if no_num and no_num != addr:
-        candidates.append(no_num)                          # escalade : rue sans numéro (part 2)
+        candidates.append(no_num)                          # escalade : rue sans numéro
     for query in candidates:
         try:
             geo = geocode.geocode_place(query, city, cc, http_client)   # V2-79b
         except geocode.GeocodeError:
             continue
-        # Précis (rue/toit, jamais un centroïde) ET cohérent avec le secteur du guide :
-        # proche du centre de la commune OU du LOGEMENT (V2-77e — une grande commune a sa
-        # zone touristique loin de son centre administratif).
-        if geocode.is_precise_enough(geo.get("accuracy")):
-            near_centre = (commune_center[0] is not None
-                           and overpass.haversine_m(commune_center[0], commune_center[1],
-                                                    geo["lat"], geo["lon"])
-                           <= _LOCAL_COMMUNE_MAX_M)
-            near_home = (origin is not None
-                         and overpass.haversine_m(origin[0], origin[1],
-                                                  geo["lat"], geo["lon"])
-                         <= (max_home_m or _LOCAL_PROPERTY_MAX_M))   # V2-89 : régional
-            if near_centre or near_home:
-                return geo["lat"], geo["lon"], geo.get("locality"), False
-        # V2-77e, 2e tier — MIEUX QUE LE CENTRE-VILLE. Mesuré à Adeje : « Calle París 3 »,
-        # « Avenida Bruselas 4 » géocodent en `city` (Nominatim n'a pas le numéro) mais à
-        # 0,6 et 0,3 km DU LOGEMENT. Les rejeter pour retomber sur le centre de la commune
-        # à 5,2 km, c'est jeter un point à 300 m au profit d'un point à 5 km. On retient
-        # donc une position IMPRÉCISE quand elle est dans le secteur du guide ET STRICTEMENT
-        # plus proche du logement que ne l'est le centre — marquée `approx` (cercle +
-        # « position approximative », V2-73f) : la carte ne ment pas sur ce qu'elle sait.
-        if origin is not None:
-            d_geo = overpass.haversine_m(origin[0], origin[1], geo["lat"], geo["lon"])
-            d_centre = (overpass.haversine_m(origin[0], origin[1],
-                                             commune_center[0], commune_center[1])
-                        if commune_center[0] is not None else float("inf"))
-            if d_geo <= _LOCAL_PROPERTY_MAX_M and d_geo < d_centre:
-                return geo["lat"], geo["lon"], geo.get("locality"), True
-    # Repli (part 1) : le centre de la commune, position APPROXIMATIVE (jamais « 59 min »).
-    # V2-77f : ce repli est RÉSERVÉ aux commerces de village. Constat prod Adeje — Kalani
-    # posé à 28.13944/-16.73946, soit EXACTEMENT le centre administratif, 5,2 km du
-    # logement. « Au village » est vrai d'une épicerie de Bégadan ; c'est un mensonge pour
-    # un lounge d'une station balnéaire. Les passes web l'interdisent : le lieu est ABANDONNÉ.
-    if commune_center[0] is not None and allow_centre_fallback:
-        return commune_center[0], commune_center[1], city, True
-    return None
+        pos = judge(geo)
+        if pos is not None:
+            return pos, "placed"
+    # (3) V2-113 — la LOCALITÉ du point plutôt que la commune : UNE requête de plus.
+    locality = _point_locality(prop)
+    street = _locality_street(addr, locality, city) if (addr and locality) else None
+    if street:
+        try:
+            geo = geocode.geocode(street=street, city=locality, country_code=cc,
+                                  client=http_client, area_fallback=False)
+        except geocode.GeocodeError:
+            geo = None
+        if geo is not None:
+            pos = judge(geo)
+            if pos is not None:
+                return pos, "placed"
+    # (4) Repli au centre de la commune : RÉSERVÉ au village (V2-74b/V2-77f/V2-113).
+    if (allow_centre_fallback and commune_center and commune_center[0] is not None
+            and d_centre <= settings.local_centre_fallback_max_home_m):
+        return (commune_center[0], commune_center[1], city, True), "placed"
+    # « trop loin » = une position a été TROUVÉE puis écartée pour sa distance au logement ;
+    # une adresse que rien ne résout reste « sans position », même quand le centre de la
+    # commune (refusé, trop loin) était disponible.
+    return None, ("far" if far else "unplaced")
+
+
+def _geocode_local_commerce(commerce: dict, prop: dict, commune_center: tuple,
+                            http_client: httpx.Client | None,
+                            origin: tuple | None = None,
+                            allow_centre_fallback: bool = True,
+                            max_home_m: int | None = None,
+                            why: list | None = None) -> tuple | None:
+    """Position d'un lieu trouvé sur le web : `(lat, lon, locality, approx)` ou None. Règle
+    et motifs : `_place_web_address` (V2-113) ; `why` (liste) reçoit le motif (« placed »,
+    « far », « unplaced ») pour le journal des passes. `allow_centre_fallback=False`
+    (V2-77f) : le régime des passes web (estanco, chicha, boutiques de tabac) — jamais de
+    repli au centre. Point d'appel UNIQUE des passes (et de leurs doublures de test)."""
+    pos, reason = _place_web_address(commerce, prop, commune_center, http_client, origin,
+                                     allow_centre_fallback, max_home_m)
+    if why is not None:
+        why.append(reason)
+    return pos
+
+
+# Anti-empilement des lieux web (V2-77c → V2-113) : jamais deux fiches d'une même catégorie
+# à moins de `_ACT_DUP_DIST_M` l'une de l'autre dans un guide — fiches posées pendant le
+# passage ET fiches DÉJÀ en base pour ce guide et cette catégorie.
+def _stacked(lat: float, lon: float, posed: list[tuple[float, float]]) -> bool:
+    return any(overpass.haversine_m(lat, lon, plat, plon) < _ACT_DUP_DIST_M
+               for plat, plon in posed)
 
 
 def _void_essentials(all_harvested: list[dict], wanted_codes: set,
@@ -1274,6 +1356,23 @@ def _vital_void(all_harvested: list[dict], wanted_codes: set, dense: bool) -> li
 # Elles s'ACCROCHENT d'abord au lieu déjà moissonné (cascade V2-73g : poser une puce sur
 # le bar connu vaut mieux qu'en créer un second), et ne CRÉENT que ce qui manque.
 
+def _geocode_priority(items: list[dict], prop: dict) -> list[dict]:
+    """Ordre de géocodage d'une liste mémorisée plus longue que le budget (V2-113). PUR,
+    stable, sans réseau : d'abord les adresses qui nomment le CODE POSTAL du logement ou la
+    LOCALITÉ de son point (indices textuels de proximité), puis l'ordre de la mémoire — les
+    lieux de la dernière collecte d'abord (`sector.merge_items` met les frais en tête), dans
+    l'ordre où le modèle les a rendus (du plus proche au plus éloigné de SON point). Aucune
+    position n'est mémorisée par lieu : l'ordre de la mémoire est la seule information de
+    proximité disponible sans changer sa structure."""
+    marks = [geocode._norm_place(m) for m in (prop.get("postal_code"), _point_locality(prop))
+             if m and geocode._norm_place(m)]
+
+    def hinted(it: dict) -> bool:
+        a = f" {geocode._norm_place(it.get('place_address'))} "
+        return any(f" {m} " in a for m in marks)
+    return sorted(items, key=lambda it: 0 if hinted(it) else 1)
+
+
 def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, http_client,
                            origin: tuple, *, fact_type: str, items_key: str, fetch,
                            max_age_days: int, category: str, subtype: str, meta_key: str,
@@ -1281,14 +1380,25 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
                            require_address: bool, schema_v: int,
                            create_category: str | None = None,
                            refresh_sector: bool = False,
-                           max_home_m: int | None = None) -> None:
-    """Moteur COMMUN des deux passes V2-77b. Découverte web mutualisée par (pays, commune)
-    — un appel par secteur, réutilisé par tous les guides — puis, pour chaque lieu prouvé :
+                           max_home_m: int | None = None,
+                           fetch_kwargs: dict | None = None,
+                           merge_min_v: int | None = None,
+                           max_items: int | None = None,
+                           max_geocode: int | None = None) -> None:
+    """Moteur COMMUN des passes web V2-77b. Découverte web mutualisée par secteur — un appel
+    par secteur, réutilisé par tous les guides — puis, pour chaque lieu prouvé :
     (1) APPARIEMENT contre les POI déjà moissonnés de la catégorie (`_activity_name_match`,
     souple, V2-73g) → on pose le sous-type sur la fiche existante ; (2) à défaut, CRÉATION
-    d'un POI 'suggested' à l'adresse géocodée STRICTEMENT (garde de cohérence V2-74b).
-    Un lieu sans jumeau ET sans adresse est simplement écarté. Best-effort (SAVEPOINT) :
-    un échec n'annule ni la moisson ni le reste du job."""
+    d'un POI 'suggested' à l'adresse géocodée (placement `_place_web_address`, V2-113 : la
+    distance au LOGEMENT décide, jamais de repli au centre). Un lieu sans jumeau ET sans
+    adresse est simplement écarté. Best-effort (SAVEPOINT) : un échec n'annule ni la
+    moisson ni le reste du job.
+
+    V2-113 — bornes (estancos) : `merge_min_v` — un fait mémorisé d'une version ANTÉRIEURE
+    n'est pas fusionné dans la collecte fraîche (sinon la centaine d'estancos de Barcelone
+    revient par `merge_items`) ; `max_geocode` — au plus M adresses géocodées par guide
+    (`_geocode_priority`) ; `max_items` — au plus N lieux par guide (qualifiés + créés +
+    déjà créés par un passage précédent), les plus proches du logement d'abord."""
     cc, city = prop["country_code"], prop["city"]
     mem = _mem(conn, prop, origin)
     new_cat = create_category or category      # V2-77c : créer ailleurs qu'on apparie
@@ -1299,12 +1409,21 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
             dec = mem.decide(conn, fact_type, max_age_days=max_age_days,
                              schema_v=schema_v, refresh=refresh_sector)
             spent = 0.0
+            merged_old = None
             if not dec.use:
-                fresh, meta = _web_call(prop, step_name, fetch, _label(prop), cc, ai)
+                fresh, meta = _web_call(prop, step_name, fetch, _label(prop), cc, ai,
+                                        **(fetch_kwargs or {}))
                 # INVARIANT V2-78/V2-56c : la mémoire s'ENRICHIT, ne se VIDE pas — ce que
                 # la collecte du jour n'a pas rendu survit (le web est capricieux).
+                # V2-113 : SAUF le contenu d'une version antérieure à `merge_min_v` — une
+                # demande changée de nature (bornée, à proximité) ne réhérite pas de ce que
+                # l'ancienne demande avait ramassé ; la ligne retrouvée est RÉÉCRITE.
+                old = dec.content or {}
+                old_v = old.get("v") if isinstance(old.get("v"), int) else 0
+                if merge_min_v is None or old_v >= merge_min_v:
+                    merged_old = old.get(items_key)
                 fresh[fact_type][items_key] = sector.merge_items(
-                    (dec.content or {}).get(items_key), fresh[fact_type].get(items_key))
+                    merged_old, fresh[fact_type].get(items_key))
                 mem.put_many(conn, fresh, settings.anthropic_model)
                 db.record_costs(conn, prop["id"], job_id, "anthropic", step_name,
                                 meta["attempts"])
@@ -1321,53 +1440,65 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
             pool = [h for h in harvested
                     if h.get("category") in (category, create_category)]
             commune_center = None
-            marked = created = skipped = stacked = 0
-            # V2-77c — ANTI-PUNAISES EMPILÉES, 3e occurrence du motif (picks éditoriaux
-            # V2-56b, activités V2-73e, maintenant les lieux web). Recette Adeje : Ayune,
-            # Hayal et Kalani — trois établissements DISTINCTS — sont sortis au MÊME point,
-            # à la minute près. La cause n'est pas une adresse empruntée mais le REPLI AU
-            # CENTRE DE LA COMMUNE (V2-74b) : trois adresses irrésolues → trois fois le même
-            # centroïde. Ce repli est juste pour l'épicerie d'un village ; il devient un
-            # MENSONGE dès qu'il empile. On mémorise donc les points déjà posés dans CETTE
-            # passe : un second lieu à moins de `_ACT_DUP_DIST_M` n'est PAS créé.
+            marked = created = skipped = stacked = far = capped = budget = geocoded = 0
+            # V2-77c — ANTI-PUNAISES EMPILÉES (picks éditoriaux V2-56b, activités V2-73e,
+            # lieux web). Recette Adeje : trois établissements DISTINCTS au MÊME point (repli
+            # au centre de la commune). Un second lieu à moins de `_ACT_DUP_DIST_M` n'est PAS
+            # créé. V2-113 : le garde tient compte des fiches DÉJÀ EN BASE pour ce guide et
+            # cette catégorie, pas seulement de celles posées pendant le passage.
             # (`pois.geom` est NOT NULL : un POI sans position n'est pas représentable —
             # l'abandon est la seule issue honnête, et de loin préférable à un faux point.)
-            posed: list[tuple[float, float]] = []
-            for item in found:
+            in_base = db.poi_positions(conn, prop["id"], [new_cat]) if prop.get("id") else []
+            posed: list[tuple[float, float]] = [(r["lat"], r["lon"]) for r in in_base]
+            base_pos = {r["source_ref"]: (r["lat"], r["lon"]) for r in in_base
+                        if r.get("source_ref")}
+
+            def home_d(lat, lon) -> float:
+                if origin is None or lat is None or lon is None:
+                    return float("inf")
+                return overpass.haversine_m(origin[0], origin[1], lat, lon)
+            # Décisions d'abord, écritures ensuite : le plafond `max_items` choisit les plus
+            # proches parmi TOUS les candidats (qualifiés, créés, déjà en base).
+            plan: list[tuple] = []          # (distance, nature, item, cible)
+            items = _geocode_priority(found, prop) if max_geocode is not None else found
+            for item in items:
                 name = (item.get("name") or "").strip()
                 if not name:
                     continue
-                proof = {"source_url": item.get("source_url"),
-                         "verified_on": item.get("verified_on")}
                 twin = _activity_name_match(name, pool)
                 if twin is not None:
                     # (1) Le lieu EXISTE déjà : on le qualifie, on ne le double pas.
-                    marked += db.set_poi_subtype_by_name(
-                        conn, prop["id"], category, twin["name"], subtype, meta_key, proof,
-                        fill={"phone": item.get("phone"), "website": item.get("website")})
+                    plan.append((home_d(twin.get("lat"), twin.get("lon")), "mark", item, twin))
                     continue
                 addr = (item.get("place_address") or "").strip()
-                if not addr and require_address:
-                    skipped += 1
-                    continue
                 if not addr:
-                    skipped += 1     # chicha sans jumeau NI adresse → rien à placer
+                    skipped += 1     # sans jumeau NI adresse → rien à placer
                     continue
                 ref = f"claude:{step_name}:" + _slug(name)
                 if db.poi_source_ref_exists(conn, prop["id"], ref):
+                    # Déjà créé par un passage précédent : occupe une place du plafond.
+                    plat, plon = base_pos.get(ref, (None, None))
+                    plan.append((home_d(plat, plon), "existing", item, None))
+                    continue
+                if max_geocode is not None and geocoded >= max_geocode:
+                    budget += 1      # budget de géocodage épuisé pour ce guide
                     continue
                 if commune_center is None:
                     commune_center = _commune_center(prop, http_client)
+                geocoded += 1
+                why: list[str] = []
                 geo = _geocode_local_commerce({"place_address": addr}, prop,
                                               commune_center, http_client, origin,
                                               allow_centre_fallback=False,
-                                              max_home_m=max_home_m)
+                                              max_home_m=max_home_m, why=why)
                 if geo is None:
-                    skipped += 1
+                    if why[-1:] == ["far"]:
+                        far += 1
+                    else:
+                        skipped += 1
                     continue
                 lat, lon, locality, approx = geo
-                if any(overpass.haversine_m(lat, lon, plat, plon) < _ACT_DUP_DIST_M
-                       for plat, plon in posed):
+                if _stacked(lat, lon, posed):
                     stacked += 1
                     continue                   # empilé sur un lieu déjà posé → abandonné
                 posed.append((lat, lon))
@@ -1375,23 +1506,51 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
                        "address": addr, "phone": item.get("phone"),
                        "website": item.get("website"),
                        "locality": locality or city, "subtype": subtype, "source_ref": ref,
-                       "completion_meta": {meta_key: {**proof, "approx": approx}}}
-                _distances(origin, [poi], client=http_client)
-                created += db.insert_local_commerce_poi(conn, prop["id"], poi)
-            # V2-77c point 3 — DIAGNOSTIC. « 0 estanco » ne disait pas si le modèle
-            # n'avait rien trouvé ou si NOUS avions tout écarté. Le journal distingue
-            # désormais le BRUT (ce que le web a rendu) du RETENU (ce qui a passé « preuve
-            # ou rien »), puis le devenir de chaque retenu.
+                       "completion_meta": {meta_key: {"source_url": item.get("source_url"),
+                                                      "verified_on": item.get("verified_on"),
+                                                      "approx": approx}}}
+                plan.append((home_d(lat, lon), "create", item, poi))
+            keep = set(range(len(plan)))
+            if max_items is not None and len(plan) > max_items:
+                order = sorted(range(len(plan)), key=lambda i: (plan[i][0], i))
+                keep = set(order[:max_items])
+                capped = len(plan) - max_items
+            for i, (_d, kind, item, target) in enumerate(plan):
+                if i not in keep:
+                    continue
+                if kind == "mark":
+                    proof = {"source_url": item.get("source_url"),
+                             "verified_on": item.get("verified_on")}
+                    marked += db.set_poi_subtype_by_name(
+                        conn, prop["id"], category, target["name"], subtype, meta_key,
+                        proof, fill={"phone": item.get("phone"),
+                                     "website": item.get("website")})
+                elif kind == "create":
+                    _distances(origin, [target], client=http_client)
+                    created += db.insert_local_commerce_poi(conn, prop["id"], target)
+            # V2-77c point 3 — DIAGNOSTIC : le BRUT (ce que le web a rendu) distingué du
+            # RETENU (« preuve ou rien »), puis le devenir de chaque retenu. V2-113 : écartées
+            # sans position / empilées / trop loin du logement, plafond et budget.
+            note = {"raw": raw_count, "kept": len(found),
+                    "dropped_unproven": max(raw_count - len(found), 0),
+                    "marked": marked, "created": created,
+                    "skipped_no_place": skipped, "skipped_stacked": stacked,
+                    "skipped_far": far}
+            if not dec.use and merge_min_v is not None:
+                note["merged_memory"] = merged_old is not None
+            if max_items is not None:
+                note.update({"max_items": max_items, "skipped_capped": capped})
+            if max_geocode is not None:
+                note.update({"max_geocode": max_geocode, "geocoded": geocoded,
+                             "skipped_geocode_budget": budget})
             db.job_step(conn, job_id, step_name,
                         {"ok": True, **dec.step_note(spent if not dec.use else None),
-                         **mem.note(fact_type),
-                         "raw": raw_count, "kept": len(found),
-                         "dropped_unproven": max(raw_count - len(found), 0),
-                         "marked": marked, "created": created,
-                         "skipped_no_place": skipped, "skipped_stacked": stacked})
+                         **mem.note(fact_type), **note})
         _progress(f"  ✓ {step_name} : {raw_count} rendu(s) par le web, {len(found)} "
                   f"retenu(s) — {marked} qualifiée(s), {created} créée(s), "
-                  f"{stacked} empilée(s) écartée(s)")
+                  f"{stacked} empilée(s), {far} trop loin, {skipped} sans position "
+                  f"écartée(s)" + (f", {capped} au-delà du plafond" if capped else "")
+                  + (f", {budget} non géocodée(s) (budget)" if budget else ""))
     except Exception as exc:  # noqa: BLE001 — best-effort, le job continue
         log.warning("Passe %s en échec (%s) : %s", step_name, city, exc, exc_info=True)
         # Coût des essais APRÈS le rollback du SAVEPOINT (V2-07 3bis) : l'argent est
@@ -1404,11 +1563,26 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
         _progress(f"  ⚠ {step_name} non résolus : {overpass._short(str(exc))}")
 
 
+def _estanco_kwargs(prop: dict) -> dict:
+    """Arguments nommés de `fetch_estancos` (V2-113) — les MÊMES pour l'appel anticipé
+    (`_launch_web_ahead`) et l'appel de l'étape : la clé d'un appel anticipé compare les
+    arguments, une différence ferait payer deux fois. Commune officielle quand elle est
+    connue (et distincte du libellé), nombre maximal."""
+    commune = _commune_label(prop)
+    label = _label(prop)
+    if not commune or geocode._norm_place(commune) == geocode._norm_place(label):
+        commune = None
+    return {"commune": commune, "max_items": settings.estanco_max_items}
+
+
 def _discover_estancos(conn, prop, ai, job_id, summary, http_client, origin,
                        harvested: list[dict], refresh_sector: bool = False) -> None:
-    """Estancos de la commune (V2-77b) — UNIQUEMENT dans les pays à réseau licencié, donc
-    recensé (`TOBACCO_LICENSED_COUNTRIES`). Ailleurs, aucun appel : il n'y a pas d'annuaire
-    d'estancos aux Pays-Bas. Se déclenche même si la catégorie tabac est PLEINE."""
+    """Estancos les plus PROCHES du lieu du guide (V2-77b, bornés V2-113) — UNIQUEMENT dans
+    les pays à réseau licencié, donc recensé (`TOBACCO_LICENSED_COUNTRIES`). Ailleurs, aucun
+    appel : il n'y a pas d'annuaire d'estancos aux Pays-Bas. Se déclenche même si la
+    catégorie tabac est PLEINE. V2-113 : demande bornée à `estanco_max_items`, au plus
+    autant d'estancos par guide, au plus `estanco_max_geocode` géocodages ; un fait de
+    version antérieure n'est pas fusionné."""
     if (prop.get("country_code") or "").upper() not in claude_enrich.TOBACCO_LICENSED_COUNTRIES:
         return
     _web_marks_and_creates(
@@ -1418,7 +1592,9 @@ def _discover_estancos(conn, prop, ai, job_id, summary, http_client, origin,
         max_age_days=settings.estanco_max_age_days,
         category="tobacco", subtype="estanco", meta_key="_estanco",
         harvested=harvested, step_name="estancos", require_address=True,
-        schema_v=claude_enrich.ESTANCO_SCHEMA_V, refresh_sector=refresh_sector)
+        schema_v=claude_enrich.ESTANCO_SCHEMA_V, refresh_sector=refresh_sector,
+        fetch_kwargs=_estanco_kwargs(prop), merge_min_v=claude_enrich.ESTANCO_SCHEMA_V,
+        max_items=settings.estanco_max_items, max_geocode=settings.estanco_max_geocode)
 
 
 def _discover_tobacco_shops(conn, prop, ai, job_id, summary, http_client, origin,
@@ -1497,7 +1673,17 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
             fact = mem.content(conn, claude_enrich.LOCAL_COMMERCE_FACT_TYPE) or {}
             discovered = fact.get("commerces") or []
             commune_center = _commune_center(prop, http_client)   # V2-74b : garde de cohérence
-            created = skipped_pos = 0
+            created = skipped_pos = skipped_far = skipped_stacked = 0
+            # V2-113 — JAMAIS DEUX FICHES AU MÊME POINT (constat La Zenia : sept tabacs au
+            # même centroïde). Le garde des 50 m (`_ACT_DUP_DIST_M`) s'applique aussi ici,
+            # par catégorie, contre les fiches DÉJÀ EN BASE pour ce guide et contre celles
+            # posées pendant le passage. Le repli au centre d'un village reste permis UNE fois
+            # par catégorie : une seconde adresse non résolue s'y empilerait → écartée.
+            wanted_cats = sorted({c.get("category") for c in discovered
+                                  if c.get("category") in void_codes})
+            posed: dict[str, list[tuple[float, float]]] = {c: [] for c in wanted_cats}
+            for r in db.poi_positions(conn, prop["id"], wanted_cats):
+                posed.setdefault(r["category"], []).append((r["lat"], r["lon"]))
             for c in discovered:
                 cat = c.get("category")
                 if cat not in void_codes:      # OSM couvre déjà cette catégorie ici
@@ -1505,13 +1691,22 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                 ref = "claude:local:" + cat + ":" + _slug(c["name"])
                 if db.poi_source_ref_exists(conn, prop["id"], ref):
                     continue                   # déjà matérialisé (idempotent, pas de géocodage)
-                # V2-74b : géocodage avec garde de cohérence + escalade + repli au centre.
-                geo = _geocode_local_commerce(c, prop, commune_center, http_client,
-                                              origin)
+                # V2-74b/V2-113 : la distance au logement décide ; repli au centre réservé
+                # au village (centre à moins de `local_centre_fallback_max_home_m`).
+                why: list[str] = []
+                geo = _geocode_local_commerce(c, prop, commune_center, http_client, origin,
+                                              why=why)
                 if geo is None:
-                    skipped_pos += 1
-                    continue                   # commune introuvable → n'entre pas
+                    if why[-1:] == ["far"]:
+                        skipped_far += 1       # trouvé, mais trop loin du logement
+                    else:
+                        skipped_pos += 1       # aucune position
+                    continue
                 lat, lon, locality, approx = geo
+                if _stacked(lat, lon, posed.setdefault(cat, [])):
+                    skipped_stacked += 1
+                    continue                   # empilé sur une fiche de la même catégorie
+                posed[cat].append((lat, lon))
                 poi = {"name": c["name"], "category": cat, "lat": lat, "lon": lon,
                        "address": c.get("place_address"), "phone": c.get("phone"),
                        "locality": locality or city, "source_ref": ref,
@@ -1525,8 +1720,10 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                         {"ok": True, **dec.step_note(spent if not dec.use else None),
                          **mem.note(claude_enrich.LOCAL_COMMERCE_FACT_TYPE),
                          "void": sorted(void_codes), "discovered": len(discovered),
-                         "created": created, "skipped_position": skipped_pos})
-        _progress(f"  ✓ commerces de village : {created} créé(s) "
+                         "created": created, "skipped_position": skipped_pos,
+                         "skipped_far": skipped_far, "skipped_stacked": skipped_stacked})
+        _progress(f"  ✓ commerces de village : {created} créé(s), {skipped_pos} sans "
+                  f"position, {skipped_stacked} empilé(s), {skipped_far} trop loin écarté(s) "
                   f"(catégories vides : {', '.join(sorted(void_codes))})")
     except Exception as exc:  # noqa: BLE001 — best-effort (web/parse)
         log.warning("Commerces de village (%s) non résolus : %s", city, exc)
@@ -2000,7 +2197,8 @@ def _launch_web_ahead(conn, prop: dict, ai, summary: dict, wanted_codes: set,
                 and (cc or "").upper() in ce.TOBACCO_LICENSED_COUNTRIES
                 and must_call(ce.ESTANCO_FACT_TYPE, st.estanco_max_age_days,
                               ce.ESTANCO_SCHEMA_V)):
-            jobs.append(_job("estancos", ce.fetch_estancos, label, cc, ai))
+            jobs.append(_job("estancos", ce.fetch_estancos, label, cc, ai,
+                             **_estanco_kwargs(prop)))
         if ("bar" in wanted_codes and st.shisha_enabled
                 and must_call(ce.SHISHA_FACT_TYPE, st.shisha_max_age_days,
                               ce.SHISHA_SCHEMA_V)):

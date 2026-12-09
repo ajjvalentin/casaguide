@@ -556,6 +556,23 @@ class Settings:
     estanco_max_age_days: int = int(os.getenv("CASAGUIDE_ESTANCO_MAX_AGE_DAYS", "21"))
     estanco_max_searches: int = int(os.getenv("CASAGUIDE_ESTANCO_MAX_SEARCHES", "5"))
     estanco_max_tokens: int = int(os.getenv("CASAGUIDE_ESTANCO_MAX_TOKENS", "4000"))
+    # V2-113 — la passe estancos est BORNÉE. Barcelone (8/12) : une centaine d'estancos
+    # rendus, chacun géocodé, 2 à 4 min pour une rubrique qui en affiche 4. La demande
+    # n'en réclame plus que N, du plus proche au plus éloigné ; le guide n'en garde que N
+    # (qualifiés + créés, les plus proches du logement d'abord) ; au plus M adresses
+    # géocodées par guide (la mémoire de secteur s'enrichit d'un guide à l'autre).
+    estanco_max_items: int = int(os.getenv("CASAGUIDE_ESTANCO_MAX_ITEMS", "8"))
+    estanco_max_geocode: int = int(os.getenv("CASAGUIDE_ESTANCO_MAX_GEOCODE", "12"))
+    # V2-113 — PLACEMENT des lieux trouvés sur le web (commerces de village, estancos,
+    # chicha, boutiques de tabac). La DISTANCE AU LOGEMENT décide : une position n'est
+    # retenue qu'à moins de `web_place_max_home_m` du logement (être près du centre de la
+    # commune ne suffit plus — La Zenia, 9/12 : sept tabacs d'Orihuela-ville à 30 km). Le
+    # repli au centre de la commune n'est permis que si ce centre est à moins de
+    # `local_centre_fallback_max_home_m` du logement (le logement est DANS le village) ;
+    # au-delà, une adresse non placée est abandonnée.
+    web_place_max_home_m: int = int(os.getenv("CASAGUIDE_WEB_PLACE_MAX_HOME_M", "10000"))
+    local_centre_fallback_max_home_m: int = int(
+        os.getenv("CASAGUIDE_LOCAL_CENTRE_FALLBACK_MAX_HOME_M", "3000"))
     # V2-96 — la rubrique « bar à chicha » est SUPPRIMÉE par défaut (recherche la plus
     # chère du guide d'Ardon pour un seul lieu, qui ne propose plus de chicha). SOURCE DE
     # VÉRITÉ UNIQUE : à 0, ni moisson OSM de la catégorie `shisha`, ni passe web

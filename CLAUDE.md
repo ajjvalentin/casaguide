@@ -1860,6 +1860,38 @@ exposé, peer auth).
   (fixture `osrm_zahora_20261209.json` : relevé vs reconstitué dit champ par champ ;
   équivalence de bout en bout contre `fixtures/v2112b_equivalence_cab9ae3.json`, produite
   sur le HEAD par `tests/v2112b_scenario.py`, collectes web une par une).
+- **Un repli au centre de la commune n'est vrai que si le logement est DANS le village
+  (V2-113, `pipeline._place_web_address`)** : constat de production (9/12, guide voyageur
+  de La Zenia) — sept fiches `tobacco` au MÊME point 38.02756,-0.91310, à 30 km de route.
+  Ce point est ce que rend `_commune_center` : `q=Orihuela` → le CENTROÏDE de la limite
+  administrative (réponse brute de Nominatim relevée le 9/12), ni la ville ni la côte. Les
+  adresses d'Orihuela-ville (03300), géocodées précisément, étaient à 7 km de ce
+  centroïde (> 2 km) et à ~26 km du logement (> 10 km) → rejetées → REPLIÉES sur lui ;
+  sans garde d'empilement dans cette passe. Origine du contenu : collecte d'octobre faite
+  pour la COMMUNE saisie (« Orihuela », avant le libellé de point de V2-97), puis
+  fusionnée à chaque recollecte (`sector.merge_items` : ce qui n'est pas redemandé
+  survit, `verified_on` d'origine conservé). Règle : la DISTANCE AU LOGEMENT décide seule
+  (`CASAGUIDE_WEB_PLACE_MAX_HOME_M`, 10 km ; `max_home_m` V2-89 prioritaire) ; le repli
+  au centre n'est permis que si ce centre est à moins de
+  `CASAGUIDE_LOCAL_CENTRE_FALLBACK_MAX_HOME_M` (3 km) du logement ; sans logement
+  (`origin` None) rien n'est placé. Une adresse qui SE DIT dans la localité du point
+  (« Calle San Antonio La Zenia, 12 ») et ne se résout pas dans la commune est cherchée
+  UNE fois dans cette localité (`_point_locality`, `_locality_street` — jamais pour une
+  adresse qui ne la nomme pas : une rue homonyme y poserait le lieu à tort). Jamais deux
+  fiches d'une catégorie à moins de 50 m, fiches DÉJÀ EN BASE comprises
+  (`db.poi_positions`). Motifs au journal : `skipped_far` (position trouvée, trop loin)
+  ≠ `skipped_position`/`skipped_no_place` (aucune position) ≠ `skipped_stacked`. Point
+  d'appel unique des passes : `_geocode_local_commerce(…, why=[])` (les doublures de test
+  le remplacent). Estancos bornés : demande des N plus proches (`CASAGUIDE_ESTANCO_MAX_
+  ITEMS`, 8 ; plus « la commune »), version 3, fait de version 2 NON fusionné
+  (`merge_min_v`), N par guide les plus proches, au plus `CASAGUIDE_ESTANCO_MAX_GEOCODE`
+  (12) géocodages (`_geocode_priority` : indices code postal/localité, puis ordre de la
+  mémoire). Décompte à blanc des guides existants : `ops/far_web_pois.py`. **Dette** : la
+  demande des commerces de village dit encore « la commune de {libellé} » et sa mémoire
+  garde les adresses d'Orihuela-ville (désormais écartées au placement, mais recollectées
+  et repayées en géocodage à chaque guide du secteur). Couvert par
+  `tests/test_web_place_v2113.py` (rejeu des réponses Nominatim RELEVÉES,
+  `fixtures/v2113_nominatim_la_zenia.json`) et `tests/test_far_web_pois.py`.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

@@ -237,10 +237,33 @@ def today_fixed(monkeypatch):
 def test_complete_answer_identical_to_head(db, today_fixed):
     """Réponse complète du premier coup : requêtes, coûts, journal, fait mémorisé et
     fiches créées IDENTIQUES à ceux du code de c38968f (référence produite par
-    `tests/v2112_scenario.py` sur ce commit). Plafond des collectes web à 1."""
+    `tests/v2112_scenario.py` sur ce commit), aux changements VOULUS de V2-113 près,
+    énumérés et vérifiés un par un. Plafond des collectes web à 1."""
     got = json.loads(json.dumps(S.run(db, respond=S.complete_once), ensure_ascii=False,
                                 sort_keys=True, default=str))
     ref = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    # V2-113 change VOLONTAIREMENT trois choses, et SEULEMENT celles-ci (le reste —
+    # coûts, fiches créées, bilan, pannes, outils, plafonds — reste identique à l'octet) :
+    #  1. le texte de la demande (les N plus proches, plus « la commune ») ;
+    #  2. la version du fait mémorisé (2 → 3) ;
+    #  3. le journal de l'étape gagne les compteurs du placement borné.
+    got_req, ref_req = got.pop("requests"), ref.pop("requests")
+    assert len(got_req) == len(ref_req) == 1
+    gq, rq = dict(got_req[0]), dict(ref_req[0])
+    g_msgs, r_msgs = gq.pop("messages"), rq.pop("messages")
+    assert gq == rq                                     # modèle, max_tokens, outils
+    assert len(g_msgs) == len(r_msgs) == 1 and g_msgs[0]["role"] == r_msgs[0]["role"]
+    assert g_msgs[0]["content"] == ce._ESTANCO_PROMPT.format(
+        city="L'Eixample, Barcelona", country_code="ES", today="2026-12-08",
+        commune_clause=" (commune officielle : Barcelona)",
+        max_items=settings.estanco_max_items)
+    assert got["fact"].pop("v") == 3 and ref["fact"].pop("v") == 2
+    g_step, r_step = got["steps"]["estancos"], ref["steps"]["estancos"]
+    added = {k: g_step.pop(k) for k in list(g_step) if k not in r_step}
+    assert added == {"skipped_far": 0, "merged_memory": False,
+                     "max_items": settings.estanco_max_items, "skipped_capped": 0,
+                     "max_geocode": settings.estanco_max_geocode, "geocoded": 2,
+                     "skipped_geocode_budget": 0}
     assert got == ref
 
 

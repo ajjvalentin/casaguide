@@ -793,31 +793,41 @@ def test_void_essentials_only_wanted_and_far():
 
 
 def test_geocode_local_commerce_guard_escalation_fallback(monkeypatch):
-    """V2-74b : garde de cohérence (position PRÉCISE > 2 km du centre de la commune → rejetée,
-    cas « 59 min »), ESCALADE sur la rue sans numéro (numéros ruraux absents d'OSM), REPLI au
-    centre marqué approximatif."""
+    """V2-74b → V2-113 : garde de cohérence (position PRÉCISE trop loin du LOGEMENT →
+    rejetée, cas « 59 min »), ESCALADE sur la rue sans numéro (numéros ruraux absents d'OSM),
+    REPLI au centre du VILLAGE marqué approximatif.
+
+    V2-113 — avant, ce test ne passait AUCUN logement (chemin « historique » que plus aucun
+    appelant de production n'emprunte depuis V2-77e) et la garde mesurait depuis le centre
+    (2 km). La distance au LOGEMENT décide désormais seule : le logement est posé dans le
+    village (500 m du centre) et le numéro rural retombe à ~13 km (au-delà des 10 km)."""
     prop = {"city": "Bégadan", "country_code": "FR"}
     center = (45.33, -0.86)                     # centre de la commune
+    home = (45.3345, -0.86)                     # logement DANS le village (~500 m)
 
     def fake_geocode(**kw):
         street = (kw.get("street") or "").strip()
         if street.startswith("1 ") and "Saint-Saturnin" in street:
-            return {"lat": 45.37, "lon": -0.86, "accuracy": "street",   # ~4,4 km : LOIN du centre
+            return {"lat": 45.45, "lon": -0.86, "accuracy": "street",   # ~13 km : LOIN
                     "locality": "Bégadan"}
-        if "Saint-Saturnin" in street:          # rue SANS numéro → près du centre
+        if "Saint-Saturnin" in street:          # rue SANS numéro → au village
             return {"lat": 45.331, "lon": -0.861, "accuracy": "street", "locality": "Bégadan"}
         raise pipeline.geocode.GeocodeError("introuvable")
     monkeypatch.setattr(pipeline.geocode, "geocode", lambda **kw: fake_geocode(**kw))
 
-    # (1+2) numéro rural → géocodage LOIN, rejeté par la garde ; escalade rue seule → près du
-    #       centre, position PRÉCISE retenue (non approximative).
+    # (1+2) numéro rural → géocodage LOIN, rejeté par la garde ; escalade rue seule → au
+    #       village, position PRÉCISE retenue (non approximative).
     r = pipeline._geocode_local_commerce(
-        {"place_address": "1 route de Saint-Saturnin, 33340 Bégadan"}, prop, center, None)
+        {"place_address": "1 route de Saint-Saturnin, 33340 Bégadan"}, prop, center, None,
+        home)
     assert r[:2] == (45.331, -0.861) and r[3] is False
-    # (repli) adresse introuvable → centre de la commune, marqué APPROXIMATIF.
+    # (repli) adresse introuvable → centre du village, marqué APPROXIMATIF.
     r2 = pipeline._geocode_local_commerce(
-        {"place_address": "5 impasse Inconnue, 33340 Bégadan"}, prop, center, None)
+        {"place_address": "5 impasse Inconnue, 33340 Bégadan"}, prop, center, None, home)
     assert r2[:2] == center and r2[3] is True
+    # Sans logement, rien n'est vérifiable : rien n'est placé (V2-113).
+    assert pipeline._geocode_local_commerce(
+        {"place_address": "5 impasse Inconnue, 33340 Bégadan"}, prop, center, None) is None
 
 
 def test_fetch_local_commerces_proof_or_nothing():
@@ -2908,7 +2918,7 @@ def _stub_web_pass(monkeypatch, estancos=None, bars=None):
     # Le fake STAMPE la version, comme le vrai `fetch_*` (leçon OPS-1 : un mock qui ne se
     # comporte pas comme le réel masque les bugs de contrat — ici il ferait croire que le
     # fait mutualisé est périmé à chaque passage).
-    def fake_estancos(city, cc, client, today=None):
+    def fake_estancos(city, cc, client, today=None, **kw):   # V2-113 : commune, max_items
         seen["estancos"] += 1
         return ({ce.ESTANCO_FACT_TYPE: {"estancos": estancos or [],
                                         "raw": len(estancos or []),
@@ -3109,7 +3119,7 @@ def test_web_pass_step_distinguishes_nothing_found_from_everything_dropped(monke
     causes, deux correctifs opposés. `steps.estancos` porte désormais `raw` et `kept`."""
     from enrich import db as edb, claude_enrich as ce
     # Le modèle rend DEUX estancos, mais aucun n'a de source https → tous écartés.
-    monkeypatch.setattr(ce, "fetch_estancos", lambda city, cc, client, today=None: (
+    monkeypatch.setattr(ce, "fetch_estancos", lambda city, cc, client, today=None, **kw: (
         {ce.ESTANCO_FACT_TYPE: {"estancos": [], "raw": 2}}, {"cost_cts": 0.0, "attempts": []}))
     with edb.connect() as c:
         c.execute("DELETE FROM area_facts WHERE country_code='ES'")
@@ -3213,11 +3223,15 @@ def test_geocode_guard_anchors_on_the_property_not_only_the_town_hall(monkeypatc
     lat, lon, loc, approx = pipeline._geocode_local_commerce(
         {"place_address": "Avenida de España 5"}, prop, centre, None, home)
     assert (lat, lon) == (28.1060, -16.7290) and approx is False, "position précise rejetée"
-    # Sans le logement (appelant historique), l'ancien comportement est INTACT : hors des
-    # 2 km du centre → repli marqué approximatif.
-    lat2, lon2, _, approx2 = pipeline._geocode_local_commerce(
-        {"place_address": "Avenida de España 5"}, prop, centre, None)
-    assert (lat2, lon2) == centre and approx2 is True
+    # V2-113 — l'ancien « appelant historique » (sans logement) n'existe plus : sans
+    # logement rien n'est vérifiable, rien n'est placé. Et le repli au centre de la commune
+    # est refusé quand ce centre est à 5,2 km du logement (> 3 km : pas un village).
+    assert pipeline._geocode_local_commerce(
+        {"place_address": "Avenida de España 5"}, prop, centre, None) is None
+    monkeypatch.setattr(pipeline.geocode, "geocode", lambda **kw: (_ for _ in ()).throw(
+        pipeline.geocode.GeocodeError("introuvable")))
+    assert pipeline._geocode_local_commerce(
+        {"place_address": "Avenida de España 5"}, prop, centre, None, home) is None
 
 
 def test_geocode_prefers_an_imprecise_nearby_point_over_the_town_centre(monkeypatch):
@@ -3234,13 +3248,14 @@ def test_geocode_prefers_an_imprecise_nearby_point_over_the_town_centre(monkeypa
     lat, lon, _, approx = pipeline._geocode_local_commerce(
         {"place_address": "Calle París 3"}, prop, centre, None, home)
     assert (lat, lon) == (28.0900, -16.7380) and approx is True
-    # Le centroïde de la commune lui-même → PAS plus proche que le centre → repli normal.
+    # Le centroïde de la commune lui-même → PAS plus proche que le centre → pas de
+    # promotion. V2-113 : le repli au centre n'est plus « normal » ici — le centre est à
+    # 5,2 km du logement (> 3 km, Costa Adeje n'est pas « au village ») → abandonné.
     monkeypatch.setattr(pipeline.geocode, "geocode",
                         lambda **kw: {"lat": centre[0], "lon": centre[1],
                                       "accuracy": "city", "locality": "Adeje"})
-    lat3, lon3, _, approx3 = pipeline._geocode_local_commerce(
-        {"place_address": "Adeje"}, prop, centre, None, home)
-    assert (lat3, lon3) == centre and approx3 is True
+    assert pipeline._geocode_local_commerce(
+        {"place_address": "Adeje"}, prop, centre, None, home) is None
 
 
 def test_stale_schema_refetches_even_when_the_fact_is_fresh(monkeypatch, property_id):
@@ -3295,10 +3310,11 @@ def test_web_places_are_abandoned_rather_than_pinned_on_the_town_centre(monkeypa
         n = c.execute("SELECT count(*) AS n FROM pois WHERE property_id=%s",
                       (property_id,)).fetchone()["n"]
     assert n == 0, "un lieu sans adresse résoluble a été posé au centre-ville"
-    # Contre-épreuve : le commerce de VILLAGE garde son repli (« au village » y est vrai).
+    # Contre-épreuve : le commerce de VILLAGE garde son repli (« au village » y est vrai —
+    # V2-113 : le logement est dans le village, à moins de 3 km du centre).
     r = pipeline._geocode_local_commerce({"place_address": "x"},
                                          {"city": "Bégadan", "country_code": "FR"},
-                                         (45.356, -0.895), None)
+                                         (45.356, -0.895), None, (45.36, -0.89))
     assert r is not None and r[:2] == (45.356, -0.895) and r[3] is True
 
 

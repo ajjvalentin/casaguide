@@ -945,6 +945,50 @@ priorité sur un guide côtier ou rural : les **grandes plages, parcs et pistes*
 entre quelques centaines de mètres et quelques kilomètres — c'est là que le seuil de
 1 000 m pourrait écarter un lieu légitime (non mesuré à ce jour).
 
+### 1.29 Lieux web placés près du logement ; estancos bornés (V2-113)
+
+Aucune migration. Quatre réglages nouveaux, facultatifs (les défauts sont la règle voulue) :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `CASAGUIDE_WEB_PLACE_MAX_HOME_M` | `10000` | Distance maximale (m) entre le LOGEMENT et la position d'un lieu trouvé sur le web (commerces de village, estancos, chicha, boutiques de tabac). Être près du centre de la commune ne suffit plus. Le rayon élargi des boutiques de tabac (`CASAGUIDE_TOBACCO_SHOP_RADIUS_M`) reste prioritaire. |
+| `CASAGUIDE_LOCAL_CENTRE_FALLBACK_MAX_HOME_M` | `3000` | Le repli « au centre de la commune » (adresse non placée d'un commerce de village) n'est permis que si ce centre est à moins de cette distance du logement. Au-delà, l'adresse est abandonnée. |
+| `CASAGUIDE_ESTANCO_MAX_ITEMS` | `8` | Nombre maximal d'estancos demandés au modèle (les plus proches du lieu du guide) ET gardés par guide (qualifiés + créés, les plus proches du logement d'abord). |
+| `CASAGUIDE_ESTANCO_MAX_GEOCODE` | `12` | Nombre maximal d'adresses d'estancos géocodées par guide. |
+
+Ce qui change à l'exploitation :
+
+- **Plus de fiche posée au centre d'une grande commune** : La Zenia (Orihuela) recevait
+  sept tabacs d'Orihuela-ville au centroïde administratif (38.02756, -0.91310), à 30 km.
+  Désormais : « trop loin » ou « sans position », jamais posé.
+- **Jamais deux fiches d'une même catégorie à moins de 50 m**, fiches déjà en base
+  comprises (commerces de village et passes web).
+- **Journal** : `steps.local_commerces` gagne `skipped_far` et `skipped_stacked` (à côté
+  de `skipped_position`) ; `steps.estancos` (et chicha, boutiques de tabac) gagne
+  `skipped_far`, et pour les estancos `max_items`, `skipped_capped`, `max_geocode`,
+  `geocoded`, `skipped_geocode_budget`, `merged_memory`.
+- **Mémoire de secteur des estancos** : version 3. Un fait de version 2 (la centaine de
+  Barcelone) n'est PAS fusionné dans la nouvelle collecte : à la première génération du
+  secteur, la ligne est réécrite avec la collecte bornée (une collecte web payée par
+  secteur, comme à chaque changement de version).
+- **Rien n'est supprimé ni déplacé dans les guides existants.** Le décompte ci-dessous dit
+  ce qu'ils contiennent ; leur sort est une décision séparée.
+
+Décompte à blanc, lecture seule (transaction READ ONLY, aucun appel réseau, distances à vol
+d'oiseau par PostGIS) — à lancer après déploiement :
+
+```bash
+PY=/opt/casaguide/.venv/bin/python; P=/opt/casaguide/ops/far_web_pois.py
+sudo -u casaguide $PY $P --stacked                 # tous les guides, seuil 10 km
+sudo -u casaguide $PY $P --max-m 5000              # seuil plus strict
+sudo -u casaguide $PY $P --token 1ae56a453526715ea98fea754598432c --stacked   # La Zenia
+```
+
+Par guide (voyageur ou logement) : les fiches `claude:` au-delà du seuil (distance,
+catégorie, nom, statut, `source_ref`, `approx`), avec `--stacked` les groupes de fiches à
+moins de 50 m (toutes catégories, toutes sources) ; en fin de sortie, le total par
+catégorie et par passe (`local` = commerces de village, `estancos`, `market`…).
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

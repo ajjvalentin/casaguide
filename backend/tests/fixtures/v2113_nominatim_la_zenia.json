@@ -1,0 +1,195 @@
+{
+ "recorded_at": "2026-12-09T13:35:35Z",
+ "source": "nominatim.openstreetmap.org/search (format=jsonv2, limit=1, addressdetails=1)",
+ "requests": [
+  {
+   "params": {
+    "q": "Orihuela",
+    "countrycodes": "es"
+   },
+   "response": [
+    {
+     "place_id": 295572084,
+     "licence": "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright",
+     "osm_type": "relation",
+     "osm_id": 341472,
+     "lat": "38.0275575",
+     "lon": "-0.9130957",
+     "category": "boundary",
+     "type": "administrative",
+     "place_rank": 16,
+     "importance": 0.5561105813298526,
+     "addresstype": "city",
+     "name": "Orihuela",
+     "display_name": "Orihuela, el Baix Segura / La Vega Baja, Alacant / Alicante, Comunitat Valenciana, España",
+     "address": {
+      "city": "Orihuela",
+      "county": "el Baix Segura / La Vega Baja",
+      "province": "Alacant / Alicante",
+      "ISO3166-2-lvl6": "ES-A",
+      "state": "Comunitat Valenciana",
+      "ISO3166-2-lvl4": "ES-VC",
+      "country": "España",
+      "country_code": "es"
+     },
+     "boundingbox": [
+      "37.8883108",
+      "38.3296105",
+      "-1.0367447",
+      "-0.7069437"
+     ]
+    }
+   ]
+  },
+  {
+   "params": {
+    "street": "Calle San Antonio La Zenia 12",
+    "city": "Orihuela",
+    "countrycodes": "es"
+   },
+   "response": []
+  },
+  {
+   "params": {
+    "street": "Calle San Antonio La Zenia",
+    "city": "Orihuela",
+    "countrycodes": "es"
+   },
+   "response": []
+  },
+  {
+   "params": {
+    "street": "Calle San Antonio",
+    "city": "La Zenia",
+    "countrycodes": "es"
+   },
+   "response": [
+    {
+     "place_id": 296391515,
+     "licence": "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright",
+     "osm_type": "way",
+     "osm_id": 1198618661,
+     "lat": "37.9255406",
+     "lon": "-0.7266023",
+     "category": "highway",
+     "type": "residential",
+     "place_rank": 26,
+     "importance": 0.053394728770885753,
+     "addresstype": "residential",
+     "name": "Calle San Antonio",
+     "display_name": "Calle San Antonio, Urbanización La Zenia, Urbanización La Zenia II, Orihuela, el Baix Segura / La Vega Baja, Alacant / Alicante, Comunitat Valenciana, 03189, España",
+     "address": {
+      "road": "Calle San Antonio",
+      "neighbourhood": "Urbanización La Zenia",
+      "suburb": "Urbanización La Zenia II",
+      "city": "Orihuela",
+      "county": "el Baix Segura / La Vega Baja",
+      "province": "Alacant / Alicante",
+      "ISO3166-2-lvl6": "ES-A",
+      "state": "Comunitat Valenciana",
+      "ISO3166-2-lvl4": "ES-VC",
+      "postcode": "03189",
+      "country": "España",
+      "country_code": "es"
+     },
+     "boundingbox": [
+      "37.9250741",
+      "37.9260094",
+      "-0.7279795",
+      "-0.7252244"
+     ]
+    }
+   ]
+  },
+  {
+   "params": {
+    "street": "Calle San Pascual 3",
+    "city": "Orihuela",
+    "postalcode": "03300",
+    "countrycodes": "es"
+   },
+   "response": [
+    {
+     "place_id": 295019175,
+     "licence": "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright",
+     "osm_type": "way",
+     "osm_id": 27557630,
+     "lat": "38.0841599",
+     "lon": "-0.9458578",
+     "category": "highway",
+     "type": "tertiary",
+     "place_rank": 26,
+     "importance": 0.053394728770885753,
+     "addresstype": "tertiary",
+     "name": "Calle San Pascual",
+     "display_name": "Calle San Pascual, Casco Histórico, Orihuela, el Baix Segura / La Vega Baja, Alacant / Alicante, Comunitat Valenciana, 03300, España",
+     "address": {
+      "road": "Calle San Pascual",
+      "neighbourhood": "Casco Histórico",
+      "town": "Orihuela",
+      "city": "Orihuela",
+      "county": "el Baix Segura / La Vega Baja",
+      "province": "Alacant / Alicante",
+      "ISO3166-2-lvl6": "ES-A",
+      "state": "Comunitat Valenciana",
+      "ISO3166-2-lvl4": "ES-VC",
+      "postcode": "03300",
+      "country": "España",
+      "country_code": "es"
+     },
+     "boundingbox": [
+      "38.0839660",
+      "38.0844336",
+      "-0.9467026",
+      "-0.9450107"
+     ]
+    }
+   ]
+  },
+  {
+   "params": {
+    "street": "Calle San Juan",
+    "city": "Orihuela",
+    "postalcode": "03300",
+    "countrycodes": "es"
+   },
+   "response": [
+    {
+     "place_id": 294975285,
+     "licence": "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright",
+     "osm_type": "way",
+     "osm_id": 23024481,
+     "lat": "38.0877159",
+     "lon": "-0.9411086",
+     "category": "highway",
+     "type": "residential",
+     "place_rank": 26,
+     "importance": 0.053394728770885753,
+     "addresstype": "residential",
+     "name": "Calle San Juan",
+     "display_name": "Calle San Juan, Josefina Manresa, Orihuela, el Baix Segura / La Vega Baja, Alacant / Alicante, Comunitat Valenciana, 03300, España",
+     "address": {
+      "road": "Calle San Juan",
+      "neighbourhood": "Josefina Manresa",
+      "town": "Orihuela",
+      "city": "Orihuela",
+      "county": "el Baix Segura / La Vega Baja",
+      "province": "Alacant / Alicante",
+      "ISO3166-2-lvl6": "ES-A",
+      "state": "Comunitat Valenciana",
+      "ISO3166-2-lvl4": "ES-VC",
+      "postcode": "03300",
+      "country": "España",
+      "country_code": "es"
+     },
+     "boundingbox": [
+      "38.0858923",
+      "38.0881131",
+      "-0.9434501",
+      "-0.9380675"
+     ]
+    }
+   ]
+  }
+ ]
+}

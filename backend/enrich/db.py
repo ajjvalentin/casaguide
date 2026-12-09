@@ -852,6 +852,21 @@ def poi_source_ref_exists(conn, property_id: str, source_ref: str) -> bool:
     ).fetchone() is not None
 
 
+def poi_positions(conn, property_id: str, categories) -> list[dict]:
+    """Fiches DÉJÀ en base de ce logement dans ces catégories, avec emplacement (V2-113) :
+    `{category, source_ref, subtype, lat, lon}`. Tous statuts (une fiche rejetée occupe
+    toujours son point : la recréer à côté serait un doublon). Sert l'anti-empilement des
+    lieux web et le plafond des estancos. LECTURE."""
+    cats = [c for c in dict.fromkeys(categories) if c]
+    if not cats:
+        return []
+    return conn.execute(
+        "SELECT category_code AS category, source_ref, subtype, "
+        "       ST_Y(geom) AS lat, ST_X(geom) AS lon FROM pois "
+        "WHERE property_id = %s AND category_code = ANY(%s) "
+        "AND COALESCE(has_location, TRUE)", (property_id, cats)).fetchall()
+
+
 def recent_operation(conn, property_id: str, operation: str,
                      max_age_days: int) -> bool:
     """True si une opération `operation` (api_costs) a été enregistrée pour ce

@@ -1253,11 +1253,15 @@ SHISHA_FACT_TYPE = "shisha_bars"
 # production à Adeje, « 3 candidats sur 6 » et « website/phone NULL ». Bump = re-collecte.
 #   1 → V2-77b/c : prompt étroit, sans site ni ratissage par quartier
 #   2 → V2-77e/f : vocabulaire multilingue, ratissage par quartier, site + téléphone exigés
-ESTANCO_SCHEMA_V = 2
+#   3 → V2-113 : les N plus PROCHES du lieu (libellé du point + commune officielle), du plus
+#       proche au plus éloigné — plus « la commune » (Barcelone : une centaine rendus). Le
+#       contenu d'une version antérieure n'est PAS fusionné (`merge_min_v`, pipeline).
+ESTANCO_SCHEMA_V = 3
 SHISHA_SCHEMA_V = 2
 
 _ESTANCO_PROMPT = """\
-Tu recenses les ESTANCOS (bureaux de tabac LICENCIÉS) de la commune de {city} ({country_code}).
+Tu recenses les ESTANCOS (bureaux de tabac LICENCIÉS) les plus PROCHES de {city} \
+({country_code}){commune_clause} — AU PLUS {max_items}, du plus proche au plus éloigné.
 
 CE QU'ON CHERCHE — le réseau d'État, sous son nom local : « estanco » / « expendeduría de
 tabaco y timbre » (Espagne), « tabaccheria » (Italie), « bureau de tabac » (France),
@@ -1284,7 +1288,9 @@ RÈGLES STRICTES :
   autre lieu de la liste : deux établissements distincts au même point sont un MENSONGE sur
   la carte. Si tu n'as pas l'adresse propre d'un lieu, laisse `place_address` VIDE plutôt
   que d'en recopier une autre — il sera rattaché autrement, ou écarté.
-- Reste DANS la commune de {city}, pas la ville voisine.
+- LA PROXIMITÉ DÉCIDE, PAS LA LIMITE COMMUNALE : un estanco de la commune voisine à 1 km
+  de {city} vaut mieux qu'un estanco de la même commune à 30 km. Classe-les du plus proche
+  au plus éloigné de {city} et arrête-toi à {max_items} — n'en renvoie JAMAIS davantage.
 - Une liste VIDE est un résultat parfaitement valide.
 
 Réponds UNIQUEMENT avec un objet JSON valide, sans markdown ni commentaire :
@@ -1392,13 +1398,21 @@ def _clean_web_places(data: dict, key: str, *, require_address: bool,
 
 
 def fetch_estancos(city: str, country_code: str, client: anthropic.Anthropic,
-                   today: str | None = None) -> tuple[dict, dict]:
-    """Estancos (bureaux de tabac LICENCIÉS) d'une commune (V2-77b), vérifiés par recherche
-    web. Retourne ({ESTANCO_FACT_TYPE: {"estancos": [...]}}, méta coût). Adresse EXIGÉE (un
-    estanco sans adresse n'est pas plaçable). Preuve ou rien ; liste vide valide."""
+                   today: str | None = None, *, commune: str | None = None,
+                   max_items: int | None = None) -> tuple[dict, dict]:
+    """Estancos (bureaux de tabac LICENCIÉS) les plus PROCHES d'un lieu (V2-77b, bornés
+    V2-113), vérifiés par recherche web. `city` = libellé du point (« La Zenia, Orihuela »),
+    `commune` = commune officielle quand elle est connue et distincte, `max_items` = nombre
+    maximal demandé (défaut `settings.estanco_max_items`). Retourne
+    ({ESTANCO_FACT_TYPE: {"estancos": [...]}}, méta coût). Adresse EXIGÉE (un estanco sans
+    adresse n'est pas plaçable). Preuve ou rien ; liste vide valide."""
     today = today or _dt.date.today().isoformat()
+    n = max_items or settings.estanco_max_items
+    commune_clause = f" (commune officielle : {commune})" if commune else ""
     data, meta = _ask_web_search_json(
-        client, lambda cc: _ESTANCO_PROMPT.format(city=city, country_code=cc, today=today),
+        client, lambda cc: _ESTANCO_PROMPT.format(city=city, country_code=cc, today=today,
+                                                  commune_clause=commune_clause,
+                                                  max_items=n),
         city=city, country_code=country_code,
         max_searches=settings.estanco_max_searches,
         max_tokens=settings.estanco_max_tokens)
