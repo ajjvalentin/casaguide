@@ -82,6 +82,25 @@ def head_ce():
                                            today=today)
         return {mod.ESTANCO_FACT_TYPE: {"estancos": clean, "raw": raw}}, meta
     mod.fetch_estancos = head_fetch_estancos
+
+    # V2-114 — même traitement pour `local_commerces` : la demande a changé VOLONTAIREMENT
+    # (les N plus proches PAR CATÉGORIE, plus « la commune de »). On compare la
+    # construction de la requête de BASE_REV (chaîne formatée avec le code pays, SON
+    # `_ask_web_search_json`), sur le gabarit d'aujourd'hui sans commune, au plafond
+    # par défaut.
+    def head_fetch_local_commerces(city, country_code, client, today=None, lang="fr"):
+        today = today or mod._dt.date.today().isoformat()
+        cats = "\n".join(f"- `{c}` : {mod._LOCAL_COMMERCE_LABELS[c]}"
+                         for c in mod.LOCAL_COMMERCE_CATEGORIES + mod.VITAL_WEB_CATEGORIES)
+        data, meta = mod._ask_web_search_json(
+            client, claude_enrich._LOCAL_COMMERCE_PROMPT.format(
+                city=city, country_code=country_code, today=today, cats=cats,
+                commune_clause="", max_per_cat=settings.local_commerce_max_per_cat),
+            city=city, country_code=country_code,
+            max_searches=settings.local_commerce_max_searches,
+            max_tokens=settings.local_commerce_max_tokens)
+        return {mod.LOCAL_COMMERCE_FACT_TYPE: {"commerces": []}}, meta
+    mod.fetch_local_commerces = head_fetch_local_commerces
     yield mod
     sys.modules.pop("enrich._head_claude_enrich", None)
 

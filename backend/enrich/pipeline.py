@@ -1310,7 +1310,8 @@ def _stacked(lat: float, lon: float, posed: list[tuple[float, float]]) -> bool:
 
 def _void_essentials(all_harvested: list[dict], wanted_codes: set,
                      origin: tuple, proximity_m: int,
-                     country_code: str | None = None) -> list[str]:
+                     country_code: str | None = None, *,
+                     failed=(), in_base=()) -> list[str]:
     """Catégories ESSENTIELLES (V2-74) DEMANDÉES pour ce logement mais SANS aucun POI dans le
     rayon de proximité — le vide rural qui déclenche la découverte web des commerces de
     village. On ne considère QUE les catégories `wanted` (jamais inventer un besoin non prévu ;
@@ -1318,16 +1319,51 @@ def _void_essentials(all_harvested: list[dict], wanted_codes: set,
 
     V2-87 : l'éligibilité passe par `local_commerce_categories_for`, qui inclut désormais
     le tabac dans TOUS les pays — c'est l'absence locale qui compte, pas le monopole (V2-77
-    le bornait aux pays à réseau licencié ; Nendaz, CH, restait sans tabac)."""
+    le bornait aux pays à réseau licencié ; Nendaz, CH, restait sans tabac).
+
+    V2-114 — une rubrique EN ÉCHEC n'est pas une rubrique VIDE : une catégorie de `failed`
+    (moisson Overpass ou calcul des distances en échec pour ce passage) n'est jamais
+    rendue — La Zenia, 17/10 : Overpass en 502 sur toutes les catégories, quatre rubriques
+    lues « vides », 25 fiches web créées, puis la reprise a ramené six pharmacies de la
+    carte. Et `in_base` (fiches NON rejetées déjà en base pour ce guide) couvre une
+    rubrique comme la moisson du jour, dans le même rayon."""
     eligible = claude_enrich.local_commerce_categories_for(country_code)
+    failed = set(failed or ())
     present = set()
-    for p in all_harvested:
+    for p in [*all_harvested, *(in_base or ())]:
         cat = p.get("category")
         if (cat in eligible
                 and p.get("lat") is not None and p.get("lon") is not None
                 and overpass.haversine_m(origin[0], origin[1], p["lat"], p["lon"]) <= proximity_m):
             present.add(cat)
-    return [c for c in eligible if c in wanted_codes and c not in present]
+    return [c for c in eligible if c in wanted_codes and c not in present
+            and c not in failed]
+
+
+def _void_plan(conn, prop: dict, all_harvested: list[dict], wanted_codes: set,
+               origin: tuple, failed, dense: bool) -> dict:
+    """Besoin des commerces de village (V2-114), calculé UNE fois par la même règle pour
+    l'appel anticipé (`_launch_local_commerces_ahead`) et l'étape 4g : rubriques vides
+    (`_void_essentials`) + plancher vital (`_vital_void`), en écartant les catégories EN
+    ÉCHEC de moisson et en comptant les fiches non rejetées DÉJÀ en base. Rend
+    `{"void": [...], "vital": [...], "excluded_failed": [...]}` (listes triées) ;
+    `excluded_failed` = catégories qui auraient été vides sans leur échec."""
+    cc = prop.get("country_code")
+    failed = set(failed or ())
+    cats = [*claude_enrich.local_commerce_categories_for(cc), *_VITAL_CATEGORIES]
+    in_base = (db.poi_positions(conn, prop["id"], cats, exclude_rejected=True)
+               if prop.get("id") else [])
+    radius = settings.local_commerce_proximity_m
+    void = _void_essentials(all_harvested, wanted_codes, origin, radius, cc,
+                            failed=failed, in_base=in_base)
+    # Sans la règle d'échec : ce qui aurait été lu « vide » — pour le journal.
+    naive = _void_essentials(all_harvested, wanted_codes, origin, radius, cc,
+                             in_base=in_base)
+    vital_all = _vital_void([*all_harvested, *in_base], wanted_codes, dense)
+    vital = [c for c in vital_all if c not in failed]
+    excluded = sorted((set(naive) | set(vital_all)) & failed)
+    return {"void": sorted(set(void) | set(vital)), "vital": vital,
+            "excluded_failed": excluded}
 
 
 
@@ -1563,16 +1599,31 @@ def _web_marks_and_creates(conn, prop: dict, ai, job_id: str, summary: dict, htt
         _progress(f"  ⚠ {step_name} non résolus : {overpass._short(str(exc))}")
 
 
+def _distinct_commune(prop: dict) -> str | None:
+    """Commune officielle du lieu quand elle est connue ET distincte du libellé du point
+    (La Zenia → « Orihuela » ; Bégadan → None). Partagée par les demandes bornées."""
+    commune = _commune_label(prop)
+    label = _label(prop)
+    if not commune or geocode._norm_place(commune) == geocode._norm_place(label):
+        return None
+    return commune
+
+
 def _estanco_kwargs(prop: dict) -> dict:
     """Arguments nommés de `fetch_estancos` (V2-113) — les MÊMES pour l'appel anticipé
     (`_launch_web_ahead`) et l'appel de l'étape : la clé d'un appel anticipé compare les
     arguments, une différence ferait payer deux fois. Commune officielle quand elle est
     connue (et distincte du libellé), nombre maximal."""
-    commune = _commune_label(prop)
-    label = _label(prop)
-    if not commune or geocode._norm_place(commune) == geocode._norm_place(label):
-        commune = None
-    return {"commune": commune, "max_items": settings.estanco_max_items}
+    return {"commune": _distinct_commune(prop), "max_items": settings.estanco_max_items}
+
+
+def _local_commerce_kwargs(prop: dict) -> dict:
+    """Arguments nommés de `fetch_local_commerces` (V2-114) — les MÊMES pour l'appel
+    anticipé (`_launch_local_commerces_ahead`) et l'étape 4g (sinon payée deux fois) :
+    langue, commune officielle quand elle est distincte du libellé, nombre maximal par
+    catégorie."""
+    return {"lang": prop.get("default_lang") or "fr", "commune": _distinct_commune(prop),
+            "max_per_cat": settings.local_commerce_max_per_cat}
 
 
 def _discover_estancos(conn, prop, ai, job_id, summary, http_client, origin,
@@ -1641,39 +1692,58 @@ def _discover_shisha_bars(conn, prop, ai, job_id, summary, http_client, origin,
 def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                                               summary: dict, http_client, void_codes: list[str],
                                               origin: tuple,
-                                              refresh_sector: bool = False) -> None:
+                                              refresh_sector: bool = False,
+                                              excluded_failed=()) -> None:
     """Commerces & services ESSENTIELS de village (V2-74) : découverte web MUTUALISÉE par
     commune (cache area_facts, fenêtre propre) PUIS matérialisation en POI 'suggested' par
     logement, UNIQUEMENT pour les catégories VIDES localement (OSM couvre déjà les autres).
     Adresse géocodée STRICTEMENT (cascade V2-56b — jamais un centroïde) ; sans position fiable,
     le commerce n'entre pas. Idempotent (source_ref). Best-effort (SAVEPOINT). `locality` =
-    commune → honnêteté de la distance (V2-38). Le juge (guest) publie derrière."""
+    commune → honnêteté de la distance (V2-38). Le juge (guest) publie derrière.
+
+    V2-114 — bornes : la demande vise les `local_commerce_max_per_cat` plus PROCHES du lieu
+    par catégorie (`_local_commerce_kwargs`) ; un fait mémorisé d'une version ANTÉRIEURE à
+    `LOCAL_COMMERCE_SCHEMA_V` n'est pas fusionné (les commerces d'Orihuela-ville ne
+    reviennent pas) ; au plus `local_commerce_max_geocode` adresses géocodées par guide
+    (ordre `_geocode_priority`) ; au plus N fiches par catégorie et par guide (créées + déjà
+    créées par un passage précédent), les plus proches du logement. `excluded_failed` :
+    rubriques écartées du vide parce qu'en échec de moisson (journal seulement)."""
     cc, city = prop["country_code"], prop["city"]
     mem = _mem(conn, prop, origin)
+    ft = claude_enrich.LOCAL_COMMERCE_FACT_TYPE
+    merge_min_v = claude_enrich.LOCAL_COMMERCE_SCHEMA_V
+    max_n = settings.local_commerce_max_per_cat
+    max_geo = settings.local_commerce_max_geocode
     try:
         with conn.transaction():
             dec = mem.decide(
-                conn, claude_enrich.LOCAL_COMMERCE_FACT_TYPE,
-                max_age_days=settings.local_commerce_max_age_days,
+                conn, ft, max_age_days=settings.local_commerce_max_age_days,
                 schema_v=claude_enrich.LOCAL_COMMERCE_SCHEMA_V, refresh=refresh_sector)
             spent = 0.0
+            merged_old = None
             if not dec.use:
                 fact, meta = _web_call(
-                    prop, claude_enrich.LOCAL_COMMERCE_FACT_TYPE,
-                    claude_enrich.fetch_local_commerces,
-                    _label(prop), cc, ai, lang=prop.get("default_lang") or "fr")
-                ft = claude_enrich.LOCAL_COMMERCE_FACT_TYPE
+                    prop, ft, claude_enrich.fetch_local_commerces,
+                    _label(prop), cc, ai, **_local_commerce_kwargs(prop))
+                # V2-78 : la mémoire s'ENRICHIT — SAUF le contenu d'une version antérieure
+                # (V2-114, comme les estancos V2-113) : une demande changée de nature
+                # (bornée, à proximité) ne réhérite pas de ce que l'ancienne avait ramassé.
+                old = dec.content or {}
+                old_v = old.get("v") if isinstance(old.get("v"), int) else 0
+                if old_v >= merge_min_v:
+                    merged_old = old.get("commerces")
                 fact[ft]["commerces"] = sector.merge_items(
-                    (dec.content or {}).get("commerces"), fact[ft].get("commerces"))
+                    merged_old, fact[ft].get("commerces"))
                 mem.put_many(conn, fact, settings.anthropic_model)
                 db.record_costs(conn, prop["id"], job_id, "anthropic",
                                 "local_commerces", meta["attempts"])
                 spent = meta["cost_cts"]
                 summary["cost_cts"] += spent
-            fact = mem.content(conn, claude_enrich.LOCAL_COMMERCE_FACT_TYPE) or {}
+            fact = mem.content(conn, ft) or {}
             discovered = fact.get("commerces") or []
             commune_center = _commune_center(prop, http_client)   # V2-74b : garde de cohérence
             created = skipped_pos = skipped_far = skipped_stacked = 0
+            capped = budget = geocoded = 0
             # V2-113 — JAMAIS DEUX FICHES AU MÊME POINT (constat La Zenia : sept tabacs au
             # même centroïde). Le garde des 50 m (`_ACT_DUP_DIST_M`) s'applique aussi ici,
             # par catégorie, contre les fiches DÉJÀ EN BASE pour ce guide et contre celles
@@ -1682,15 +1752,33 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
             wanted_cats = sorted({c.get("category") for c in discovered
                                   if c.get("category") in void_codes})
             posed: dict[str, list[tuple[float, float]]] = {c: [] for c in wanted_cats}
+            base_pos: dict[str, tuple[float, float]] = {}
             for r in db.poi_positions(conn, prop["id"], wanted_cats):
                 posed.setdefault(r["category"], []).append((r["lat"], r["lon"]))
-            for c in discovered:
+                if r.get("source_ref"):
+                    base_pos[r["source_ref"]] = (r["lat"], r["lon"])
+
+            def home_d(lat, lon) -> float:
+                if origin is None or lat is None or lon is None:
+                    return float("inf")
+                return overpass.haversine_m(origin[0], origin[1], lat, lon)
+            # Décisions d'abord, écritures ensuite (V2-114) : le plafond par catégorie
+            # choisit les plus proches du logement parmi les créations du passage ET les
+            # fiches déjà créées par un passage précédent (qui ne sont jamais supprimées).
+            plan: dict[str, list[tuple]] = {}          # cat → [(distance, nature, poi)]
+            candidates = [c for c in discovered if c.get("category") in void_codes]
+            for c in _geocode_priority(candidates, prop):
                 cat = c.get("category")
-                if cat not in void_codes:      # OSM couvre déjà cette catégorie ici
-                    continue
                 ref = "claude:local:" + cat + ":" + _slug(c["name"])
                 if db.poi_source_ref_exists(conn, prop["id"], ref):
-                    continue                   # déjà matérialisé (idempotent, pas de géocodage)
+                    # Déjà matérialisé (idempotent, pas de géocodage) : occupe une place.
+                    plat, plon = base_pos.get(ref, (None, None))
+                    plan.setdefault(cat, []).append((home_d(plat, plon), "existing", None))
+                    continue
+                if geocoded >= max_geo:
+                    budget += 1                # borne de géocodage atteinte pour ce guide
+                    continue
+                geocoded += 1
                 # V2-74b/V2-113 : la distance au logement décide ; repli au centre réservé
                 # au village (centre à moins de `local_centre_fallback_max_home_m`).
                 why: list[str] = []
@@ -1713,24 +1801,43 @@ def _discover_and_materialize_local_commerces(conn, prop: dict, ai, job_id: str,
                        "completion_meta": {"_local": {"source_url": c.get("source_url"),
                                                       "verified_on": c.get("verified_on"),
                                                       "approx": approx}}}
-                _distances(origin, [poi], client=http_client)
-                created += db.insert_local_commerce_poi(conn, prop["id"], poi)
+                plan.setdefault(cat, []).append((home_d(lat, lon), "create", poi))
+            for cat in sorted(plan):
+                lst = plan[cat]
+                order = sorted(range(len(lst)), key=lambda i: (lst[i][0], i))
+                keep = set(order[:max_n])
+                capped += len(lst) - len(keep)
+                for i, (_d, kind, poi) in enumerate(lst):
+                    if i in keep and kind == "create":
+                        _distances(origin, [poi], client=http_client)
+                        created += db.insert_local_commerce_poi(conn, prop["id"], poi)
             summary["local_commerces_created"] += created
+            note = {"void": sorted(void_codes), "excluded_failed": sorted(excluded_failed),
+                    "discovered": len(discovered),
+                    "created": created, "skipped_position": skipped_pos,
+                    "skipped_far": skipped_far, "skipped_stacked": skipped_stacked,
+                    "max_per_cat": max_n, "skipped_capped": capped,
+                    "max_geocode": max_geo, "geocoded": geocoded,
+                    "skipped_geocode_budget": budget}
+            if not dec.use:
+                note["merged_memory"] = merged_old is not None
             db.job_step(conn, job_id, "local_commerces",
                         {"ok": True, **dec.step_note(spent if not dec.use else None),
-                         **mem.note(claude_enrich.LOCAL_COMMERCE_FACT_TYPE),
-                         "void": sorted(void_codes), "discovered": len(discovered),
-                         "created": created, "skipped_position": skipped_pos,
-                         "skipped_far": skipped_far, "skipped_stacked": skipped_stacked})
+                         **mem.note(ft), **note})
         _progress(f"  ✓ commerces de village : {created} créé(s), {skipped_pos} sans "
-                  f"position, {skipped_stacked} empilé(s), {skipped_far} trop loin écarté(s) "
-                  f"(catégories vides : {', '.join(sorted(void_codes))})")
+                  f"position, {skipped_stacked} empilé(s), {skipped_far} trop loin écarté(s)"
+                  + (f", {capped} au-delà du plafond" if capped else "")
+                  + (f", {budget} non géocodé(s) (borne)" if budget else "")
+                  + f" (catégories vides : {', '.join(sorted(void_codes))}"
+                  + (f" ; exclues car en échec : {', '.join(sorted(excluded_failed))}"
+                     if excluded_failed else "") + ")")
     except Exception as exc:  # noqa: BLE001 — best-effort (web/parse)
         log.warning("Commerces de village (%s) non résolus : %s", city, exc)
         c = _record_failed_call_cost(conn, prop["id"], job_id, "local_commerces", exc)
         summary["cost_cts"] += c
         db.job_step(conn, job_id, "local_commerces",
-                    {"ok": False, "error": overpass._short(str(exc)), "cost_cts": round(c, 2)})
+                    {"ok": False, "error": overpass._short(str(exc)), "cost_cts": round(c, 2),
+                     "void": sorted(void_codes), "excluded_failed": sorted(excluded_failed)})
         conn.commit()
         _progress(f"  ⚠ commerces de village non résolus : {overpass._short(str(exc))}")
 
@@ -2230,10 +2337,10 @@ def _launch_local_commerces_ahead(conn, prop: dict, ai, summary: dict,
     ahead: web_ahead.WebAhead | None = prop.get("_web_ahead")
     if ahead is None or not ahead.enabled or ai is None:
         return []
-    void = set(_void_essentials(all_harvested, wanted_codes, origin,
-                                settings.local_commerce_proximity_m,
-                                prop.get("country_code")))
-    void |= set(_vital_void(all_harvested, wanted_codes, bool(summary.get("dense"))))
+    # V2-114 : même calcul que l'étape 4g (`_void_plan`), échecs de moisson compris.
+    void = _void_plan(conn, prop, all_harvested, wanted_codes, origin,
+                      summary.get("failed_categories") or {},
+                      bool(summary.get("dense")))["void"]
     if not void:
         return []
     mem = prop["_mem"]
@@ -2245,8 +2352,8 @@ def _launch_local_commerces_ahead(conn, prop: dict, ai, summary: dict,
             return []
     return ahead.launch([_web_job(
         claude_enrich.LOCAL_COMMERCE_FACT_TYPE, claude_enrich.fetch_local_commerces,
-        _label(prop), prop["country_code"], ai, lang=prop.get("default_lang") or "fr",
-        job_log=prop.get("_web_loc"))])
+        _label(prop), prop["country_code"], ai, job_log=prop.get("_web_loc"),
+        **_local_commerce_kwargs(prop))])
 
 
 def _settle_one(conn, prop: dict, job_id: str, summary: dict,
@@ -3882,23 +3989,36 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                 # est VIDE dans le rayon de proximité (OSM muet sur le village), découverte web
                 # mutualisée + matérialisation. En zone dense, aucune catégorie n'est vide →
                 # l'étape ne part pas (contre-épreuve La Zenia/Tokyo : aucun changement).
-                void_codes = _void_essentials(
-                    all_harvested, {c["code"] for c in wanted}, origin,
-                    settings.local_commerce_proximity_m, prop.get("country_code"))
                 # V2-80 — PLANCHER VITAL : en zone DENSE sans AUCUN hôpital/pharmacie/
                 # police moissonné (Seminyak, Bali : OSM ignore apotek et klinik), on
                 # interroge le web AVANT de renoncer — même passe, même appel (un seul
                 # coût), catégories vitales ajoutées aux catégories vides.
-                vital_void = _vital_void(all_harvested, {c["code"] for c in wanted},
-                                         bool(summary.get("dense")))
-                if vital_void:
-                    summary["vital_web_tried"] = vital_void
-                    void_codes = sorted(set(void_codes) | set(vital_void))
+                # V2-114 : une catégorie EN ÉCHEC de moisson n'est jamais « vide », et les
+                # fiches non rejetées déjà en base couvrent leur rubrique (`_void_plan`).
+                vp = _void_plan(conn, prop, all_harvested, {c["code"] for c in wanted},
+                                origin, summary.get("failed_categories") or {},
+                                bool(summary.get("dense")))
+                void_codes = vp["void"]
+                if vp["vital"]:
+                    summary["vital_web_tried"] = vp["vital"]
+                if vp["excluded_failed"]:
+                    summary["local_commerces_excluded_failed"] = vp["excluded_failed"]
                 if void_codes:
                     with steptime.phase("local_commerces"):
                         _discover_and_materialize_local_commerces(
                             conn, prop, ai, job_id, summary, http_client, void_codes,
-                            origin, refresh_sector=refresh_sector)
+                            origin, refresh_sector=refresh_sector,
+                            excluded_failed=vp["excluded_failed"])
+                elif vp["excluded_failed"]:
+                    # Aucune rubrique vide, mais des rubriques EXCLUES pour échec : le
+                    # journal le dit (aucun appel, aucune fiche).
+                    db.job_step(conn, job_id, "local_commerces",
+                                {"ok": True, "source": "skipped", "void": [],
+                                 "excluded_failed": vp["excluded_failed"], "created": 0})
+                    conn.commit()
+                    _progress("  · commerces de village : aucune rubrique vide ; exclues "
+                              "car en échec de moisson : "
+                              + ", ".join(vp["excluded_failed"]))
 
                 # (4h) V2-77b — ESTANCOS & CHICHA : la FAUSSE plénitude. Contrairement à
                 # 4g, ces passes ne regardent PAS si la catégorie est vide : à Adeje elle

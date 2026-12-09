@@ -1779,7 +1779,10 @@ SERVICE_RULES_FACT_PREFIX = "service_rules_"     # + code de catégorie (rental,
 SERVICE_RULES_SCHEMA_V = 1
 LOCAL_COMMERCE_FACT_TYPE = "local_commerces"
 # Version de CONTENU (V2-78) : un bump invalide la mémoire du secteur — V2-77f v2 : adresse propre exigée (interdiction d'emprunt).
-LOCAL_COMMERCE_SCHEMA_V = 4   # V2-87 v4 : tabac partout (kiosques, tabac-journaux) ; v3 : hôpital (V2-80)
+LOCAL_COMMERCE_SCHEMA_V = 5   # V2-87 v4 : tabac partout (kiosques, tabac-journaux) ; v3 : hôpital (V2-80)
+# v5 (V2-114) : les N plus PROCHES du lieu PAR CATÉGORIE (libellé du point + commune
+# officielle), plus « la commune de » (La Zenia : 31 fiches d'Orihuela-ville à 20 km). Le
+# contenu d'une version antérieure n'est PAS fusionné (`merge_min_v`, pipeline).
 # Catégories ESSENTIELLES éligibles : ce qu'un habitant cherche d'abord au village. Les codes
 # correspondent aux `category_code` du seed (materialisés tels quels en POI).
 LOCAL_COMMERCE_CATEGORIES = ("pharmacy", "supermarket", "bakery", "doctor", "post_office",
@@ -1830,9 +1833,10 @@ def local_commerce_categories_for(country_code: str | None) -> tuple[str, ...]:
     return LOCAL_COMMERCE_CATEGORIES
 
 _LOCAL_COMMERCE_PROMPT = """\
-Tu prépares la liste des COMMERCES & SERVICES ESSENTIELS de la commune de {city} ({country_code})
-— ceux qu'un habitant a près de chez lui. OpenStreetMap ignore souvent les petits villages :
-ton rôle est de retrouver ce qui existe VRAIMENT sur place.
+Tu prépares la liste des COMMERCES & SERVICES ESSENTIELS les plus PROCHES de {city} \
+({country_code}){commune_clause} — AU PLUS {max_per_cat} PAR CATÉGORIE, du plus proche au plus \
+éloigné. Ceux qu'un habitant a près de chez lui. OpenStreetMap ignore souvent les petits
+villages : ton rôle est de retrouver ce qui existe VRAIMENT sur place.
 
 Catégories recherchées (renvoie `category` avec EXACTEMENT l'un de ces codes) :
 {cats}
@@ -1852,14 +1856,17 @@ RÈGLES STRICTES :
   autre lieu de la liste : deux établissements distincts au même point sont un MENSONGE sur
   la carte. Si tu n'as pas l'adresse propre d'un lieu, laisse `place_address` VIDE plutôt
   que d'en recopier une autre — il sera rattaché autrement, ou écarté.
-- Reste DANS la commune de {city} (ou un hameau qui en dépend), pas la ville voisine.
+- LA PROXIMITÉ DÉCIDE, PAS LA LIMITE COMMUNALE : une pharmacie de la commune voisine à 1 km
+  de {city} vaut mieux qu'une pharmacie de la même commune à 30 km ; un hameau proche compte
+  comme le village. Dans CHAQUE catégorie, classe-les du plus proche au plus éloigné de
+  {city} et arrête-toi à {max_per_cat} — n'en renvoie JAMAIS davantage par catégorie.
 - Pour `tobacco`, cherche le point de vente du tabac SOUS LE NOM DU PAYS : le réseau
   LICENCIÉ là où il existe (« estanco » / « expendeduría de tabaco y timbre » en Espagne,
   « tabaccheria » en Italie, « bureau de tabac » en France), et ailleurs le KIOSQUE ou le
   commerce tabac-journaux qui le vend (Suisse : « kiosque », « kiosk », « k kiosk »,
   « Naville », « tabac-journaux » ; Allemagne : « Kiosk », « Tabakladen » ; Belgique :
   « librairie-tabac »). Une boutique de cigarette électronique ou de CBD n'est PAS un
-  tabac. N'invente rien : s'il n'y en a pas dans la commune, n'en renvoie aucun.
+  tabac. N'invente rien : s'il n'y en a pas à proximité, n'en renvoie aucun.
 - CHERCHE DANS PLUSIEURS LANGUES : la langue du PAYS, l'anglais, et le mot que les
   établissements emploient pour se décrire (ex. Indonésie : « apotek », « klinik »,
   « rumah sakit » ; Espagne : « farmacia », « centro de salud » ; Thaïlande : « ร้านขายยา »,
@@ -1878,19 +1885,28 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans markdown ni commentaire :
 
 
 def fetch_local_commerces(city: str, country_code: str, client: anthropic.Anthropic,
-                          today: str | None = None, lang: str = "fr") -> tuple[dict, dict]:
-    """Commerces & services ESSENTIELS d'une commune (V2-74), vérifiés par recherche web.
+                          today: str | None = None, lang: str = "fr", *,
+                          commune: str | None = None,
+                          max_per_cat: int | None = None) -> tuple[dict, dict]:
+    """Commerces & services ESSENTIELS les plus PROCHES d'un lieu (V2-74, bornés V2-114),
+    vérifiés par recherche web. `city` = libellé du point (« La Zenia, Orihuela »),
+    `commune` = commune officielle quand elle est connue et distincte, `max_per_cat` =
+    nombre maximal demandé par catégorie (défaut `settings.local_commerce_max_per_cat`).
     Retourne ({LOCAL_COMMERCE_FACT_TYPE: {"commerces": [...]}}, méta coût). Chaque entrée
     retenue porte `name`, `category` (∈ LOCAL_COMMERCE_CATEGORIES), `place_address` (NON
     VIDE — sans adresse un commerce n'est pas plaçable), `phone`, `source_url`, `verified_on`.
     **PREUVE OU RIEN** (ni adresse ni source → écartée). **Liste vide valide.** Réponse
     malformée → ValueError (aucune écriture)."""
     today = today or _dt.date.today().isoformat()
+    n = max_per_cat or settings.local_commerce_max_per_cat
+    commune_clause = f" (commune officielle : {commune})" if commune else ""
     cats = "\n".join(f"- `{c}` : {_LOCAL_COMMERCE_LABELS[c]}"
                      for c in LOCAL_COMMERCE_CATEGORIES + VITAL_WEB_CATEGORIES)
     data, meta = _ask_web_search_json(
         client, lambda cc: _LOCAL_COMMERCE_PROMPT.format(city=city, country_code=cc,
-                                              today=today, cats=cats),
+                                              today=today, cats=cats,
+                                              commune_clause=commune_clause,
+                                              max_per_cat=n),
         city=city, country_code=country_code,
         max_searches=settings.local_commerce_max_searches,
         max_tokens=settings.local_commerce_max_tokens)

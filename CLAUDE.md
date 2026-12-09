@@ -1886,12 +1886,37 @@ exposé, peer auth).
   ITEMS`, 8 ; plus « la commune »), version 3, fait de version 2 NON fusionné
   (`merge_min_v`), N par guide les plus proches, au plus `CASAGUIDE_ESTANCO_MAX_GEOCODE`
   (12) géocodages (`_geocode_priority` : indices code postal/localité, puis ordre de la
-  mémoire). Décompte à blanc des guides existants : `ops/far_web_pois.py`. **Dette** : la
-  demande des commerces de village dit encore « la commune de {libellé} » et sa mémoire
-  garde les adresses d'Orihuela-ville (désormais écartées au placement, mais recollectées
-  et repayées en géocodage à chaque guide du secteur). Couvert par
+  mémoire). Décompte à blanc des guides existants : `ops/far_web_pois.py`. (Dette de la
+  demande des commerces de village soldée par V2-114 ci-dessous.) Couvert par
   `tests/test_web_place_v2113.py` (rejeu des réponses Nominatim RELEVÉES,
   `fixtures/v2113_nominatim_la_zenia.json`) et `tests/test_far_web_pois.py`.
+- **Une rubrique EN ÉCHEC n'est pas une rubrique VIDE ; commerces de village bornés
+  (V2-114, `pipeline._void_plan`)** : relevé de production (guide `dcf75c48`, La Zenia,
+  passage du 17/10) — Overpass en 502 sur TOUTES les catégories, `local_commerces.void` =
+  doctor/pharmacy/post_office/tobacco, 25 fiches web d'Orihuela-ville (~20 km) créées,
+  puis `retry_1` a ramené six pharmacies OSM à 641–4 169 m de route. Règle : le besoin
+  des commerces de village se calcule à UN endroit, `_void_plan` (appel anticipé ET
+  étape 4g) — `_void_essentials(…, failed=, in_base=)` : une catégorie de
+  `summary["failed_categories"]` n'est jamais vide (plancher vital compris), et les
+  fiches NON rejetées déjà en base (`db.poi_positions(…, exclude_rejected=True)`)
+  couvrent leur rubrique dans le rayon de proximité comme la moisson du jour. Journal :
+  `local_commerces.void` + `excluded_failed` (étape écrite même sans rubrique vide si une
+  rubrique a été exclue). **La collecte n'est PAS rejouée après la reprise** (point 2
+  non engagé : il faudrait dans `_retry_failed` le calcul du vide, un client IA, un
+  `summary`, et un nom d'étape distinct pour ne pas écraser le journal de 4g — plus d'un
+  appel ; proposition dans le rapport V2-114). Demande (`_LOCAL_COMMERCE_PROMPT`) : les
+  N plus PROCHES du libellé du point par catégorie, commune officielle quand elle est
+  distincte (`_local_commerce_kwargs`, mêmes arguments pour l'appel anticipé et l'étape,
+  `_distinct_commune` partagé avec `_estanco_kwargs`), règle de proximité des estancos ;
+  `CASAGUIDE_LOCAL_COMMERCE_MAX_PER_CAT` (3). `LOCAL_COMMERCE_SCHEMA_V` 5, fait de
+  version < 5 NON fusionné (seuil des estancos). Placement : au plus N fiches par
+  catégorie et par guide (créées + déjà créées, les plus proches du logement), au plus
+  `CASAGUIDE_LOCAL_COMMERCE_MAX_GEOCODE` (20) géocodages par guide (`_geocode_priority`) ;
+  règles V2-113 inchangées. `ops/far_web_pois.py` : empilement = même catégorie < 50 m
+  ou même point (1 m) ; « lointain » jugé au rayon de la passe (marchés 25 km, boutiques
+  de tabac 30 km). Couvert par `tests/test_local_commerce_v2114.py` (scénario du 17/10
+  rejoué par `run_with_retries`, Overpass simulé en 502 puis rétabli) et
+  `tests/test_far_web_pois.py`.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue

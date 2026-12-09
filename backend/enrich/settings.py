@@ -547,6 +547,15 @@ class Settings:
     # Rayon de PROXIMITÉ (m) : en deçà, un commerce essentiel est « au village » ; au-delà,
     # la catégorie est réputée VIDE localement → déclenche la découverte web.
     local_commerce_proximity_m: int = int(os.getenv("CASAGUIDE_LOCAL_COMMERCE_PROXIMITY_M", "5000"))
+    # V2-114 — la passe est BORNÉE comme les estancos (V2-113). La Zenia / Orihuela (9/12) :
+    # 31 fiches d'Orihuela-ville (15 pharmacies, 3 médecins, 13 tabacs) à ~20 km, nées d'une
+    # demande « les commerces de la commune » sans nombre maximal. La demande ne réclame plus
+    # que les N plus PROCHES du lieu PAR CATÉGORIE ; le guide n'en garde que N par catégorie
+    # (les plus proches du logement) ; au plus M adresses géocodées par guide.
+    local_commerce_max_per_cat: int = int(
+        os.getenv("CASAGUIDE_LOCAL_COMMERCE_MAX_PER_CAT", "3"))
+    local_commerce_max_geocode: int = int(
+        os.getenv("CASAGUIDE_LOCAL_COMMERCE_MAX_GEOCODE", "20"))
     # V2-77b — ESTANCO & CHICHA : deux passes web mutualisées par (pays, commune), qui se
     # déclenchent MÊME QUAND OSM A RENDU QUELQUE CHOSE. C'est leur raison d'être : à Adeje
     # la catégorie tabac était pleine (« Radikas », « La Cava La Cubana ») mais SANS aucun

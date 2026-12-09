@@ -1004,6 +1004,55 @@ calcule la **version d'assets** (SHA git court) écrite dans `backend/.env.deplo
 échoue bruyamment sinon) → unités systemd (installées si sudo, sinon commandes
 EXACTES imprimées) → **recette** (OPS-8, § 2sexies).
 
+
+### 1.30 Rubrique en échec ≠ rubrique vide ; commerces de village bornés (V2-114)
+
+Aucune migration. Deux réglages nouveaux, facultatifs (les défauts sont la règle voulue) :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `CASAGUIDE_LOCAL_COMMERCE_MAX_PER_CAT` | `3` | Nombre maximal de commerces demandés au modèle PAR CATÉGORIE (les plus proches du lieu du guide) ET gardés par catégorie et par guide (créés + déjà créés par un passage précédent, les plus proches du logement d'abord). |
+| `CASAGUIDE_LOCAL_COMMERCE_MAX_GEOCODE` | `20` | Nombre maximal d'adresses de commerces de village géocodées par guide (même priorité que les estancos : indices code postal / localité, puis ordre de la mémoire). |
+
+Ce qui change à l'exploitation :
+
+- **Une catégorie dont la moisson échoue n'est plus « vide »** (La Zenia, 17/10 : Overpass
+  en 502 sur toutes les catégories → quatre rubriques lues vides, 25 fiches web créées à
+  ~20 km, puis la reprise a ramené six pharmacies de la carte à moins de 4,2 km). Elle est
+  exclue de la collecte des commerces de village pour ce passage ; la reprise
+  (`retry_N`) refait sa moisson comme avant. **La collecte web n'est PAS rejouée après la
+  reprise** : un guide rural dont la reprise réussit sans commerce proche reste sans
+  fiche web jusqu'à la prochaine génération (voir la dette du rapport V2-114).
+- **Les fiches déjà en base comptent** : une catégorie qui a, pour ce guide, une fiche
+  NON rejetée dans le rayon de proximité (`CASAGUIDE_LOCAL_COMMERCE_PROXIMITY_M`, 5 km)
+  n'est pas vide, quelle que soit la moisson du jour. Une régénération ne relance donc
+  plus la collecte pour une rubrique déjà couverte.
+- **Demande** : « les commerces et services essentiels les plus PROCHES » du libellé du
+  point, avec la commune officielle quand elle diffère, au plus N par catégorie ; la
+  proximité décide, pas la limite communale (comme les estancos).
+- **Mémoire de secteur des commerces de village** : version 5. Un fait de version 4 (les
+  commerces d'Orihuela-ville) n'est PAS fusionné : à la première génération du secteur
+  qui a besoin de la collecte, la ligne est réécrite avec la collecte bornée (une
+  collecte web payée par secteur). Un secteur dont aucune rubrique n'est vide garde son
+  fait v4, jamais lu.
+- **Journal** : `steps.local_commerces` gagne `excluded_failed` (rubriques exclues pour
+  échec de moisson), `max_per_cat`, `skipped_capped` (au-delà du plafond),
+  `max_geocode`, `geocoded`, `skipped_geocode_budget` (non géocodées, borne atteinte),
+  `merged_memory` (collecte fraîche seulement). Quand aucune rubrique n'est vide mais
+  qu'une a été exclue pour échec, l'étape est écrite quand même (`source: skipped`,
+  `void: []`, `excluded_failed`). `void` reste la liste des rubriques jugées vides.
+- **Rien n'est supprimé ni déplacé dans les guides existants.**
+
+Décompte `ops/far_web_pois.py` corrigé (toujours lecture seule, sans réseau) :
+
+- `--stacked` ne groupe plus que des fiches de la MÊME catégorie à moins de 50 m, ou des
+  fiches au même point exact (1 m) quelle que soit la catégorie — le compte du 9/12
+  (1 059 groupes, 2 990 fiches) mélangeait des voisins de catégories différentes ;
+- une fiche est « lointaine » au-delà du rayon de SA passe : `--max-m` (10 km) pour les
+  passes de proximité, 25 km pour les marchés (`MARKET_MAX_DIST_M`), 30 km pour les
+  boutiques de tabac (`CASAGUIDE_TOBACCO_SHOP_RADIUS_M`) ; chaque ligne affiche
+  « (rayon X km) » et le total rappelle les rayons appliqués.
+
 ### 2sexies. Recette en une commande (OPS-8)
 
 À la fin de chaque `deploy.sh`, et à la demande :
