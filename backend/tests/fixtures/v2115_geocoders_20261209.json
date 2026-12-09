@@ -1,0 +1,2702 @@
+{
+ "_provenance": {
+  "relevé_le": "2026-12-09",
+  "relevé_par": "Claude Code (V2-115), depuis le poste d'André, par ops/geocode_compare.py --save (script tel que commité)",
+  "passages": [
+   "2026-12-09T18:05:05+00:00",
+   "2026-12-09T18:05:26+00:00"
+  ],
+  "user_agent": "Holaguia/1.0 (+https://holaguia.com; contact@holaguia.com)",
+  "RELEVÉ": [
+   "services[*].raw : réponses BRUTES (url, paramètres, statut HTTP, corps JSON) de CartoCiudad, GeoAdmin et Géoplateforme, telles que reçues",
+   "current.trace : appels Nominatim du chemin actuel rejoué (requête, puis erreur ou précision/position) — Nominatim n'a rien rendu pour les 12 adresses espagnoles"
+  ],
+  "NON_RELEVÉ": [
+   "Photon (photon.komoot.io/api) : injoignable depuis le poste le 9/12 (ReadTimeout à 20 s dans le script, 40 s et 30 s à curl, alors que la page d'accueil répond en 0,1 s) — les entrées photon ne portent que l'erreur ; AUCUNE réponse inventée",
+   "Points de référence ES : points Nominatim de « L'Eixample, Barcelona » (centroïde du district), « Ferrando, Benissa », « Zahora, Barbate » — PAS les points de collecte réels des faits",
+   "CH/FR : adresses réelles déjà documentées dans le dépôt (Nendaz, Sion, Bégadan, Grayan), repère = centre de la commune (Nominatim) ; les adresses du § 1 sont espagnoles, hors de ces services"
+  ]
+ },
+ "cases": [
+  {
+   "country": "ES",
+   "pass": "rental_web",
+   "address": "Carrer de Sardenya, 209 bis, local 2, 08013 Barcelona",
+   "source": "ligne 5",
+   "ref": [
+    41.3936885,
+    2.1636552
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Carrer de Sardenya",
+    "number": 209,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "08013",
+    "city": "Barcelona"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Carrer de Sardenya, 209 bis, local 2, 08013 Barcelona",
+      "error": "Adresse introuvable (toutes stratégies) : 'Carrer de Sardenya, 209 bis, local 2, 08013 Barcelona'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 41.3993319406394,
+      "lon": 2.178515845505734,
+      "precision": "numero",
+      "label": "CALLE SARDENYA 209, Barcelona",
+      "muni": "Barcelona",
+      "status": "ok",
+      "dist_ref_m": 1389
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Carrer de Sardenya 209, Barcelona",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:03:51+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "09.08.MUN_080190167162",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE SARDENYA 209, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.3993319406394,
+         "lng": 2.178515845505734,
+         "portalNumber": 209,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "1335416DF3813E",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190188550",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE SARDENYA 209 B, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.399392442727034,
+         "lng": 2.178435940517627,
+         "portalNumber": 209,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": "B",
+         "state": 0,
+         "refCatastral": "1335415DF3813E",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190222116",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE SARDENYA 208, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.398001799328505,
+         "lng": 2.180642026255829,
+         "portalNumber": 208,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "1634401DF3813D",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190113443",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE SARDENYA 207, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.39898132708411,
+         "lng": 2.1789822085452877,
+         "portalNumber": 207,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "1435805DF3813E",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190115996",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE SARDENYA 205, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.39892723065535,
+         "lng": 2.1790535168899434,
+         "portalNumber": 205,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "1435806DF3813E",
+         "countryCode": "011"
+        }
+       ]
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "erreur",
+      "error": "ReadTimeout: The read operation timed out"
+     },
+     "verdict": "erreur",
+     "raw": [
+      {
+       "url": "https://photon.komoot.io/api/",
+       "params": {
+        "q": "Carrer de Sardenya 209, 08013 Barcelona",
+        "limit": 1,
+        "lat": 41.39369,
+        "lon": 2.16366
+       },
+       "at": "2026-12-09T18:03:52+00:00",
+       "error": "ReadTimeout: The read operation timed out"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "rental_web",
+   "address": "Carrer de Nàpols, 231, local 1, 08013 Barcelona",
+   "source": "ligne 6",
+   "ref": [
+    41.3936885,
+    2.1636552
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Carrer de Nàpols",
+    "number": 231,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "08013",
+    "city": "Barcelona"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Carrer de Nàpols, 231, local 1, 08013 Barcelona",
+      "error": "Adresse introuvable (toutes stratégies) : 'Carrer de Nàpols, 231, local 1, 08013 Barcelona'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 41.40043925485815,
+      "lon": 2.1725256068949688,
+      "precision": "numero",
+      "label": "CALLE NAPOLS 231, Barcelona",
+      "muni": "Barcelona",
+      "status": "ok",
+      "dist_ref_m": 1054
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Carrer de Nàpols 231, Barcelona",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:04:12+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "09.08.MUN_080190188739",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE NAPOLS 231, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.40043925485815,
+         "lng": 2.1725256068949688,
+         "portalNumber": 231,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "0837715DF3803F",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190145297",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE NAPOLS 230, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.40075914531904,
+         "lng": 2.172475041603223,
+         "portalNumber": 230,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "0938628DF3803H",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190145298",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE NAPOLS 232, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.40075914531904,
+         "lng": 2.172475041603223,
+         "portalNumber": 232,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "0938628DF3803H",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190132614",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE NAPOLS 233, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.400493272635565,
+         "lng": 2.17245419916379,
+         "portalNumber": 233,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "0837714DF3803F",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190183706",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE NAPOLS 235, Barcelona",
+         "postalCode": "08013",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.40052964293323,
+         "lng": 2.172406089344876,
+         "portalNumber": 235,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "0837713DF3803F",
+         "countryCode": "011"
+        }
+       ]
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "erreur",
+      "error": "ReadTimeout: The read operation timed out"
+     },
+     "verdict": "erreur",
+     "raw": [
+      {
+       "url": "https://photon.komoot.io/api/",
+       "params": {
+        "q": "Carrer de Nàpols 231, 08013 Barcelona",
+        "limit": 1,
+        "lat": 41.39369,
+        "lon": 2.16366
+       },
+       "at": "2026-12-09T18:04:12+00:00",
+       "error": "ReadTimeout: The read operation timed out"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "rental_web",
+   "address": "Calle Diputació, 316, 08009 Barcelona",
+   "source": "ligne 7",
+   "ref": [
+    41.3936885,
+    2.1636552
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Calle Diputació",
+    "number": 316,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "08009",
+    "city": "Barcelona"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Calle Diputació, 316, 08009 Barcelona",
+      "error": "Adresse introuvable (toutes stratégies) : 'Calle Diputació, 316, 08009 Barcelona'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 41.39443325752691,
+      "lon": 2.1726036262391406,
+      "precision": "numero",
+      "label": "CALLE DIPUTACIO 316, Barcelona",
+      "muni": "Barcelona",
+      "status": "ok",
+      "dist_ref_m": 751
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Calle Diputació 316, Barcelona",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:04:33+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "09.08.MUN_080190121414",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE DIPUTACIO 316, Barcelona",
+         "postalCode": "08009",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.39443325752691,
+         "lng": 2.1726036262391406,
+         "portalNumber": 316,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "0930924DF3803B",
+         "countryCode": "011"
+        },
+        {
+         "id": "15.PV.MUN_312230115811",
+         "province": "Navarra",
+         "provinceCode": "31",
+         "comunidadAutonoma": "Comunidad Foral de Navarra",
+         "comunidadAutonomaCode": "15",
+         "muni": "Sartaguda",
+         "muniCode": "31223",
+         "type": "portal",
+         "address": "CALLE / KALEA DIPUTACION / DIPUTAZIO 16, Sartaguda",
+         "postalCode": "31589",
+         "poblacion": "Sartaguda",
+         "geom": null,
+         "tip_via": "CALLE / KALEA",
+         "lat": 42.3866001594091,
+         "lng": -2.0573910079856725,
+         "portalNumber": 16,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "31223010412",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190151992",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE DIPUTACIO 315, Barcelona",
+         "postalCode": "08009",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.39308635020676,
+         "lng": 2.17043699606789,
+         "portalNumber": 315,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "0629616DF3802H",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190203934",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE DIPUTACIO 317, Barcelona",
+         "postalCode": "08009",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.39317408866156,
+         "lng": 2.170553941474081,
+         "portalNumber": 317,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "0629615DF3802H",
+         "countryCode": "011"
+        },
+        {
+         "id": "09.08.MUN_080190171824",
+         "province": "Barcelona",
+         "provinceCode": "08",
+         "comunidadAutonoma": "Cataluña/Catalunya",
+         "comunidadAutonomaCode": "09",
+         "muni": "Barcelona",
+         "muniCode": "08019",
+         "type": "portal",
+         "address": "CALLE DIPUTACIO 314, Barcelona",
+         "postalCode": "08009",
+         "poblacion": "Barcelona",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 41.39428665741027,
+         "lng": 2.1724088190287194,
+         "portalNumber": 314,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "0930902DF3803B",
+         "countryCode": "011"
+        }
+       ]
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "erreur",
+      "error": "ReadTimeout: The read operation timed out"
+     },
+     "verdict": "erreur",
+     "raw": [
+      {
+       "url": "https://photon.komoot.io/api/",
+       "params": {
+        "q": "Calle Diputació 316, 08009 Barcelona",
+        "limit": 1,
+        "lat": 41.39369,
+        "lon": 2.16366
+       },
+       "at": "2026-12-09T18:04:33+00:00",
+       "error": "ReadTimeout: The read operation timed out"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "markets",
+   "address": "Plaça del Mercat de Pagès, Barcelona",
+   "source": "ligne 8",
+   "ref": [
+    41.3936885,
+    2.1636552
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Plaça del Mercat de Pagès",
+    "number": null,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": null,
+    "city": "Barcelona"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Plaça del Mercat de Pagès, Barcelona",
+      "error": "Adresse introuvable (toutes stratégies) : 'Plaça del Mercat de Pagès, None, Barcelona'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "ok"
+     },
+     "verdict": "perdu",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Plaça del Mercat de Pagès, Barcelona",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:04:54+00:00",
+       "status": 200,
+       "body": []
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "hors_jeu"
+     },
+     "verdict": "erreur",
+     "raw": []
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "rental_web",
+   "address": "Calle Benz 3, 03720 Benissa, Alicante",
+   "source": "ligne 9",
+   "ref": [
+    38.6666181,
+    0.079446
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Calle Benz",
+    "number": 3,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "03720",
+    "city": "Benissa"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Calle Benz 3, 03720 Benissa, Alicante",
+      "error": "Adresse introuvable (toutes stratégies) : 'Calle Benz 3, 03720 Benissa, Alicante'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 38.72926993685127,
+      "lon": 0.07206614474983622,
+      "precision": "numero",
+      "label": "CALLE BENZ 3, Polígono Industrial La Pedrera (Benissa)",
+      "muni": "Benissa",
+      "status": "ok",
+      "dist_ref_m": 6996
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Calle Benz 3, Benissa",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:04:55+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "10.03.G03_030410560103",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Benissa",
+         "muniCode": "03041",
+         "type": "portal",
+         "address": "CALLE BENZ 3, Polígono Industrial La Pedrera (Benissa)",
+         "postalCode": "03720",
+         "poblacion": "Polígono Industrial La Pedrera",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 38.72926993685127,
+         "lng": 0.07206614474983622,
+         "portalNumber": 3,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "5510901BC4951S",
+         "countryCode": "011"
+        },
+        {
+         "id": "10.03.G03_030410120862",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Benissa",
+         "muniCode": "03041",
+         "type": "portal",
+         "address": "CALLE BENZ 2, Polígono Industrial La Pedrera (Benissa)",
+         "postalCode": "03720",
+         "poblacion": "Polígono Industrial La Pedrera",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 38.72887203308488,
+         "lng": 0.07229784344436425,
+         "portalNumber": 2,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "5609405BC4950N",
+         "countryCode": "011"
+        },
+        {
+         "id": "10.03.G03_030410341944",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Benissa",
+         "muniCode": "03041",
+         "type": "portal",
+         "address": "CALLE BENZ 5, Polígono Industrial La Pedrera (Benissa)",
+         "postalCode": "03720",
+         "poblacion": "Polígono Industrial La Pedrera",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 38.7295602358624,
+         "lng": 0.07225143815666908,
+         "portalNumber": 5,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "5510903BC4951S",
+         "countryCode": "011"
+        },
+        {
+         "id": "10.03.G03_030410434228",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Benissa",
+         "muniCode": "03041",
+         "type": "portal",
+         "address": "CALLE BENZ 7, Polígono Industrial La Pedrera (Benissa)",
+         "postalCode": "03720",
+         "poblacion": "Polígono Industrial La Pedrera",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 38.7296762056931,
+         "lng": 0.07244927683420424,
+         "portalNumber": 7,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "5510904BC4951S",
+         "countryCode": "011"
+        },
+        {
+         "id": "10.03.G03_030410583098",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Benissa",
+         "muniCode": "03041",
+         "type": "portal",
+         "address": "CALLE BENZ 6, Polígono Industrial La Pedrera (Benissa)",
+         "postalCode": "03720",
+         "poblacion": "Polígono Industrial La Pedrera",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 38.72940750824503,
+         "lng": 0.07231707055064755,
+         "portalNumber": 6,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "5609407BC4950N",
+         "countryCode": "011"
+        }
+       ]
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "hors_jeu"
+     },
+     "verdict": "erreur",
+     "raw": []
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "rental_web",
+   "address": "Calle la Niña, Edificio Arenal, Local 10, 03710 Calp, Alicante",
+   "source": "ligne 10",
+   "ref": [
+    38.6666181,
+    0.079446
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Calle la Niña",
+    "number": null,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "03710",
+    "city": "Calp"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Calle la Niña, Edificio Arenal, Local 10, 03710 Calp, Alicante",
+      "error": "Adresse introuvable (toutes stratégies) : 'Calle la Niña, Edificio Arenal, Local 10, 03710 Calp, Alicante'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 38.6429504110001,
+      "lon": 0.052421524000067,
+      "precision": "rue",
+      "label": "CALLE NIÑA, LA (Calp)",
+      "muni": "Calp",
+      "status": "ok",
+      "dist_ref_m": 3526
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Calle la Niña, Calp",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:04:56+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "30470000256",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Calp",
+         "muniCode": "03047",
+         "type": "callejero",
+         "address": "CALLE NIÑA, LA (Calp)",
+         "postalCode": "03710",
+         "poblacion": "Calp,San Gabriel",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 0.0,
+         "lng": 0.0,
+         "portalNumber": null,
+         "noNumber": null,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        }
+       ]
+      },
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/find",
+       "params": {
+        "id": "30470000256",
+        "type": "callejero"
+       },
+       "at": "2026-12-09T18:04:57+00:00",
+       "status": 200,
+       "body": {
+        "id": "30470000256",
+        "province": "Alacant/Alicante",
+        "provinceCode": "03",
+        "comunidadAutonoma": "Comunitat Valenciana",
+        "comunidadAutonomaCode": "10",
+        "muni": "Calp",
+        "muniCode": "03047",
+        "type": "callejero",
+        "address": "NIÑA, LA",
+        "postalCode": "03710",
+        "poblacion": "Calp,San Gabriel",
+        "geom": "MULTILINESTRING((0.052324793000025 38.643061136,0.051882312000032 38.6426473720001,0.051704882000024 38.6424780400001,0.051570857000058 38.642267664,0.051529272000039 38.642148567),(0.05169173400003 38.642100633,0.05180038900005 38.6423195090001,0.051880356000026 38.642433548,0.051941374000023 38.6425043880001,0.052294743000061 38.6428322780001,0.052421524000067 38.6429504110001),(0.052409442000055 38.643114962,0.05236162500006 38.6430980120001,0.052352985000027 38.6430893190001,0.052324793000025 38.643061136),(0.052324793000025 38.643061136,0.052323085000069 38.643012802,0.052358983000033 38.6429681700001,0.052421524000067 38.6429504110001),(0.052987441000028 38.64376041,0.052848514000061 38.6436268310001,0.052732456000058 38.643501573,0.052600989000041 38.6433569880001,0.052409442000055 38.643114962),(0.052531103000035 38.6430313330001,0.052513763000036 38.6430774620001,0.05246274600006 38.6431096060001,0.052409442000055 38.643114962),(0.052421524000067 38.6429504110001,0.05247403900006 38.642958949,0.05251245900007 38.6429872250001,0.052531103000035 38.6430313330001),(0.052531103000035 38.6430313330001,0.052591544000052 38.643112909,0.052785957000026 38.64333585,0.052917803000071 38.643473128,0.053138396000065 38.643706557),(0.05307380000005 38.6438625700001,0.053025982000065 38.64384562,0.052989149000041 38.6438087440001,0.052987441000028 38.64376041),(0.052987441000028 38.64376041,0.053023343000064 38.6437158690001,0.053085770000052 38.643698112,0.053138396000065 38.643706557),(0.053443840000057 38.6444041680001,0.05307380000005 38.6438625700001),(0.05319546100003 38.6437789400001,0.05317812100003 38.6438250690001,0.053127104000055 38.643857213,0.05307380000005 38.6438625700001),(0.053138396000065 38.643706557,0.053176816000075 38.6437348330001,0.05319546100003 38.6437789400001),(0.05319546100003 38.6437789400001,0.053562270000043 38.644336389))",
+        "tip_via": "CALLE",
+        "lat": 38.64325523034009,
+        "lng": 0.05258451200660478,
+        "portalNumber": null,
+        "noNumber": null,
+        "stateMsg": "",
+        "extension": null,
+        "state": 0,
+        "refCatastral": null,
+        "countryCode": "011"
+       }
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "hors_jeu"
+     },
+     "verdict": "erreur",
+     "raw": []
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "rental_web",
+   "address": "Calle La Niña, 7, Local 36, 03710 Calpe (Alicante)",
+   "source": "ligne 11",
+   "ref": [
+    38.6666181,
+    0.079446
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Calle La Niña",
+    "number": 7,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "03710",
+    "city": "Calpe"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Calle La Niña, 7, Local 36, 03710 Calpe (Alicante)",
+      "error": "Adresse introuvable (toutes stratégies) : 'Calle La Niña, 7, Local 36, 03710 Calpe (Alicante)'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 38.64191732507615,
+      "lon": 0.05260309020211674,
+      "precision": "rue",
+      "label": "CALLE NIÑA LA 6, San Gabriel (Calp)",
+      "muni": "Calp",
+      "status": "ok",
+      "dist_ref_m": 3602
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Calle La Niña 7, Calpe",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:04:58+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "10.03.G03_030470145087",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Calp",
+         "muniCode": "03047",
+         "type": "portal",
+         "address": "CALLE NIÑA LA 6, San Gabriel (Calp)",
+         "postalCode": "03710",
+         "poblacion": "San Gabriel",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 38.64191732507615,
+         "lng": 0.05260309020211674,
+         "portalNumber": 6,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "5817704BC6851N",
+         "countryCode": "011"
+        },
+        {
+         "id": "10.03.G03_030470350097",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Calp",
+         "muniCode": "03047",
+         "type": "portal",
+         "address": "CALLE NIÑA LA 8, San Gabriel (Calp)",
+         "postalCode": "03710",
+         "poblacion": "San Gabriel",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 38.642607764527625,
+         "lng": 0.05214101761602903,
+         "portalNumber": 8,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "5817707BC6851N",
+         "countryCode": "011"
+        },
+        {
+         "id": "10.03.G03_030470215496",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Calp",
+         "muniCode": "03047",
+         "type": "portal",
+         "address": "CALLE NIÑA LA 5, Calp",
+         "postalCode": "03710",
+         "poblacion": "Calp",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 38.642959317595626,
+         "lng": 0.052159342398944826,
+         "portalNumber": 5,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "5718502YH6851N",
+         "countryCode": "011"
+        },
+        {
+         "id": "01.04.MUN_040830138866",
+         "province": "Almería",
+         "provinceCode": "04",
+         "comunidadAutonoma": "Andalucía",
+         "comunidadAutonomaCode": "01",
+         "muni": "Serón",
+         "muniCode": "04083",
+         "type": "portal",
+         "address": "CALLE MINA TELEGRAMA 5 7, La Zalea (Serón)",
+         "postalCode": "04899",
+         "poblacion": "La Zalea",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 37.35757729499502,
+         "lng": -2.509314328999974,
+         "portalNumber": 5,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": "7",
+         "state": 0,
+         "refCatastral": "3548607WG4334N",
+         "countryCode": "011"
+        },
+        {
+         "id": "10.03.G03_030470515555",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Calp",
+         "muniCode": "03047",
+         "type": "portal",
+         "address": "CALLE NIÑA LA 4, San Gabriel (Calp)",
+         "postalCode": "03710",
+         "poblacion": "San Gabriel",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 38.6419048365535,
+         "lng": 0.05230791718977479,
+         "portalNumber": 4,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": "5817706BC6851N",
+         "countryCode": "011"
+        }
+       ]
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "hors_jeu"
+     },
+     "verdict": "erreur",
+     "raw": []
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "rental_web",
+   "address": "Ctra. Nacional N-332, km 169, 03710 Calpe (Alicante)",
+   "source": "ligne 12",
+   "ref": [
+    38.6666181,
+    0.079446
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Ctra. Nacional N-332",
+    "number": null,
+    "number_first": false,
+    "road": "N-332",
+    "km": 169,
+    "postcode": "03710",
+    "city": "Calpe"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Ctra. Nacional N-332, km 169, 03710 Calpe (Alicante)",
+      "error": "Adresse introuvable (toutes stratégies) : 'Ctra. Nacional N-332, km 169, 03710 Calpe (Alicante)'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 38.653156273000036,
+      "lon": 0.037528475000045,
+      "precision": "numero",
+      "label": "N-332 km 169, San Bernardo (Calp)",
+      "muni": "Calp",
+      "status": "ok",
+      "dist_ref_m": 3935
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "N-332 169",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:04:59+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "30470009630",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Calp",
+         "muniCode": "03047",
+         "type": "portal",
+         "address": "N-332 km 169, San Bernardo (Calp)",
+         "postalCode": "03710",
+         "poblacion": "San Bernardo",
+         "geom": null,
+         "tip_via": null,
+         "lat": 38.653156273000036,
+         "lng": 0.037528475000045,
+         "portalNumber": 169,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        },
+        {
+         "id": "30470008630",
+         "province": "Alacant/Alicante",
+         "provinceCode": "03",
+         "comunidadAutonoma": "Comunitat Valenciana",
+         "comunidadAutonomaCode": "10",
+         "muni": "Calp",
+         "muniCode": "03047",
+         "type": "portal",
+         "address": "N-332 km 169, San Bernardo (Calp)",
+         "postalCode": "03710",
+         "poblacion": "San Bernardo",
+         "geom": null,
+         "tip_via": null,
+         "lat": 38.653158147000056,
+         "lng": 0.037595279000072,
+         "portalNumber": 169,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        },
+        {
+         "id": "441220038970",
+         "province": "Teruel",
+         "provinceCode": "44",
+         "comunidadAutonoma": "Aragón",
+         "comunidadAutonomaCode": "02",
+         "muni": "Híjar",
+         "muniCode": "44122",
+         "type": "portal",
+         "address": "N-232 km 169 (Híjar)",
+         "postalCode": "44530",
+         "poblacion": null,
+         "geom": null,
+         "tip_via": null,
+         "lat": 41.20409445459546,
+         "lng": -0.464544407998005,
+         "portalNumber": 169,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        },
+        {
+         "id": "230920235435",
+         "province": "Jaén",
+         "provinceCode": "23",
+         "comunidadAutonoma": "Andalucía",
+         "comunidadAutonomaCode": "01",
+         "muni": "Úbeda",
+         "muniCode": "23092",
+         "type": "portal",
+         "address": "N-322 km 169 (Úbeda)",
+         "postalCode": "23313",
+         "poblacion": null,
+         "geom": null,
+         "tip_via": null,
+         "lat": 38.08932285000003,
+         "lng": -3.160829149999927,
+         "portalNumber": 169,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        },
+        {
+         "id": "189100303830",
+         "province": "Granada",
+         "provinceCode": "18",
+         "comunidadAutonoma": "Andalucía",
+         "comunidadAutonomaCode": "01",
+         "muni": "El Pinar",
+         "muniCode": "18910",
+         "type": "portal",
+         "address": "N-323 km 169 (El Pinar)",
+         "postalCode": "18660",
+         "poblacion": null,
+         "geom": null,
+         "tip_via": null,
+         "lat": 36.89552621556243,
+         "lng": -3.509194085938248,
+         "portalNumber": 169,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        }
+       ]
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "hors_jeu"
+     },
+     "verdict": "erreur",
+     "raw": []
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "markets",
+   "address": "Calle Alacant, 03725 Teulada-Moraira",
+   "source": "ligne 13",
+   "ref": [
+    38.6666181,
+    0.079446
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Calle Alacant",
+    "number": null,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "03725",
+    "city": "Teulada-Moraira"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Calle Alacant, 03725, Teulada-Moraira",
+      "error": "Adresse introuvable (toutes stratégies) : 'Calle Alacant, 03725, Teulada-Moraira'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "ok"
+     },
+     "verdict": "perdu",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Calle Alacant, Teulada-Moraira",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:05:00+00:00",
+       "status": 200,
+       "body": []
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "hors_jeu"
+     },
+     "verdict": "erreur",
+     "raw": []
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "rental_web",
+   "address": "Carretera A-2233, km 10,3, 11159 Zahora, Barbate (Cádiz)",
+   "source": "ligne 14",
+   "ref": [
+    36.2031094,
+    -6.0398197
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Carretera A-2233",
+    "number": null,
+    "number_first": false,
+    "road": "A-2233",
+    "km": 10,
+    "postcode": "11159",
+    "city": "Zahora"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Carretera A-2233, km 10,3, 11159 Zahora, Barbate (Cádiz)",
+      "error": "Adresse introuvable (toutes stratégies) : 'Carretera A-2233, km 10,3, 11159 Zahora, Barbate (Cádiz)'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 36.20428312352609,
+      "lon": -6.03425407888681,
+      "precision": "numero",
+      "label": "A-2233 km 10 (Barbate)",
+      "muni": "Barbate",
+      "status": "ok",
+      "dist_ref_m": 516
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "A-2233 10",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:05:01+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "110070242371",
+         "province": "Cádiz",
+         "provinceCode": "11",
+         "comunidadAutonoma": "Andalucía",
+         "comunidadAutonomaCode": "01",
+         "muni": "Barbate",
+         "muniCode": "11007",
+         "type": "portal",
+         "address": "A-2233 km 10 (Barbate)",
+         "postalCode": "11159",
+         "poblacion": null,
+         "geom": null,
+         "tip_via": null,
+         "lat": 36.20428312352609,
+         "lng": -6.03425407888681,
+         "portalNumber": 10,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        },
+        {
+         "id": "330350086280",
+         "province": "Asturias",
+         "provinceCode": "33",
+         "comunidadAutonoma": "Principado de Asturias",
+         "comunidadAutonomaCode": "03",
+         "muni": "Llanera",
+         "muniCode": "33035",
+         "type": "portal",
+         "address": "AS-233 km 10 (Llanera)",
+         "postalCode": "33427",
+         "poblacion": null,
+         "geom": null,
+         "tip_via": null,
+         "lat": 43.463872921699526,
+         "lng": -5.932917480917237,
+         "portalNumber": 10,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        },
+        {
+         "id": "440250003797",
+         "province": "Teruel",
+         "provinceCode": "44",
+         "comunidadAutonoma": "Aragón",
+         "comunidadAutonomaCode": "02",
+         "muni": "Andorra",
+         "muniCode": "44025",
+         "type": "portal",
+         "address": "A-223 km 10 (Andorra)",
+         "postalCode": "44500",
+         "poblacion": null,
+         "geom": null,
+         "tip_via": null,
+         "lat": 40.97057362687144,
+         "lng": -0.429888717290396,
+         "portalNumber": 10,
+         "noNumber": false,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        }
+       ]
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "hors_jeu"
+     },
+     "verdict": "erreur",
+     "raw": []
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "markets",
+   "address": "Avenida Nuestra Señora del Carmen, 11160 Barbate",
+   "source": "ligne 15",
+   "ref": [
+    36.2031094,
+    -6.0398197
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Avenida Nuestra Señora del Carmen",
+    "number": null,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "11160",
+    "city": "Barbate"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Avenida Nuestra Señora del Carmen, 11160, Barbate",
+      "error": "Adresse introuvable (toutes stratégies) : 'Avenida Nuestra Señora del Carmen, 11160, Barbate'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 36.1884625050001,
+      "lon": -5.92651038599996,
+      "precision": "rue",
+      "label": "AVENIDA NUESTRA SEÑORA DEL CARMEN, Barbate",
+      "muni": "Barbate",
+      "status": "ok",
+      "dist_ref_m": 10297
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Avenida Nuestra Señora del Carmen, Barbate",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:05:02+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "110070000133",
+         "province": "Cádiz",
+         "provinceCode": "11",
+         "comunidadAutonoma": "Andalucía",
+         "comunidadAutonomaCode": "01",
+         "muni": "Barbate",
+         "muniCode": "11007",
+         "type": "callejero",
+         "address": "AVENIDA NUESTRA SEÑORA DEL CARMEN, Barbate",
+         "postalCode": "11160",
+         "poblacion": "Barbate",
+         "geom": null,
+         "tip_via": "AVENIDA",
+         "lat": 0.0,
+         "lng": 0.0,
+         "portalNumber": null,
+         "noNumber": null,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        },
+        {
+         "id": "110070000134",
+         "province": "Cádiz",
+         "provinceCode": "11",
+         "comunidadAutonoma": "Andalucía",
+         "comunidadAutonomaCode": "01",
+         "muni": "Barbate",
+         "muniCode": "11007",
+         "type": "callejero",
+         "address": "CALLE NUESTRA SEÑORA DEL CARMEN, Barbate",
+         "postalCode": "11160",
+         "poblacion": "Barbate",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 0.0,
+         "lng": 0.0,
+         "portalNumber": null,
+         "noNumber": null,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        },
+        {
+         "id": "312080005947",
+         "province": "Navarra",
+         "provinceCode": "31",
+         "comunidadAutonoma": "Comunidad Foral de Navarra",
+         "comunidadAutonomaCode": "15",
+         "muni": "Ribaforada",
+         "muniCode": "31208",
+         "type": "callejero",
+         "address": "CALLE TRVA. AVDA NUESTRA SEÑORA DEL CARMEN, Ribaforada",
+         "postalCode": "31550",
+         "poblacion": "Ribaforada",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 0.0,
+         "lng": 0.0,
+         "portalNumber": null,
+         "noNumber": null,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        },
+        {
+         "id": "312080005900",
+         "province": "Navarra",
+         "provinceCode": "31",
+         "comunidadAutonoma": "Comunidad Foral de Navarra",
+         "comunidadAutonomaCode": "15",
+         "muni": "Ribaforada",
+         "muniCode": "31208",
+         "type": "callejero",
+         "address": "CALLE AVDA. NTRA. SRA. DEL CARMEN, Ribaforada",
+         "postalCode": "31550",
+         "poblacion": "Ribaforada",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 0.0,
+         "lng": 0.0,
+         "portalNumber": null,
+         "noNumber": null,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        }
+       ]
+      },
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/find",
+       "params": {
+        "id": "110070000133",
+        "type": "callejero"
+       },
+       "at": "2026-12-09T18:05:03+00:00",
+       "status": 200,
+       "body": {
+        "id": "110070000133",
+        "province": "Cádiz",
+        "provinceCode": "11",
+        "comunidadAutonoma": "Andalucía",
+        "comunidadAutonomaCode": "01",
+        "muni": "Barbate",
+        "muniCode": "11007",
+        "type": "callejero",
+        "address": "NUESTRA SEÑORA DEL CARMEN",
+        "postalCode": "11160",
+        "poblacion": "Barbate",
+        "geom": "MULTILINESTRING((-5.92640877999997 36.18920052,-5.92629713999997 36.1893327500001,-5.92629048999993 36.1893469600001,-5.92628731999997 36.18936232,-5.92628775999998 36.1893782500001,-5.92629178999994 36.18939414,-5.92629924999994 36.1894093700001,-5.92630986999995 36.18942336,-5.92632321999997 36.1894355700001,-5.92633879999994 36.1894455300001,-5.92635600999995 36.18945287,-5.92637422999996 36.1894573000001,-5.92639266999993 36.18945863,-5.92641067999995 36.18945682,-5.92642754999997 36.18945195,-5.92644262999994 36.18944421,-5.92645535999998 36.18943388,-5.92646523999997 36.1894213800001,-5.92648323199995 36.189393404,-5.92649845999995 36.1893353450001,-5.92650321899993 36.18926872,-5.92649940999996 36.1892242000001),(-5.92649940999996 36.1892242000001,-5.92652948199998 36.189167587,-5.92651298499993 36.1885584880001,-5.92651038599996 36.1884625050001,-5.92649466999995 36.188111786,-5.92648247699998 36.187839683,-5.92647790399997 36.1876972330001,-5.92646665999996 36.18734692,-5.92645309799997 36.1869245460001,-5.92644530799993 36.186710455),(-5.92649940999996 36.1892242000001,-5.92649473899996 36.1892147040001,-5.92648481699996 36.1892074880001,-5.92648323199995 36.1892068540001,-5.92645658199996 36.1891992400001,-5.92642802799998 36.1891982880001,-5.92640877999997 36.18920052),(-5.92640877999997 36.18920052,-5.92611312859071 36.1892180032357),(-5.92633468999998 36.18670167,-5.92636003999996 36.1873486800001,-5.92637359699995 36.1876946880001,-5.92637399999995 36.1877050000001,-5.92638599999998 36.188118,-5.92638899999997 36.1882840000001,-5.92640899999998 36.188563,-5.92641299999997 36.1888450000001,-5.92642517299993 36.189136422,-5.92640877999997 36.18920052))",
+        "tip_via": "AVENIDA",
+        "lat": 36.188192302738706,
+        "lng": -5.926423235739282,
+        "portalNumber": null,
+        "noNumber": null,
+        "stateMsg": "",
+        "extension": null,
+        "state": 0,
+        "refCatastral": null,
+        "countryCode": "011"
+       }
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "hors_jeu"
+     },
+     "verdict": "erreur",
+     "raw": []
+    }
+   }
+  },
+  {
+   "country": "ES",
+   "pass": "markets",
+   "address": "Calle El Chorrillo, 11150 Vejer de la Frontera",
+   "source": "ligne 16",
+   "ref": [
+    36.2031094,
+    -6.0398197
+   ],
+   "ref_note": "point fourni",
+   "parts": {
+    "street": "Calle El Chorrillo",
+    "number": null,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "11150",
+    "city": "Vejer de la Frontera"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "adresse non géocodable",
+    "trace": [
+     {
+      "query": "Calle El Chorrillo, 11150, Vejer de la Frontera",
+      "error": "Adresse introuvable (toutes stratégies) : 'Calle El Chorrillo, 11150, Vejer de la Frontera'"
+     }
+    ]
+   },
+   "services": {
+    "cartociudad": {
+     "candidate": {
+      "found": true,
+      "lat": 36.2502649999371,
+      "lon": -5.96875600057572,
+      "precision": "rue",
+      "label": "CALLE CHORRILLO (EL), Vejer de la Frontera",
+      "muni": "Vejer de la Frontera",
+      "status": "ok",
+      "dist_ref_m": 8254
+     },
+     "verdict": "gain",
+     "raw": [
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/candidates",
+       "params": {
+        "q": "Calle El Chorrillo, Vejer de la Frontera",
+        "limit": 5
+       },
+       "at": "2026-12-09T18:05:04+00:00",
+       "status": 200,
+       "body": [
+        {
+         "id": "110390000160",
+         "province": "Cádiz",
+         "provinceCode": "11",
+         "comunidadAutonoma": "Andalucía",
+         "comunidadAutonomaCode": "01",
+         "muni": "Vejer de la Frontera",
+         "muniCode": "11039",
+         "type": "callejero",
+         "address": "CALLE CHORRILLO (EL), Vejer de la Frontera",
+         "postalCode": "11150",
+         "poblacion": "Vejer de la Frontera",
+         "geom": null,
+         "tip_via": "CALLE",
+         "lat": 0.0,
+         "lng": 0.0,
+         "portalNumber": null,
+         "noNumber": null,
+         "stateMsg": "",
+         "extension": null,
+         "state": 0,
+         "refCatastral": null,
+         "countryCode": "011"
+        }
+       ]
+      },
+      {
+       "url": "https://www.cartociudad.es/geocoder/api/geocoder/find",
+       "params": {
+        "id": "110390000160",
+        "type": "callejero"
+       },
+       "at": "2026-12-09T18:05:05+00:00",
+       "status": 200,
+       "body": {
+        "id": "110390000160",
+        "province": "Cádiz",
+        "provinceCode": "11",
+        "comunidadAutonoma": "Andalucía",
+        "comunidadAutonomaCode": "01",
+        "muni": "Vejer de la Frontera",
+        "muniCode": "11039",
+        "type": "callejero",
+        "address": "CHORRILLO (EL)",
+        "postalCode": "11150",
+        "poblacion": "Vejer de la Frontera",
+        "geom": "MULTILINESTRING((-5.9687300002761 36.2500049996383,-5.96877237383844 36.2499999998073,-5.96906900062069 36.2499649995922,-5.96957000034228 36.2499590002146),(-5.96875600099997 36.2502650000001,-5.96875600057623 36.250264999983),(-5.96875600057623 36.250264999983,-5.96875799976864 36.2504460001901,-5.96870900020692 36.2505479994979,-5.96866099979199 36.2506059994747,-5.96853000004612 36.2507350000276,-5.96835400002373 36.2509039997274),(-5.9687300002761 36.2500049996383,-5.96875600057572 36.2502649999371,-5.96875600057623 36.250264999983),(-5.96875600057623 36.250264999983,-5.96776399999993 36.2502250000001,-5.96800999999994 36.2503560000001,-5.96852999999993 36.2507350000001),(-5.96717300041992 36.2495909994332,-5.96713000023554 36.2499370001006,-5.96779700041758 36.2499909998925,-5.96790099810603 36.2499999998077,-5.96810900041655 36.2500180002381,-5.96846599979275 36.2500209994769,-5.9687300002761 36.2500049996383))",
+        "tip_via": "CALLE",
+        "lat": 36.25018705479209,
+        "lng": -5.968284795757948,
+        "portalNumber": null,
+        "noNumber": null,
+        "stateMsg": "",
+        "extension": null,
+        "state": 0,
+        "refCatastral": null,
+        "countryCode": "011"
+       }
+      }
+     ]
+    },
+    "photon": {
+     "candidate": {
+      "found": false,
+      "lat": null,
+      "lon": null,
+      "precision": null,
+      "label": null,
+      "muni": null,
+      "status": "hors_jeu"
+     },
+     "verdict": "erreur",
+     "raw": []
+    }
+   }
+  },
+  {
+   "country": "CH",
+   "pass": "estancos",
+   "address": "Route de la Télécabine 12, 1997 Haute-Nendaz",
+   "source": "ligne 1",
+   "ref": [
+    46.1867083,
+    7.3051008
+   ],
+   "ref_note": "centre de la commune (Nominatim)",
+   "parts": {
+    "street": "Route de la Télécabine",
+    "number": 12,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "1997",
+    "city": "Haute-Nendaz"
+   },
+   "current": {
+    "placed": true,
+    "lat": 46.1816714,
+    "lon": 7.294593,
+    "precision": "rooftop",
+    "motif": null,
+    "trace": [
+     {
+      "query": "Route de la Télécabine 12, 1997, Haute-Nendaz",
+      "accuracy": "rooftop",
+      "lat": 46.1816714,
+      "lon": 7.294593,
+      "locality": "Haute Nendaz"
+     }
+    ]
+   },
+   "services": {
+    "geoadmin": {
+     "candidate": {
+      "found": true,
+      "lat": 46.18159866333008,
+      "lon": 7.294345855712891,
+      "precision": "numero",
+      "label": "Route de la Télécabine 12 1997 Haute-Nendaz",
+      "muni": null,
+      "status": "ok",
+      "dist_ref_m": 1004,
+      "gap_m": 21
+     },
+     "verdict": "accord",
+     "raw": [
+      {
+       "url": "https://api3.geo.admin.ch/rest/services/ech/SearchServer",
+       "params": {
+        "type": "locations",
+        "origins": "address",
+        "searchText": "Route de la Télécabine 12 1997 Haute-Nendaz",
+        "sr": 4326,
+        "limit": 3
+       },
+       "at": "2026-12-09T18:05:14+00:00",
+       "status": 200,
+       "body": {
+        "results": [
+         {
+          "attrs": {
+           "detail": "route de la telecabine 12 1997 haute-nendaz 6024 nendaz ch vs",
+           "featureId": "898217_2",
+           "geom_quadindex": "023031030222211321120",
+           "geom_st_box2d": "BOX(7.294354 46.181596,7.294354 46.181596)",
+           "label": "Route de la Télécabine 12 <b>1997 Haute-Nendaz</b>",
+           "lat": 46.18159866333008,
+           "links": [
+            {
+             "href": "/rest/services/ech/MapServer/ch.swisstopo.amtliches-gebaeudeadressverzeichnis/101801253",
+             "rel": "related",
+             "title": "ch.swisstopo.amtliches-gebaeudeadressverzeichnis"
+            },
+            {
+             "href": "/rest/services/ech/MapServer/ch.bfs.gebaeude_wohnungs_register/898217_2",
+             "rel": "related",
+             "title": "ch.bfs.gebaeude_wohnungs_register"
+            }
+           ],
+           "lon": 7.294345855712891,
+           "num": 12,
+           "objectclass": "",
+           "origin": "address",
+           "rank": 7,
+           "x": 7.294345855712891,
+           "y": 46.18159866333008,
+           "zoomlevel": 10
+          },
+          "id": 543207,
+          "weight": 100
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "country": "CH",
+   "pass": "tobacco_shops",
+   "address": "Rue du Bourg 5, 1950 Sion",
+   "source": "ligne 2",
+   "ref": [
+    46.2311749,
+    7.3588795
+   ],
+   "ref_note": "centre de la commune (Nominatim)",
+   "parts": {
+    "street": "Rue du Bourg",
+    "number": 5,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "1950",
+    "city": "Sion"
+   },
+   "current": {
+    "placed": false,
+    "lat": null,
+    "lon": null,
+    "precision": null,
+    "motif": "aucune position acceptable",
+    "trace": [
+     {
+      "query": "Rue du Bourg 5, 1950, Sion",
+      "error": "Adresse introuvable (toutes stratégies) : 'Rue du Bourg 5, 1950, Sion'"
+     }
+    ]
+   },
+   "services": {
+    "geoadmin": {
+     "candidate": {
+      "found": true,
+      "lat": 46.23244094848633,
+      "lon": 7.371278762817383,
+      "precision": "approx",
+      "label": "Rue du Parc 1 1950 Sion",
+      "muni": null,
+      "status": "ok",
+      "dist_ref_m": 964
+     },
+     "verdict": "perdu",
+     "raw": [
+      {
+       "url": "https://api3.geo.admin.ch/rest/services/ech/SearchServer",
+       "params": {
+        "type": "locations",
+        "origins": "address",
+        "searchText": "Rue du Bourg 5 1950 Sion",
+        "sr": 4326,
+        "limit": 3
+       },
+       "at": "2026-12-09T18:05:17+00:00",
+       "status": 200,
+       "body": {
+        "fuzzy": "true",
+        "results": [
+         {
+          "attrs": {
+           "detail": "rue du parc 1 1950 sion 6266 sion ch vs",
+           "featureId": "3113386_0",
+           "geom_quadindex": "023013323223310103000",
+           "geom_st_box2d": "BOX(7.371285 46.232441,7.371285 46.232441)",
+           "label": "Rue du Parc 1 <b>1950 Sion</b>",
+           "lat": 46.23244094848633,
+           "links": [
+            {
+             "href": "/rest/services/ech/MapServer/ch.swisstopo.amtliches-gebaeudeadressverzeichnis/101145675",
+             "rel": "related",
+             "title": "ch.swisstopo.amtliches-gebaeudeadressverzeichnis"
+            },
+            {
+             "href": "/rest/services/ech/MapServer/ch.bfs.gebaeude_wohnungs_register/3113386_0",
+             "rel": "related",
+             "title": "ch.bfs.gebaeude_wohnungs_register"
+            }
+           ],
+           "lon": 7.371278762817383,
+           "num": 1,
+           "objectclass": "",
+           "origin": "address",
+           "rank": 7,
+           "x": 7.371278762817383,
+           "y": 46.23244094848633,
+           "zoomlevel": 10
+          },
+          "id": 239454,
+          "weight": 1552
+         },
+         {
+          "attrs": {
+           "detail": "rue du parc 2 1950 sion 6266 sion ch vs",
+           "featureId": "190954509_0",
+           "geom_quadindex": "023013323223312231302",
+           "geom_st_box2d": "BOX(7.371218 46.231993,7.371218 46.231993)",
+           "label": "Rue du Parc 2 <b>1950 Sion</b>",
+           "lat": 46.231990814208984,
+           "links": [
+            {
+             "href": "/rest/services/ech/MapServer/ch.swisstopo.amtliches-gebaeudeadressverzeichnis/101849781",
+             "rel": "related",
+             "title": "ch.swisstopo.amtliches-gebaeudeadressverzeichnis"
+            },
+            {
+             "href": "/rest/services/ech/MapServer/ch.bfs.gebaeude_wohnungs_register/190954509_0",
+             "rel": "related",
+             "title": "ch.bfs.gebaeude_wohnungs_register"
+            }
+           ],
+           "lon": 7.371211528778076,
+           "num": 2,
+           "objectclass": "",
+           "origin": "address",
+           "rank": 7,
+           "x": 7.371211528778076,
+           "y": 46.231990814208984,
+           "zoomlevel": 10
+          },
+          "id": 470177,
+          "weight": 1552
+         },
+         {
+          "attrs": {
+           "detail": "rue du parc 3 1950 sion 6266 sion ch vs",
+           "featureId": "953829_0",
+           "geom_quadindex": "023013323223311300021",
+           "geom_st_box2d": "BOX(7.371629 46.232333,7.371629 46.232333)",
+           "label": "Rue du Parc 3 <b>1950 Sion</b>",
+           "lat": 46.23233413696289,
+           "links": [
+            {
+             "href": "/rest/services/ech/MapServer/ch.swisstopo.amtliches-gebaeudeadressverzeichnis/100634126",
+             "rel": "related",
+             "title": "ch.swisstopo.amtliches-gebaeudeadressverzeichnis"
+            },
+            {
+             "href": "/rest/services/ech/MapServer/ch.bfs.gebaeude_wohnungs_register/953829_0",
+             "rel": "related",
+             "title": "ch.bfs.gebaeude_wohnungs_register"
+            }
+           ],
+           "lon": 7.371622562408447,
+           "num": 3,
+           "objectclass": "",
+           "origin": "address",
+           "rank": 7,
+           "x": 7.371622562408447,
+           "y": 46.23233413696289,
+           "zoomlevel": 10
+          },
+          "id": 716318,
+          "weight": 1552
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "country": "CH",
+   "pass": "tobacco_shops",
+   "address": "Rue de Lausanne 1, 1950 Sion",
+   "source": "ligne 3",
+   "ref": [
+    46.2311749,
+    7.3588795
+   ],
+   "ref_note": "centre de la commune (Nominatim)",
+   "parts": {
+    "street": "Rue de Lausanne",
+    "number": 1,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "1950",
+    "city": "Sion"
+   },
+   "current": {
+    "placed": true,
+    "lat": 46.2329874,
+    "lon": 7.3606137,
+    "precision": "rooftop",
+    "motif": null,
+    "trace": [
+     {
+      "query": "Rue de Lausanne 1, 1950, Sion",
+      "accuracy": "rooftop",
+      "lat": 46.2329874,
+      "lon": 7.3606137,
+      "locality": "Sion"
+     }
+    ]
+   },
+   "services": {
+    "geoadmin": {
+     "candidate": {
+      "found": true,
+      "lat": 46.233009338378906,
+      "lon": 7.360605716705322,
+      "precision": "numero",
+      "label": "Rue de Lausanne 1 1950 Sion",
+      "muni": null,
+      "status": "ok",
+      "dist_ref_m": 243,
+      "gap_m": 3
+     },
+     "verdict": "accord",
+     "raw": [
+      {
+       "url": "https://api3.geo.admin.ch/rest/services/ech/SearchServer",
+       "params": {
+        "type": "locations",
+        "origins": "address",
+        "searchText": "Rue de Lausanne 1 1950 Sion",
+        "sr": 4326,
+        "limit": 3
+       },
+       "at": "2026-12-09T18:05:20+00:00",
+       "status": 200,
+       "body": {
+        "results": [
+         {
+          "attrs": {
+           "detail": "rue de lausanne 1 1950 sion 6266 sion ch vs",
+           "featureId": "9025793_0",
+           "geom_quadindex": "023013322332012322201",
+           "geom_st_box2d": "BOX(7.360613 46.233009,7.360613 46.233009)",
+           "label": "Rue de Lausanne 1 <b>1950 Sion</b>",
+           "lat": 46.233009338378906,
+           "links": [
+            {
+             "href": "/rest/services/ech/MapServer/ch.swisstopo.amtliches-gebaeudeadressverzeichnis/101246131",
+             "rel": "related",
+             "title": "ch.swisstopo.amtliches-gebaeudeadressverzeichnis"
+            },
+            {
+             "href": "/rest/services/ech/MapServer/ch.bfs.gebaeude_wohnungs_register/9025793_0",
+             "rel": "related",
+             "title": "ch.bfs.gebaeude_wohnungs_register"
+            }
+           ],
+           "lon": 7.360605716705322,
+           "num": 1,
+           "objectclass": "",
+           "origin": "address",
+           "rank": 7,
+           "x": 7.360605716705322,
+           "y": 46.233009338378906,
+           "zoomlevel": 10
+          },
+          "id": 708986,
+          "weight": 100
+         },
+         {
+          "attrs": {
+           "detail": "rue de lausanne 10 1950 sion 6266 sion ch vs",
+           "featureId": "955086_0",
+           "geom_quadindex": "023013322323131222223",
+           "geom_st_box2d": "BOX(7.359283 46.232733,7.359283 46.232733)",
+           "label": "Rue de Lausanne 10 <b>1950 Sion</b>",
+           "lat": 46.23273468017578,
+           "links": [
+            {
+             "href": "/rest/services/ech/MapServer/ch.swisstopo.amtliches-gebaeudeadressverzeichnis/100633741",
+             "rel": "related",
+             "title": "ch.swisstopo.amtliches-gebaeudeadressverzeichnis"
+            },
+            {
+             "href": "/rest/services/ech/MapServer/ch.bfs.gebaeude_wohnungs_register/955086_0",
+             "rel": "related",
+             "title": "ch.bfs.gebaeude_wohnungs_register"
+            }
+           ],
+           "lon": 7.359276294708252,
+           "num": 10,
+           "objectclass": "",
+           "origin": "address",
+           "rank": 7,
+           "x": 7.359276294708252,
+           "y": 46.23273468017578,
+           "zoomlevel": 10
+          },
+          "id": 490580,
+          "weight": 4
+         },
+         {
+          "attrs": {
+           "detail": "rue de lausanne 11 1950 sion 6266 sion ch vs",
+           "featureId": "954862_1",
+           "geom_quadindex": "023013322323133131110",
+           "geom_st_box2d": "BOX(7.359644 46.232663,7.359644 46.232663)",
+           "label": "Rue de Lausanne 11 <b>1950 Sion</b>",
+           "lat": 46.232662200927734,
+           "links": [
+            {
+             "href": "/rest/services/ech/MapServer/ch.swisstopo.amtliches-gebaeudeadressverzeichnis/101450625",
+             "rel": "related",
+             "title": "ch.swisstopo.amtliches-gebaeudeadressverzeichnis"
+            },
+            {
+             "href": "/rest/services/ech/MapServer/ch.bfs.gebaeude_wohnungs_register/954862_1",
+             "rel": "related",
+             "title": "ch.bfs.gebaeude_wohnungs_register"
+            }
+           ],
+           "lon": 7.359637260437012,
+           "num": 11,
+           "objectclass": "",
+           "origin": "address",
+           "rank": 7,
+           "x": 7.359637260437012,
+           "y": 46.232662200927734,
+           "zoomlevel": 10
+          },
+          "id": 683396,
+          "weight": 4
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "country": "FR",
+   "pass": "local_commerces",
+   "address": "18Bis rue du huit mai, 33340 Bégadan",
+   "source": "ligne 4",
+   "ref": [
+    45.3563411,
+    -0.8952812
+   ],
+   "ref_note": "centre de la commune (Nominatim)",
+   "parts": {
+    "street": "rue du huit mai",
+    "number": 18,
+    "number_first": true,
+    "road": null,
+    "km": null,
+    "postcode": "33340",
+    "city": "Bégadan"
+   },
+   "current": {
+    "placed": true,
+    "lat": 45.3563411,
+    "lon": -0.8952812,
+    "precision": "centre de commune",
+    "motif": null,
+    "trace": [
+     {
+      "query": "18Bis rue du huit mai, 33340, Bégadan",
+      "error": "Adresse introuvable (toutes stratégies) : '18Bis rue du huit mai, 33340, Bégadan'"
+     },
+     {
+      "query": "rue du huit mai, 33340, Bégadan",
+      "error": "Adresse introuvable (toutes stratégies) : 'rue du huit mai, 33340, Bégadan'"
+     }
+    ]
+   },
+   "services": {
+    "geoplateforme": {
+     "candidate": {
+      "found": true,
+      "lat": 45.358804,
+      "lon": -0.892353,
+      "precision": "numero",
+      "label": "18 Rue du Huit Mai 1945 33340 Bégadan",
+      "muni": "Bégadan",
+      "score": 0.7435890909090909,
+      "status": "ok",
+      "dist_ref_m": 357,
+      "gap_m": 357
+     },
+     "verdict": "accord",
+     "raw": [
+      {
+       "url": "https://data.geopf.fr/geocodage/search",
+       "params": {
+        "q": "18 rue du huit mai, 33340 Bégadan",
+        "limit": 1
+       },
+       "at": "2026-12-09T18:05:23+00:00",
+       "status": 200,
+       "body": {
+        "type": "FeatureCollection",
+        "features": [
+         {
+          "type": "Feature",
+          "geometry": {
+           "type": "Point",
+           "coordinates": [
+            -0.892353,
+            45.358804
+           ]
+          },
+          "properties": {
+           "label": "18 Rue du Huit Mai 1945 33340 Bégadan",
+           "score": 0.7435890909090909,
+           "housenumber": "18",
+           "id": "33038_0020_00018",
+           "banId": "1e068d58-fa79-4391-87bb-fa15e48df7b5",
+           "name": "18 Rue du Huit Mai 1945",
+           "postcode": "33340",
+           "citycode": "33038",
+           "x": 395372.71,
+           "y": 6480777.39,
+           "city": "Bégadan",
+           "context": "33, Gironde, Nouvelle-Aquitaine",
+           "type": "housenumber",
+           "importance": 0.42948,
+           "depcode": "33",
+           "street": "Rue du Huit Mai 1945",
+           "_type": "address"
+          }
+         }
+        ],
+        "query": "18 rue du huit mai, 33340 Bégadan"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "country": "FR",
+   "pass": "local_commerces",
+   "address": "Pharmacie Puyjoursain, 1 route de Saint-Saturnin, 33340 Bégadan",
+   "source": "ligne 5",
+   "ref": [
+    45.3563411,
+    -0.8952812
+   ],
+   "ref_note": "centre de la commune (Nominatim)",
+   "parts": {
+    "street": "route de Saint-Saturnin",
+    "number": 1,
+    "number_first": true,
+    "road": null,
+    "km": null,
+    "postcode": "33340",
+    "city": "Bégadan"
+   },
+   "current": {
+    "placed": true,
+    "lat": 45.3563411,
+    "lon": -0.8952812,
+    "precision": "centre de commune",
+    "motif": null,
+    "trace": [
+     {
+      "query": "Pharmacie Puyjoursain, 33340, Bégadan",
+      "error": "Adresse introuvable (toutes stratégies) : 'Pharmacie Puyjoursain, 33340, Bégadan'"
+     }
+    ]
+   },
+   "services": {
+    "geoplateforme": {
+     "candidate": {
+      "found": true,
+      "lat": 45.356633,
+      "lon": -0.893649,
+      "precision": "numero",
+      "label": "1 Route Saint Saturnin 33340 Bégadan",
+      "muni": "Bégadan",
+      "score": 0.7920976076555023,
+      "status": "ok",
+      "dist_ref_m": 132,
+      "gap_m": 132
+     },
+     "verdict": "accord",
+     "raw": [
+      {
+       "url": "https://data.geopf.fr/geocodage/search",
+       "params": {
+        "q": "1 route de Saint-Saturnin, 33340 Bégadan",
+        "limit": 1
+       },
+       "at": "2026-12-09T18:05:24+00:00",
+       "status": 200,
+       "body": {
+        "type": "FeatureCollection",
+        "features": [
+         {
+          "type": "Feature",
+          "geometry": {
+           "type": "Point",
+           "coordinates": [
+            -0.893649,
+            45.356633
+           ]
+          },
+          "properties": {
+           "label": "1 Route Saint Saturnin 33340 Bégadan",
+           "score": 0.7920976076555023,
+           "housenumber": "1",
+           "id": "33038_0271_00001",
+           "banId": "7a8d0e43-6033-4833-9c04-f18892b2db33",
+           "name": "1 Route Saint Saturnin",
+           "postcode": "33340",
+           "citycode": "33038",
+           "x": 395259.48,
+           "y": 6480541.58,
+           "city": "Bégadan",
+           "context": "33, Gironde, Nouvelle-Aquitaine",
+           "type": "housenumber",
+           "importance": 0.4236,
+           "depcode": "33",
+           "street": "Route Saint Saturnin",
+           "_type": "address"
+          }
+         }
+        ],
+        "query": "1 route de Saint-Saturnin, 33340 Bégadan"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "country": "FR",
+   "pass": "local_commerces",
+   "address": "Le Gurp, route de l'océan, 33590 Grayan-et-l'Hôpital",
+   "source": "ligne 6",
+   "ref": [
+    45.4329646,
+    -1.1073562
+   ],
+   "ref_note": "centre de la commune (Nominatim)",
+   "parts": {
+    "street": "route de l'océan",
+    "number": null,
+    "number_first": false,
+    "road": null,
+    "km": null,
+    "postcode": "33590",
+    "city": "Grayan-et-l'Hôpital"
+   },
+   "current": {
+    "placed": true,
+    "lat": 45.4329646,
+    "lon": -1.1073562,
+    "precision": "centre de commune",
+    "motif": null,
+    "trace": [
+     {
+      "query": "Le Gurp, 33590, Grayan-et-l'Hôpital",
+      "error": "Adresse introuvable (toutes stratégies) : \"Le Gurp, 33590, Grayan-et-l'Hôpital\""
+     }
+    ]
+   },
+   "services": {
+    "geoplateforme": {
+     "candidate": {
+      "found": true,
+      "lat": 45.435979,
+      "lon": -1.11613,
+      "precision": "rue",
+      "label": "Route de l’Océan 33590 Grayan-et-l'Hôpital",
+      "muni": "Grayan-et-l'Hôpital",
+      "score": 0.9532272727272727,
+      "status": "ok",
+      "dist_ref_m": 762,
+      "gap_m": 762
+     },
+     "verdict": "desaccord",
+     "raw": [
+      {
+       "url": "https://data.geopf.fr/geocodage/search",
+       "params": {
+        "q": "route de l'océan, 33590 Grayan-et-l'Hôpital",
+        "limit": 1
+       },
+       "at": "2026-12-09T18:05:26+00:00",
+       "status": 200,
+       "body": {
+        "type": "FeatureCollection",
+        "features": [
+         {
+          "type": "Feature",
+          "geometry": {
+           "type": "Point",
+           "coordinates": [
+            -1.11613,
+            45.435979
+           ]
+          },
+          "properties": {
+           "label": "Route de l’Océan 33590 Grayan-et-l'Hôpital",
+           "score": 0.9532272727272727,
+           "id": "33193_0273",
+           "banId": "9cb2e984-9ff1-4306-a4e7-0b403c28a4f1",
+           "name": "Route de l’Océan",
+           "postcode": "33590",
+           "citycode": "33193",
+           "x": 378321.25,
+           "y": 6490224.53,
+           "city": "Grayan-et-l'Hôpital",
+           "context": "33, Gironde, Nouvelle-Aquitaine",
+           "type": "street",
+           "importance": 0.4855,
+           "depcode": "33",
+           "street": "Route de l’Océan",
+           "_type": "address"
+          }
+         }
+        ],
+        "query": "route de l'océan, 33590 Grayan-et-l'Hôpital"
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

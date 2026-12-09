@@ -1917,6 +1917,29 @@ exposé, peer auth).
   de tabac 30 km). Couvert par `tests/test_local_commerce_v2114.py` (scénario du 17/10
   rejoué par `run_with_retries`, Overpass simulé en 502 puis rétabli) et
   `tests/test_far_web_pois.py`.
+- **Mesurer un autre géocodeur avant de le brancher (V2-115, `ops/geocode_compare.py`)** :
+  lecture seule, aucun changement de comportement. Rejoue le chemin ACTUEL de chaque passe
+  en appelant les fonctions du pipeline telles quelles (`_resolve_market_position`,
+  `_geocode_local_commerce`, `_position_activity` sans moisson ; loueurs :
+  `geocode.geocode(address=…)` comme `_discover_web_rentals`), avec une trace posée le temps
+  du rejeu sur `geocode.geocode` (aucun fichier du pipeline modifié). Candidats :
+  CartoCiudad (ES), GeoAdmin (CH, 3 s), Géoplateforme (FR), Photon (tous). Verdicts purs
+  `classify` : GAIN = perdue, placée à la rue/au numéro à ≤ 15 km du repère ; DÉSACCORD =
+  placées par les deux à > 500 m. **Constats de lecture (relevés 9/12)** : CartoCiudad ne
+  rend RIEN pour une adresse brute (« …, 209 bis, local 2, 08013 Barcelona ») et le portail
+  pour « Carrer de Sardenya 209, Barcelona » → les candidats reçoivent une requête nettoyée
+  (`parse_address`/`query_text`, distincts de `geocode.split_address`, qui perd « 209 bis » et
+  lit « A-2233 » comme un code postal) ; une VOIE CartoCiudad (`callejero`) arrive à
+  `lat = lng = 0`, sa géométrie vient de `find` (id, type) ; un portail voisin (« La Niña 7 »
+  → 6) n'est qu'une « rue ». GeoAdmin répond aussi en recherche FLOUE (`"fuzzy": "true"`,
+  poids > 1000 : « Rue du Bourg 5 » → « Rue du Parc 1 ») : jamais précise. **Le chemin des
+  loueurs web envoie l'adresse BRUTE en recherche libre** (pas de découpage, pas de garde
+  de précision ni de distance) : c'est là que se perdent les 8 loueurs du 9/12. Photon
+  public : injoignable depuis le poste le 9/12, et réservé par komoot à un usage « très
+  occasionnel » — un usage en production supposerait une instance à nous. Fixtures :
+  `tests/fixtures/v2115_geocoders_20261209.json` (réponses BRUTES produites par le script
+  lui-même). Couvert par `tests/test_geocode_compare.py`. Runbook :
+  `docs/deploiement.md` § 1.31.
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue
@@ -3072,7 +3095,13 @@ de promettre quoi que ce soit au client.
   Nominatim ; elle se brancherait comme un tiers supplémentaire de la cascade de
   `enrich/geocode.py`, **avant** Nominatim quand `country_code == 'FR'`, sans rien changer
   au reste (même contrat de retour `lat`/`lon`/`accuracy`). Chercher l'équivalent par pays
-  au fil des marchés ouverts.
+  au fil des marchés ouverts. **Instruite en V2-115 (9/12, mesure seule, rien de branché)** :
+  l'API Adresse est dépréciée, intégrée au géocodage de la **Géoplateforme**
+  (`data.geopf.fr/geocodage/search`, 50 req/s/IP, Licence Ouverte 2.0) ; équivalents
+  lus : **CartoCiudad** (ES, CC BY 4.0 « usage commercial ou non », mention « CC-BY 4.0
+  scne.es »), **GeoAdmin** (CH, gratuit, « © Data: swisstopo », usage interactif). Sur les
+  12 adresses espagnoles perdues le 9/12, CartoCiudad en place 10 (mesure à prendre avec
+  ses limites : `ops/geocode_compare.py`, rapport V2-115).
 
 - **Une activité diffuse n'est pas plaçable, par construction.** Un sentier balisé, une
   route des vins, 16 circuits VTT, un marais Natura 2000 n'ont **pas de point** : ils ont

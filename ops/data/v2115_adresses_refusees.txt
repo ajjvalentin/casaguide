@@ -1,0 +1,16 @@
+# V2-115 — adresses RÉELLES refusées le 9/12 (banc 030d60ee, Espagne), journal du serveur.
+# adresse | passe | point de référence (lat,lon) | commune du guide | pays
+# Points : Nominatim du 9/12 pour « L'Eixample, Barcelona » (centroïde du district),
+# « Ferrando, Benissa », « Zahora, Barbate » — PAS les points de collecte réels des faits.
+Carrer de Sardenya, 209 bis, local 2, 08013 Barcelona | rental_web | 41.3936885,2.1636552 | Barcelona | ES
+Carrer de Nàpols, 231, local 1, 08013 Barcelona | rental_web | 41.3936885,2.1636552 | Barcelona | ES
+Calle Diputació, 316, 08009 Barcelona | rental_web | 41.3936885,2.1636552 | Barcelona | ES
+Plaça del Mercat de Pagès, Barcelona | markets | 41.3936885,2.1636552 | Barcelona | ES
+Calle Benz 3, 03720 Benissa, Alicante | rental_web | 38.6666181,0.0794460 | Benissa | ES
+Calle la Niña, Edificio Arenal, Local 10, 03710 Calp, Alicante | rental_web | 38.6666181,0.0794460 | Benissa | ES
+Calle La Niña, 7, Local 36, 03710 Calpe (Alicante) | rental_web | 38.6666181,0.0794460 | Benissa | ES
+Ctra. Nacional N-332, km 169, 03710 Calpe (Alicante) | rental_web | 38.6666181,0.0794460 | Benissa | ES
+Calle Alacant, 03725 Teulada-Moraira | markets | 38.6666181,0.0794460 | Benissa | ES
+Carretera A-2233, km 10,3, 11159 Zahora, Barbate (Cádiz) | rental_web | 36.2031094,-6.0398197 | Barbate | ES
+Avenida Nuestra Señora del Carmen, 11160 Barbate | markets | 36.2031094,-6.0398197 | Barbate | ES
+Calle El Chorrillo, 11150 Vejer de la Frontera | markets | 36.2031094,-6.0398197 | Barbate | ES

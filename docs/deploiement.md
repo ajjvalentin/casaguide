@@ -1053,6 +1053,49 @@ Décompte `ops/far_web_pois.py` corrigé (toujours lecture seule, sans réseau) 
   boutiques de tabac (`CASAGUIDE_TOBACCO_SHOP_RADIUS_M`) ; chaque ligne affiche
   « (rayon X km) » et le total rappelle les rayons appliqués.
 
+### 1.31 Ce qu'un autre géocodeur sauverait — mesure en lecture seule (V2-115)
+
+Aucune migration, aucun réglage, **aucun changement de comportement** : un script de
+mesure, `ops/geocode_compare.py`. Il rejoue, adresse par adresse, le chemin de placement
+ACTUEL de chaque passe web (fonctions du pipeline appelées telles quelles, rien n'est
+écrit) et interroge les géocodeurs candidats du pays : **CartoCiudad** (ES), **GeoAdmin**
+(CH, 1 requête / 3 s), **Géoplateforme** (FR), **Photon** (tous pays — instance publique
+réservée à un usage « très occasionnel » ; injoignable depuis le poste de dév le 9/12).
+Base ouverte en transaction **lecture seule**, refermée avant tout appel réseau ; aucun
+appel au modèle (coût nul) ; User-Agent du dépôt.
+
+```bash
+PY=/opt/casaguide/.venv/bin/python; P=/opt/casaguide/ops/geocode_compare.py
+sudo -u casaguide $PY $P --country ES --limit 50                # faits en vigueur, ES
+sudo -u casaguide $PY $P --country ES --types rental_web,markets --save /tmp/gc.json
+$PY $P --addresses /opt/casaguide/ops/data/v2115_adresses_refusees.txt   # sans base
+$PY $P --country CH --services geoadmin                         # un service seulement
+```
+
+- **Entrée** : les faits de secteur EN VIGUEUR (`area_facts`, `superseded_at IS NULL`)
+  des passes à adresses — `rental_web`, `markets`, `estancos`, `tobacco_shops`,
+  `local_commerces`, `activities` (`--types`). Le baby-sitting n'est pas rejoué : il ne
+  géocode rien. Repère = point de collecte du fait (`area_facts.geom`), commune =
+  `admin_area`.
+- **`--addresses`** : une adresse par ligne, `adresse | passe | lat,lon | commune | pays`
+  (champs facultatifs). Sans point, le repère est le centre de la commune (Nominatim),
+  signalé sur chaque ligne.
+- **Sortie** : une ligne par adresse (chemin actuel : placée + précision, ou PERDUE + motif ;
+  chaque service : précision, distance au repère, écart avec l'actuel, verdict), puis un
+  total par pays · passe · service : placées par l'actuel, **GAIN** (perdue, placée par le
+  service à la rue ou au numéro à moins de 15 km du repère), **DÉSACCORD** (placée par les
+  deux à plus de 500 m — à lire à l'œil), perdues par les deux, erreurs du service ; et par
+  pays · passe, les adresses placées par **personne**.
+- **`--save`** : réponses BRUTES de chaque service (url, paramètres, statut, corps) + trace
+  Nominatim du chemin actuel, prêtes pour des fixtures.
+- Un service en erreur est noté et n'arrête pas le passage ; trois erreurs de suite le
+  mettent hors jeu pour le reste du passage.
+- **Non rejoué** (il faudrait la moisson du guide) : l'appariement par nom aux POI
+  moissonnés, le repli OSM par tag des activités, l'anti-empilement, plafonds et budgets.
+  Une adresse « perdue » ici a donc pu être sauvée en production par un jumeau OSM.
+
+Durée : environ 10 s par adresse (Nominatim 1 req/s, un à deux appels par service).
+
 ### 2sexies. Recette en une commande (OPS-8)
 
 À la fin de chaque `deploy.sh`, et à la demande :
