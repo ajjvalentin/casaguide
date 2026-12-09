@@ -1,0 +1,63 @@
+{
+ "_provenance": {
+  "service": "https://router.project-osrm.org (OSRM public, profil voiture)",
+  "relevé_par": "André, 9/12/2026, après la régénération du guide de Zahora (job d3cb0c60)",
+  "RELEVÉ": [
+   "measured.table[*].requested : coordonnées demandées (lon, lat), telles qu'envoyées par le code (aérogare OSM)",
+   "measured.table[*].snap_m : destinations[i].distance (mètres, entier tel que relevé)",
+   "measured.table[*].duration_min : durée de la table, en MINUTES ARRONDIES (la valeur en secondes n'a pas été relevée)",
+   "measured.table[*].distance_km : distance de la table, en KILOMÈTRES ARRONDIS",
+   "measured.route_TNG : code Ok, 49 min, 53 km, toutes les étapes mode=driving, 36,8 km sur « Carretera del Mediterráneo » (N-340), aucun ferry"
+  ],
+  "RECONSTITUÉ": [
+   "reconstructed.table_response : FORME de la réponse /table de l'API OSRM v5 (doc v5.24 : code, durations, distances, sources[], destinations[] ; Waypoint = hint, distance, name, location) remplie avec les valeurs relevées : durées = minutes × 60, distances = km × 1000",
+   "origine : sources[0].distance NON relevé — 4.2 m posé ici (un point d'adresse à Zahora, au bord d'une route) ; destinations[0] (l'origine comme destination) = même valeur",
+   "hint, name, location des Waypoint : NON relevés — hint factice, name vide, location = point demandé pour les destinations rabattues de moins de 40 m ; pour TNG et TTU (rabattues de 41 et 52 km sur la côte espagnole), location = un point de la côte de Tarifa inventé pour la forme, jamais lu par le code",
+   "reconstructed.route_TNG : FORME de la réponse /route (legs[].steps[].mode) remplie avec les valeurs relevées ; découpage des étapes inventé (3 étapes dont 36,8 km sur la N-340), tous les modes « driving » comme relevé",
+   "les quatre autres candidats de la liste courte de Barbate (AGP, FAO, ODB, AHU) n'ont PAS été relevés : la fixture ne les contient pas, les tests jouent la règle sur les cinq aéroports relevés"
+  ]
+ },
+ "origin": {"lon": -6.0334, "lat": 36.206},
+ "measured": {
+  "table": [
+   {"iata": "TNG", "name": "Tanger", "requested": [-5.913283, 35.7259436], "snap_m": 41004, "duration_min": 49, "distance_km": 53},
+   {"iata": "TTU", "name": "Tétouan", "requested": [-5.3310968, 35.5910927], "snap_m": 52259, "duration_min": 55, "distance_km": 62},
+   {"iata": "XRY", "name": "Jerez", "requested": [-6.0640668, 36.7503984], "snap_m": 40, "duration_min": 67, "distance_km": 78},
+   {"iata": "GIB", "name": "Gibraltar", "requested": [-5.3471213, 36.1539255], "snap_m": 31, "duration_min": 97, "distance_km": 101},
+   {"iata": "SVQ", "name": "Séville", "requested": [-5.9008481, 37.4219618], "snap_m": 38, "duration_min": 125, "distance_km": 162}
+  ],
+  "route_TNG": {"code": "Ok", "duration_min": 49, "distance_km": 53, "modes": ["driving"], "ferry": false,
+                "longest_road": {"name": "Carretera del Mediterráneo", "km": 36.8}}
+ },
+ "reconstructed": {
+  "table_request": "/table/v1/driving/-6.0334,36.206;-5.913283,35.7259436;-5.3310968,35.5910927;-6.0640668,36.7503984;-5.3471213,36.1539255;-5.9008481,37.4219618?sources=0&annotations=duration,distance",
+  "table_response": {
+   "code": "Ok",
+   "durations": [[0.0, 2940.0, 3300.0, 4020.0, 5820.0, 7500.0]],
+   "distances": [[0.0, 53000.0, 62000.0, 78000.0, 101000.0, 162000.0]],
+   "sources": [
+    {"hint": "reconstitue-0", "distance": 4.2, "name": "", "location": [-6.0334, 36.206]}
+   ],
+   "destinations": [
+    {"hint": "reconstitue-0", "distance": 4.2, "name": "", "location": [-6.0334, 36.206]},
+    {"hint": "reconstitue-1", "distance": 41004, "name": "", "location": [-5.6, 36.01]},
+    {"hint": "reconstitue-2", "distance": 52259, "name": "", "location": [-5.6, 36.01]},
+    {"hint": "reconstitue-3", "distance": 40, "name": "", "location": [-6.0640668, 36.7503984]},
+    {"hint": "reconstitue-4", "distance": 31, "name": "", "location": [-5.3471213, 36.1539255]},
+    {"hint": "reconstitue-5", "distance": 38, "name": "", "location": [-5.9008481, 37.4219618]}
+   ]
+  },
+  "route_TNG": {
+   "code": "Ok",
+   "routes": [{"legs": [{"steps": [
+      {"mode": "driving", "name": "", "distance": 8200.0, "duration": 600.0, "weight": 600.0, "driving_side": "right", "geometry": "", "intersections": [], "maneuver": {"type": "depart", "location": [-6.0334, 36.206]}},
+      {"mode": "driving", "name": "Carretera del Mediterráneo", "distance": 36800.0, "duration": 1920.0, "weight": 1920.0, "driving_side": "right", "geometry": "", "intersections": [], "maneuver": {"type": "turn", "location": [-5.95, 36.15]}},
+      {"mode": "driving", "name": "", "distance": 8000.0, "duration": 420.0, "weight": 420.0, "driving_side": "right", "geometry": "", "intersections": [], "maneuver": {"type": "arrive", "location": [-5.6, 36.01]}}],
+     "summary": "Carretera del Mediterráneo", "weight": 2940.0, "duration": 2940.0, "distance": 53000.0}],
+    "weight_name": "routability", "weight": 2940.0, "duration": 2940.0, "distance": 53000.0}],
+   "waypoints": [
+    {"hint": "reconstitue-0", "distance": 4.2, "name": "", "location": [-6.0334, 36.206]},
+    {"hint": "reconstitue-1", "distance": 41004, "name": "", "location": [-5.6, 36.01]}]
+  }
+ }
+}

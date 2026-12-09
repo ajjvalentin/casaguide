@@ -901,6 +901,50 @@ Liste les guides publiés (voyageur et logement séparément) dont un aéroport 
 un autre pays que le guide. **Ce n'est pas la preuve d'un ferry** (Genève, Bâle-Mulhouse
 sont légitimes) : c'est la liste à regarder. Aucun rattrapage n'est fait.
 
+### 1.28 Point rabattu = injoignable par la route (V2-112b)
+
+Aucune migration. Un réglage nouveau, facultatif :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `CASAGUIDE_OSRM_MAX_SNAP_M` | `1000` | Distance (m) entre le point demandé et le point de route où OSRM s'est rabattu, au-delà de laquelle la destination est INJOIGNABLE par la route (ni temps ni distance). `0` = contrôle éteint (comportement d'avant V2-112b, à l'identique). |
+
+Ce qui change à l'exploitation :
+
+- **Aéroports** : un aéroport rabattu au-delà du seuil est écarté avant la règle.
+  `steps.airports.unreachable` liste `iata`, `name`, `snap_m` ; la progression dit
+  « injoignables par la route : TNG (rabattu de 41004 m) ». Zahora (Barbate) donnerait
+  Gibraltar (principal) et Séville (second) ; **aucun rattrapage n'est fait** : le guide
+  existant garde Tanger/Tétouan tant qu'il n'est pas régénéré (geste d'André).
+- **Autres fiches** : un lieu injoignable n'a plus de temps inventé (« – » dans le guide) ;
+  hors du rayon de préférence d'une catégorie plafonnée (pharmacie, supermarché…), il est
+  retiré comme un lieu trop loin.
+- Journal Python (`casaguide.distance`) : `WARNING` à chaque destination injoignable ou
+  origine rabattue, `INFO` si le service ne renvoie pas les distances de rabattement.
+- La détection de ferry de V2-112 reste en place mais **n'est pas validée sur une réponse
+  réelle** : le cas de Barbate n'était pas un ferry.
+
+Sonde du service réel, lecture seule (aucune écriture en base ; `--save` écrit un fichier
+local) :
+
+```bash
+PY=/opt/casaguide/.venv/bin/python; P=/opt/casaguide/ops/osrm_probe.py
+# Zahora : les aéroports candidats, avec les modes de l'itinéraire
+sudo -u casaguide $PY $P --origin 36.206,-6.0334 --airports --route
+# Échantillons de VRAI ferry à enregistrer (à rapporter pour en faire des fixtures)
+sudo -u casaguide $PY $P --origin 28.0880,-16.7290 --dest "28.0916,-17.1133:La Gomera" --route --save /tmp/osrm_adeje_gomera.json
+sudo -u casaguide $PY $P --origin -8.6913,115.1682 --dest "-8.2192,114.3691:Banyuwangi" --route --save /tmp/osrm_seminyak_banyuwangi.json
+# Toutes les fiches d'un guide (jeton ou lien /g/…), en voiture puis à pied
+sudo -u casaguide $PY $P --token <jeton> --profile drive
+sudo -u casaguide $PY $P --token <jeton> --profile walk
+```
+
+Par destination : rabattement (m), verdict au seuil (`ok` / `INJOIGNABLE`), durée,
+distance, et avec `--route` les kilomètres par mode (`driving`, `ferry`…). À regarder en
+priorité sur un guide côtier ou rural : les **grandes plages, parcs et pistes** rabattus
+entre quelques centaines de mètres et quelques kilomètres — c'est là que le seuil de
+1 000 m pourrait écarter un lieu légitime (non mesuré à ce jour).
+
 ## 2. Déploiement courant (à chaque mise à jour)
 
 **Une seule commande**, en tant que `casaguide` :

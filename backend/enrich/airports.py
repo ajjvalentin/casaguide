@@ -500,19 +500,32 @@ def choice_meta(c: Choice) -> dict:
 
 # ── Moisson (réseau : OSRM + UNE requête Overpass ; aucun appel IA) ──────────
 
-def _drive_minutes(origin: tuple[float, float], cands: list[Airport],
-                   client) -> dict[str, float | None]:
-    """Temps de route vers chaque candidat (une table OSRM) ; None si OSRM muet."""
+def _drive_table(origin: tuple[float, float], cands: list[Airport],
+                 client) -> tuple[dict[str, float | None], dict[str, int | None]]:
+    """Temps de route vers chaque candidat (une table OSRM) ; None si OSRM muet. Et,
+    à part (V2-112b), les candidats INJOIGNABLES par la route — point rabattu au-delà du
+    seuil, `{iata: distance de rabattement en m}` : ceux-là n'ont pas de temps, et ne
+    doivent PAS être estimés à vol d'oiseau (`select_airports`)."""
     from . import distance   # noqa: PLC0415
     if not cands:
-        return {}
+        return {}, {}
     rows = distance._osrm_table(settings.osrm_drive_url, origin,
                                 [a.access or (a.lat, a.lon) for a in cands], client)
     out: dict[str, float | None] = {}
+    unreachable: dict[str, int | None] = {}
     for i, a in enumerate(cands):
-        dur = ((rows or [None] * len(cands))[i] or {}).get("dur_s")
+        row = (rows or [None] * len(cands))[i] or {}
+        if distance.is_unreachable(row):
+            unreachable[a.iata] = row.get("snap_m")
+        dur = row.get("dur_s")
         out[a.iata] = round(dur / 60.0, 1) if dur else None
-    return out
+    return out, unreachable
+
+
+def _drive_minutes(origin: tuple[float, float], cands: list[Airport],
+                   client) -> dict[str, float | None]:
+    """Temps de route vers chaque candidat (une table OSRM) ; None si OSRM muet."""
+    return _drive_table(origin, cands, client)[0]
 
 
 # ── Ferry (V2-112) : un aéroport ne se « rejoint par la route » que par la route ──
@@ -642,10 +655,15 @@ def harvest(origin: tuple[float, float], client, country_lang: str | None = None
         elements = overpass._post_overpass(client, build_osm_query(cands, timeout_s),
                                            timeout_s=timeout_s)
         matched = match_osm(cands, elements)
-        drive = _drive_minutes(origin, matched, client)
+        drive, unreachable = _drive_table(origin, matched, client)
+        # V2-112b : un aéroport INJOIGNABLE par la route (point rabattu au-delà du seuil)
+        # sort du classement AVANT la règle — jamais repêché par l'estimation à vol
+        # d'oiseau, qui reste réservée au temps inconnu (service muet). La règle se joue
+        # sur les candidats restants (les suivants entrent alors en jeu).
+        reachable = [a for a in matched if a.iata not in unreachable]
         # V2-112 : un appel `route` par aéroport que la règle retient (mode « ferry »).
         final, missing, ferry = choose_by_road(
-            origin, matched, drive,
+            origin, reachable, drive,
             lambda a: route_uses_ferry(origin, a.access or (a.lat, a.lon), client))
     finally:
         if owned:
@@ -653,6 +671,11 @@ def harvest(origin: tuple[float, float], client, country_lang: str | None = None
     trace["not_in_osm"] = [{"iata": c.airport.iata, "name": c.airport.name,
                             "reason": c.reason} for c in missing]
     trace["military"] = [a.iata for a in matched if a.military]
+    if unreachable:
+        # V2-112b : écartés comme injoignables par la route, avec la distance (m) entre
+        # le point demandé et le point de route où le service s'est rabattu.
+        trace["unreachable"] = [{"iata": a.iata, "name": a.name, "snap_m": unreachable[a.iata]}
+                                for a in matched if a.iata in unreachable]
     # V2-112 : mode de l'itinéraire de chaque aéroport retenu à un tour de la règle
     # (« inconnu » = routage muet : comportement d'avant), aéroports écartés pour ferry,
     # aéroports gardés malgré le ferry (aucun autre joignable par la route).

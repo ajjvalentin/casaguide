@@ -1820,6 +1820,46 @@ exposé, peer auth).
   `ops/airports_abroad.py` (aéroports retenus dans un autre pays que le guide, voyageur et
   logement séparés). Couvert par `tests/test_airport_ferry.py` (OSRM simulé fidèle aux
   refus de l'API v5).
+  **⚠ NON VALIDÉE SUR RÉPONSE RÉELLE (V2-112b, 9/12)** : le constat de Barbate n'était PAS
+  un ferry (voir l'entrée suivante) ; la détection n'a jamais rencontré un vrai `mode:
+  "ferry"` du service. Elle reste (forme conforme à la documentation v5), mais elle ne
+  compte pour rien tant qu'un échantillon RÉEL de ferry n'a pas été enregistré par
+  `ops/osrm_probe.py --route --save` (Adeje → La Gomera ; Seminyak → Banyuwangi) et rejoué
+  en fixture. Ne pas s'appuyer dessus pour un raisonnement ni une décision d'ici là.
+- **Un point « rabattu » n'a pas de temps de route (V2-112b, `distance._osrm_table`)** :
+  le vrai constat de Zahora (9/12, relevé par André sur `router.project-osrm.org`) : la
+  table rend 49 min vers l'aéroport de Tanger, mais `destinations[i].distance` = **41 004 m**
+  — le service ne connaît pas de route au point demandé (au Maroc) et se rabat SANS LE DIRE
+  sur le point de son graphe le plus proche, sur la côte espagnole ; l'itinéraire est 100 %
+  `driving` par la N-340, aucun ferry. Le temps rendu est celui jusqu'au point de
+  rabattement. Règle : `_osrm_table` lit `destinations[i].distance` et
+  `sources[0].distance` ; au-delà de `CASAGUIDE_OSRM_MAX_SNAP_M` (1 000 m ; 0 = éteint,
+  sortie du HEAD à l'identique) la ligne vaut `{dist_m: None, dur_s: None, status:
+  "unreachable", snap_m}` (`distance.is_unreachable`), distincte du service muet (table
+  `None` → estimation à vol d'oiseau, inchangée). Origine rabattue au-delà → TOUTES
+  injoignables + `log.warning` ; champs absents → comportement d'avant + `log.info` ;
+  jamais d'échec, jamais le disjoncteur. Même règle pour la table à pied.
+  **Aéroports** : `airports._drive_table` rend aussi les injoignables ; `harvest` les
+  retire AVANT la règle (jamais repêchés par `estimate_drive_min`), la règle se joue sur
+  les restants ; trace `steps.airports.unreachable` (`iata`, `name`, `snap_m`) et ligne de
+  progression. Zahora sur les chiffres réels → **GIB principal (97 min), SVQ second
+  (125)** ; Jerez (67 min, moyen) n'est pas retenu (régional ≤ 60 min) — décision d'André.
+  **Autres catégories** : `compute_distances` laisse durée et distance du mode injoignable
+  à None (jamais l'estimation) et pose la clé de TRAVAIL `p["_unreachable"][mode] =
+  snap_m` (jamais écrite en base) ; `overpass.apply_drive_cap` traite un lieu injoignable
+  EN VOITURE comme HORS PLAFOND (retiré hors du rayon de préférence d'une catégorie
+  plafonnée ; gardé sans temps dans le rayon ou sans plafond — plage, site). Une fiche sans
+  aucun temps s'affiche « – » ; injoignable en voiture mais pas à pied : le guide garde le
+  temps à pied et, au-delà de 20 min, ESTIME la voiture depuis la distance à pied
+  (`guide_page._drive_or_estimate`, `app.js`, V2-85) — dette notée. **Texte envoyé à l'IA** :
+  le juge reçoit « distance inconnue » (ou le seul temps à pied) pour une fiche
+  injoignable, et `zone_hint` ignore un commerce du quotidien injoignable ; aucun autre
+  prompt ne lit les temps. Le seuil de 1 000 m n'a été confronté à AUCUNE réponse réelle de
+  grande plage, parc ou piste : à mesurer avec `ops/osrm_probe.py --token … --profile
+  walk|drive` avant de s'y fier pour ces catégories. Couvert par `tests/test_osrm_snap.py`
+  (fixture `osrm_zahora_20261209.json` : relevé vs reconstitué dit champ par champ ;
+  équivalence de bout en bout contre `fixtures/v2112b_equivalence_cab9ae3.json`, produite
+  sur le HEAD par `tests/v2112b_scenario.py`, collectes web une par une).
 - **Qualité du contenu — règles à UN endroit (V2-98, `enrich/content_rules.py`)** : depuis
   V2-97 une fiche de secteur sert tout un quartier, un défaut se propage. (1) Nom LOCAL :
   seulement dans un pays d'écriture non latine ET dans l'écriture de sa langue
@@ -2698,6 +2738,19 @@ exposé, peer auth).
 
 Les pièges ci-dessus sont techniques ; ceux-ci sont des défauts de **raisonnement**, et
 ils se répètent. Ils ont été payés en incidents réels — chacun porte son cas.
+
+- **Une simulation d'un service externe ne prouve rien tant qu'une réponse RÉELLE n'a pas
+  été enregistrée (V2-112b, 9/12).** V2-112 a « corrigé » un ferry entre Barbate et Tanger
+  avec un faux OSRM fidèle à la documentation, qui rendait… le ferry que nous imaginions :
+  suite verte, déployée, et le guide de Zahora retenait toujours Tanger. La réponse réelle
+  (relevée par André) ne contenait aucun ferry : le service s'était RABATTU à 41 km du
+  point demandé, un champ (`destinations[i].distance`) que le code ne lisait pas et que le
+  faux ne portait pas. Règle : avant de coder contre le comportement d'un service externe,
+  **relever une réponse réelle du cas constaté** (`ops/osrm_probe.py` pour OSRM, `curl`
+  sinon) et la figer en fixture en séparant ce qui est RELEVÉ de ce qui est RECONSTITUÉ ;
+  un faux ne s'écrit qu'à partir d'elle. Une hypothèse validée par une simulation reste une
+  hypothèse — la consigner comme « non validée sur réponse réelle » (cas : détection de
+  ferry de V2-112).
 
 - **Un raccourci n'est jamais un préalable (V2-68c, `e9720e2`).** Le tunnel voyageur
   ATTENDAIT `/neighborhoods` — un raccourci de confort (choisir un quartier d'un tap) —

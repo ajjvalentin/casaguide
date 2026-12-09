@@ -114,6 +114,12 @@ class Settings:
     # Distances — OSRM (profils séparés voiture / piéton)
     osrm_drive_url: str = os.getenv("OSRM_DRIVE_URL", "https://router.project-osrm.org")
     osrm_walk_url: str = os.getenv("OSRM_WALK_URL", "https://routing.openstreetmap.de/routed-foot")
+    # V2-112b — distance de RABATTEMENT au-delà de laquelle une destination (ou
+    # l'origine) est injoignable par le réseau : OSRM se rabat sans le dire sur le point
+    # de route le plus proche de son graphe (Zahora → aéroport de Tanger : rabattu de
+    # 41 km sur la côte espagnole, 49 min « jusqu'à Tanger »). Mètres ; 0 = contrôle
+    # éteint (comportement d'avant V2-112b).
+    osrm_max_snap_m: float = float(os.getenv("CASAGUIDE_OSRM_MAX_SNAP_M", "1000"))
 
     # IA — API Claude
     anthropic_model: str = os.getenv("CASAGUIDE_MODEL", "claude-sonnet-4-6")

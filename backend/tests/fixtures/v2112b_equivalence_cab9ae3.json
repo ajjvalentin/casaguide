@@ -1,0 +1,593 @@
+{
+ "costs": [
+  [
+   "reputed_sorties",
+   1402,
+   2.2876
+  ],
+  [
+   "area_facts",
+   1150,
+   0.6579
+  ],
+  [
+   "food_delivery",
+   1402,
+   2.2876
+  ],
+  [
+   "describe_pois",
+   1150,
+   0.6579
+  ],
+  [
+   "babysitter",
+   1402,
+   2.2876
+  ],
+  [
+   "markets",
+   1402,
+   2.2876
+  ],
+  [
+   "activities",
+   1402,
+   2.2876
+  ],
+  [
+   "judge",
+   700,
+   0.387
+  ]
+ ],
+ "log": [
+  "INFO casaguide.pipeline: ▶ Enrichissement Guide — Orihuela Costa (Orihuela Costa, ES) — job <id>, lot <id>",
+  "INFO casaguide.pipeline:   ✓ géocodage : déjà positionné",
+  "INFO casaguide.pipeline:   ✓ lieu : Orihuela Costa (commune Orihuela Costa, repli saisie)",
+  "INFO casaguide.pipeline:   ✓ aéroports : ALC (principal, 10 min) — absents d'OSM : VLC, LEI",
+  "INFO casaguide.pipeline:   ✓ secteur : densité 0 (none) → rayon de partage 5000 m",
+  "INFO casaguide.pipeline:   ✓ sélection éditoriale (densité 0 → cible 10) : 0 trouvée(s), 0 positionnée(s), 0 mémorisée(s) — 2.29 ct",
+  "INFO casaguide.pipeline:   ✓ Overpass : 5 POI — 0 échec",
+  "INFO casaguide.pipeline:   ✓ données locales (urgences/tri/bruit) — 0.66 ct",
+  "INFO casaguide.pipeline:   ✓ livraison de repas : 1 plateforme(s) — 2.29 ct",
+  "INFO casaguide.pipeline:   ✓ descriptions : 1 POI — 0.66 ct (mémoire : 0 repris, 1 demandés)",
+  "INFO casaguide.pipeline:   ✓ baby-sitting : 1 créé(s) — 2.29 ct",
+  "INFO casaguide.pipeline:   ✓ marchés : 1 créé(s), 0 doublon(s), 0 sans position — 2.29 ct",
+  "INFO casaguide.pipeline:   ✓ activités du secteur : 1 (1 sur la carte) — 2.29 ct",
+  "INFO casaguide.judge: · lot : 1 lot(s) de ≤ 15 lieux, 4 en parallèle",
+  "INFO casaguide.pipeline:   ✓ juge : 6 approuvé(s), 1 rejeté(s) (seuil 0.9) — 0.39 ct ; 1 appel(s), 4 en parallèle, 0 lot(s) en échec, 0 par défaut ; guide publié",
+  "INFO casaguide.pipeline: ✔ job <id> terminé — 5 POI suggérés, 0 doublon(s) fusionné(s), 0 fiche(s) complétée(s), 1 baby-sitting créé(s), 1 marché(s) créé(s), 0 commerce(s) de village créé(s), coût IA 13.14 ct"
+ ],
+ "pois": [
+  {
+   "category_code": "airport",
+   "completion_meta": {
+    "_airport": {
+     "country": "ES",
+     "crow_km": 42.8,
+     "drive_min_selection": 10.0,
+     "iata": "ALC",
+     "metro_station": null,
+     "pax": 19950394,
+     "pax_year": 2025,
+     "position": "terminal",
+     "rail_station": null,
+     "reason": "principal",
+     "scheduled": true,
+     "source": "ourairports",
+     "type": "large_airport"
+    },
+    "_judge": {
+     "confidence": 0.8,
+     "protected": "principal_airport",
+     "reason": "ok",
+     "threshold": 0.9,
+     "verdict": "keep"
+    }
+   },
+   "description_md": null,
+   "dist_drive_m": 4200,
+   "dist_walk_m": 4200,
+   "drive_min": 9,
+   "name": "Aeropuerto de Alicante",
+   "source": "osm",
+   "source_ref": "way/900001",
+   "status": "approved",
+   "walk_min": 9
+  },
+  {
+   "category_code": "babysitter",
+   "completion_meta": {
+    "_created": {
+     "source_url": "https://canguroscosta.example",
+     "verified_on": "2026-08-11"
+    },
+    "_judge": {
+     "confidence": 0.8,
+     "reason": "ok",
+     "threshold": 0.9,
+     "verdict": "keep"
+    }
+   },
+   "description_md": null,
+   "dist_drive_m": null,
+   "dist_walk_m": null,
+   "drive_min": null,
+   "name": "Canguros Costa",
+   "source": "claude",
+   "source_ref": "claude:babysitter:canguros-costa",
+   "status": "approved",
+   "walk_min": null
+  },
+  {
+   "category_code": "hospital",
+   "completion_meta": {
+    "_judge": {
+     "confidence": 0.8,
+     "reason": "ok",
+     "threshold": 0.9,
+     "verdict": "keep"
+    }
+   },
+   "description_md": null,
+   "dist_drive_m": 4200,
+   "dist_walk_m": 4200,
+   "drive_min": 9,
+   "name": "Hospital Universitario de Torrevieja",
+   "source": "osm",
+   "source_ref": "way/111",
+   "status": "approved",
+   "walk_min": 9
+  },
+  {
+   "category_code": "market",
+   "completion_meta": {
+    "_judge": {
+     "confidence": 0.8,
+     "reason": "ok",
+     "threshold": 0.9,
+     "verdict": "keep"
+    },
+    "_market": {
+     "doubtful": false,
+     "source_url": "https://orihuela.es/mercadillos",
+     "verified_on": "2026-08-12"
+    }
+   },
+   "description_md": null,
+   "dist_drive_m": 4200,
+   "dist_walk_m": 4200,
+   "drive_min": 9,
+   "name": "Mercadillo de La Zenia",
+   "source": "claude",
+   "source_ref": "claude:market:mercadillo-de-la-zenia:6",
+   "status": "approved",
+   "walk_min": 9
+  },
+  {
+   "category_code": "restaurant",
+   "completion_meta": {
+    "_judge": {
+     "confidence": 0.8,
+     "reason": "ok",
+     "threshold": 0.9,
+     "verdict": "keep"
+    },
+    "_place_memory": {
+     "how": "written",
+     "id": "<id>",
+     "v": 1
+    }
+   },
+   "description_md": "Restaurant de poissons face à la plage, apprécié pour ses arroces.",
+   "dist_drive_m": 4200,
+   "dist_walk_m": 4200,
+   "drive_min": 9,
+   "name": "La Marejada",
+   "source": "osm",
+   "source_ref": "node/333",
+   "status": "approved",
+   "walk_min": 9
+  },
+  {
+   "category_code": "supermarket",
+   "completion_meta": {
+    "_judge": {
+     "confidence": 0.95,
+     "reason": "doublon proche",
+     "threshold": 0.9,
+     "verdict": "reject"
+    }
+   },
+   "description_md": null,
+   "dist_drive_m": 4700,
+   "dist_walk_m": 4700,
+   "drive_min": 10,
+   "name": "Lidl",
+   "source": "osm",
+   "source_ref": "node/223",
+   "status": "rejected",
+   "walk_min": 10
+  },
+  {
+   "category_code": "supermarket",
+   "completion_meta": {
+    "_judge": {
+     "confidence": 0.8,
+     "reason": "ok",
+     "threshold": 0.9,
+     "verdict": "keep"
+    }
+   },
+   "description_md": null,
+   "dist_drive_m": 4200,
+   "dist_walk_m": 4200,
+   "drive_min": 9,
+   "name": "Mercadona",
+   "source": "osm",
+   "source_ref": "node/222",
+   "status": "approved",
+   "walk_min": 9
+  }
+ ],
+ "requests": [
+  {
+   "max_tokens": 5000,
+   "messages": [
+    {
+     "content": "Tu prépares, pour un GUIDE VOYAGEUR, la sélection des adresses RÉPUTÉES et\nINCONTOURNABLES du secteur autour d'un logement de vacances à Orihuela Costa\n(ES) — la famille « sorties » : RESTAURANTS, BARS et CAFÉS.\n\nCHERCHE LARGE, dans la LANGUE LOCALE : blogs, guides de voyage, presse locale,\narticles « meilleurs restaurants/bars de Orihuela Costa », mentions RÉPÉTÉES d'une même\nadresse. L'objectif est la NOTORIÉTÉ : les lieux dont les habitants et les guides\nparlent, pas un annuaire exhaustif.\n\nVISE 10 À 13 ADRESSES au total (échantillonne LARGE — le pipeline\nvérifie et positionne strictement, il élaguera ce qui n'est pas prouvé ; mieux vaut\nproposer généreusement et laisser filtrer). Cette cible est CALIBRÉE sur la densité du\nsecteur : un secteur riche en restaurants et bars mérite une sélection longue — ne\nt'arrête pas aux cinq noms que toutes les listes répètent, va chercher les institutions\nde chaque rue animée.\n\nRATISSE PAR QUARTIER, pas seulement par commune : Orihuela Costa regroupe souvent plusieurs\nQUARTIERS / URBANIZACIONES / stations balnéaires (par ex. sur la Costa Blanca : La\nZenia, Playa Flamenca, Cabo Roig, Punta Prima, Villamartín…). Identifie ceux du\nsecteur et interroge-les EXPLICITEMENT (« mejores bares La Zenia », « cocktail bar\nCabo Roig »…). Couvre des types VARIÉS : restaurants, bars, BARS À COCKTAILS,\nBEACH CLUBS / chiringuitos, cafés/salons de thé réputés.\n\nVOCABULAIRE : un lieu se décrit rarement par le mot de la catégorie. Interroge dans la\nLANGUE DU PAYS ET EN ANGLAIS, et avec les MOTS D'USAGE des lieux eux-mêmes : « beach\nclub », « rooftop », « gastrobar », « venue », « lounge », « bistro », « brasserie »,\n« tapas bar », « wine bar », « speakeasy », « brunch spot », « specialty coffee », et\nles mots locaux (« warung » en Indonésie, « chiringuito » / « bodega » / « tasca » en\nEspagne, « trattoria » / « enoteca » en Italie, « taverna » en Grèce, « izakaya » au\nJapon…). Cherche aussi par RUE ANIMÉE (« restaurants Jalan Kayu Aya », « bars calle\n… ») : les institutions se regroupent sur quelques artères.\n\nN'OUBLIE PAS LES LIEUX À FORTE PRÉSENCE SUR LES RÉSEAUX SOCIAUX (Instagram,\nTripAdvisor, Google) même s'ils sont discrets dans la presse : bars à cocktails et\nbeach clubs branchés ont souvent leur PROPRE SITE (par ex. un « Brown's Cocktail\nBar » → browns-cocktailbar.com). Cherche aussi « [type] Orihuela Costa instagram / tripadvisor ».\n\nPour chaque adresse retenue, fournis :\n- `name` : le nom exact du lieu, en écriture LATINE (translittéré/romanisé si besoin) ;\n- `name_local` : le nom du lieu dans l'écriture LOCALE du pays (ex. « 銀座 久兵衛 » au\n  Japon, « Ταβέρνα » en Grèce) SI le pays n'utilise pas l'alphabet latin ; sinon \"\".\n  C'est ce nom que le voyageur montrera au chauffeur ;\n- `category` : « restaurant », « bar » ou « cafe » (choisis le plus juste ; un beach\n  club / cocktail bar = « bar ») ;\n- `address` : l'adresse postale la plus COMPLÈTE possible (rue + numéro + quartier +\n  commune) — indispensable pour situer le lieu sur la carte ;\n- `reason` : UNE phrase courte, EN français, disant POURQUOI il est réputé\n  (spécialité, ambiance, ce qu'on y va chercher). Factuelle, jamais du remplissage.\n- `shisha` : « yes » UNIQUEMENT si le lieu est un bar à CHICHA (shisha / hookah /\n  narguilé) — c'est une caractéristique que le voyageur cherche et qu'OSM tague\n  rarement ; sinon \"\". Ne le devine pas : seulement si la source le dit ;\n- `phone`, `website` : si vérifiés en ligne, sinon \"\" (le pipeline complètera) ;\n- `source_url` : l'URL de la preuve (le guide/l'article/la mention) ;\n- `verified_on` : « 2026-12-09 ».\n\nRÈGLES STRICTES :\n- PREUVE OU RIEN : pas de nom, pas d'adresse géocodable, ou pas de source → écarté.\n- N'invente JAMAIS un lieu ni une réputation. Une liste VIDE est un résultat valide.\n- Reste dans le secteur de Orihuela Costa et ses environs immédiats (le voyageur est motorisé\n  mais cherche des sorties de proximité, pas à l'autre bout de la province).\n\nRéponds UNIQUEMENT avec un objet JSON valide, sans markdown :\n{\n  \"places\": [\n    {\"name\": \"...\", \"name_local\": \"\", \"category\": \"restaurant\",\n      \"address\": \"rue et numéro, quartier, commune\",\n      \"reason\": \"...\", \"shisha\": \"\", \"phone\": \"...\", \"website\": \"...\",\n      \"source_url\": \"https://...\", \"verified_on\": \"2026-12-09\"}\n  ]\n}\n",
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-4-6",
+   "tools": [
+    {
+     "max_uses": 8,
+     "name": "web_search",
+     "type": "web_search_20250305",
+     "user_location": {
+      "city": "Orihuela Costa",
+      "country": "ES",
+      "type": "approximate"
+     }
+    }
+   ]
+  },
+  {
+   "max_tokens": 2000,
+   "messages": [
+    {
+     "content": "Tu prépares les données locales d'un guide de logement de vacances situé à\nOrihuela Costa (ES). Réponds UNIQUEMENT avec un objet JSON valide, sans\nmarkdown ni commentaire, avec exactement ces clés :\n\n{\n  \"emergency_numbers\": {\"items\": [{\"role\": \"...\", \"label\": \"...\", \"number\": \"...\"}],\n                         \"notes\": \"...\"},\n  \"waste_rules\": {\"summary\": \"...\",\n                   \"containers\": [{\"color_or_type\": \"...\", \"accepts\": \"...\"}]},\n  \"noise_rules\": {\"summary\": \"...\", \"quiet_hours\": \"...\"}\n}\n\nOBJECTIF : uniquement l'ESSENTIEL ACTIONNABLE pour un vacancier qui arrive et\ndoit se débrouiller seul — rien d'autre. Un touriste, pas un administré.\n\nContraintes de CONTENU :\n- emergency_numbers : numéros RÉELLEMENT en vigueur dans ce pays (112 européen\n  inclus). CHAQUE item porte un `role` STRUCTUREL en snake_case (le libellé d'affichage\n  est traduit côté guide À PARTIR du rôle — ne le laisse JAMAIS vide). Rôles connus,\n  traduits automatiquement : `eu_emergency` (112 ou équivalent), `police` (police\n  générique, ex. 117 suisse), `national_police`, `municipal_police` (ou locale),\n  `gendarmerie` (Guardia Civil), `police_nonemergency`, `fire`, `medical` (SAMU,\n  ambulance, urgences médicales), `doctor_on_call` (médecin/garde médicale),\n  `poison_control` (toxicologie/antipoison), `air_rescue` (Rega/sauvetage aérien).\n  Pour un numéro utile qui n'entre dans AUCUN de ces rôles, invente un `role`\n  snake_case DESCRIPTIF (ex. `red_cross`, `mountain_rescue`) — jamais vide — et donne\n  un `label` court en français (il servira de repli). `notes` : une précision utile\n  seulement si elle aide à composer le bon numéro, sinon \"\".\n- waste_rules : pour CHAQUE conteneur, sa couleur (ou son type) et, en une poignée\n  de mots, CE QU'ON Y MET (« emballages plastique et métal », « verre », « papier\n  et carton », « déchets restants »). `summary` : une phrase pratique maximum\n  (ex. jour de sortie des ordures si typique), sinon \"\".\n- noise_rules : `quiet_hours` = la plage horaire de silence (ex. « 23h00–08h00 »)\n  et rien d'autre dans ce champ ; `summary` : une phrase pratique maximum.\n\nINTERDICTIONS STRICTES (à ne jamais écrire) :\n- Aucun contexte administratif ni juridique : pas de « la commune applique le\n  système… », pas de nom de loi, d'ordonnance, d'organisme, de dispositif ni de\n  société de collecte.\n- Aucune généralité, mise en garde, considération environnementale ou\n  pédagogique (« il est important de trier », « respectez le voisinage »…).\n- Pas de phrase de remplissage : si tu n'as rien d'actionnable et de fiable pour\n  un champ texte, mets une chaîne vide (\"\") plutôt que de meubler.\n- Textes courts, factuels, impératifs, en français. N'invente jamais.\n",
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-4-6"
+  },
+  {
+   "max_tokens": 2000,
+   "messages": [
+    {
+     "content": "Tu prépares la section « Livraison de repas » du guide d'un logement de vacances\nsitué à Orihuela Costa (ES). Ton rôle : établir quelles PLATEFORMES de\nlivraison de repas livrent RÉELLEMENT dans cette commune, sous leur MARQUE LOCALE.\n\nCONTEXTE (connaissance de fond, jamais une réponse toute faite) : les grands\ngroupes opèrent sous des marques différentes selon le pays —\n- Just Eat Takeaway : « Just Eat » (ES, FR, IT, UK, IE…), « Lieferando » (DE, AT),\n  « Thuisbezorgd » (NL) ;\n- Delivery Hero : « Glovo », « Foodora »… ;\n- « Uber Eats » ; « Wolt » ; « Deliveroo ».\nCe n'est qu'un repère : selon le pays et la commune, certaines de ces marques\nn'existent pas, et d'autres, locales, peuvent exister.\n\nMÉTHODE : utilise l'outil de recherche web pour VÉRIFIER, pour Orihuela Costa\n(ES), quelles marques y livrent effectivement aujourd'hui. Ne retiens\nQUE les plateformes pour lesquelles tu as une PREUVE en ligne (une page montrant\nla couverture de cette zone). Pour chacune : son nom de marque local, l'URL de la\npreuve, et la date de vérification (2026-12-09).\n\nRÈGLES STRICTES :\n- N'invente JAMAIS. Une plateforme sans preuve n'est pas retenue.\n- Une liste VIDE est un résultat parfaitement valide (si rien ne livre, dis-le).\n- Noms de marques tels quels (neutres, non traduits). Pas de prose superflue :\n  `note` = une phrase courte au maximum (ex. « Zone périphérique, offre limitée »),\n  sinon \"\".\n\nRéponds UNIQUEMENT avec un objet JSON valide, sans markdown ni commentaire :\n{\n  \"platforms\": [\n    {\"name\": \"Glovo\", \"url\": \"https://...\", \"verified_on\": \"2026-12-09\"}\n  ],\n  \"note\": \"\"\n}\n",
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-4-6",
+   "tools": [
+    {
+     "max_uses": 5,
+     "name": "web_search",
+     "type": "web_search_20250305",
+     "user_location": {
+      "city": "Orihuela Costa",
+      "country": "ES",
+      "type": "approximate"
+     }
+    }
+   ]
+  },
+  {
+   "max_tokens": 6000,
+   "messages": [
+    {
+     "content": "Voici des points d'intérêt proches d'un logement de vacances à Orihuela Costa\n(ES). Pour chacun, écris une description d'UNE phrase (max 25 mots),\nutile et FACTUELLE, en français.\n\nRÈGLE ABSOLUE — « n'invente jamais » ÉTENDU AU STYLE : le remplissage est une\ninvention polie. Si tu n'as pas de connaissance PROPRE à ce lieu précis (ce qu'il\nest vraiment, ce qu'on y fait de particulier), renvoie une chaîne VIDE (\"\") — ne\nMEUBLE JAMAIS. Le silence vaut mieux qu'une phrase creuse.\n\nUne description n'est acceptable QUE si :\n- chaque phrase porte AU MOINS UN FAIT SPÉCIFIQUE au lieu (type précis, spécialité,\n  particularité) — jamais une généralité vraie de n'importe quel lieu du même type ;\n- elle n'est PAS une paraphrase du nom ni de la catégorie.\n\nTOURNURES BANNIES (et toute leur famille) — leur présence rend la description\nIRRECEVABLE, renvoie \"\" plutôt :\n- « à visiter », « site à visiter », « à découvrir » ;\n- « accessible aux vacanciers », « pour les vacanciers », « pour les visiteurs » ;\n- « intéressés par la culture locale » ;\n- « où les vacanciers/visiteurs peuvent … », « pouvant convenir aux vacanciers … »,\n  « une option de restauration » ;\n- « pour un repas sur place », « durant votre séjour », « lors de votre séjour ».\n\nLOCALITÉ — RÈGLE ABSOLUE : n'affirme JAMAIS la commune/localité d'un lieu qui ne\nt'est pas fournie. Chaque POI peut porter un champ « localité : … » : ne cite une\ncommune QUE si elle t'y est donnée (ou figure dans le nom du POI). SANS localité\nfournie, n'indique AUCUN lieu — ni « à Orihuela Costa » (la commune du LOGEMENT, pas\nforcément celle du POI), ni aucune autre.\n\nSPORT & LOISIR (V2-71) : pour un lieu de sport ou d'activité, dis en priorité LA\nDISCIPLINE (football, tennis, natation, padel, escalade…), si l'accès est PUBLIC ou\nRÉSERVÉ aux clubs/licenciés, et la NATURE du lieu (complexe couvert, stade, terrain\nmunicipal, piscine). Un champ « sous-type : … » (ex. soccer, swimming_pool,\nsports_centre) t'aide à identifier la discipline/le type — appuie-toi dessus.\n\nÉQUIPEMENT PUBLIC (V2-71b) — EXCEPTION à la règle du silence : pour un ÉQUIPEMENT\nsportif/de loisir (stade, complexe, gymnase, piscine, aire de skate, aire de jeux,\nterrain…), même SANS connaissance propre à ce lieu, tu PEUX décrire sa NATURE d'après\nson TYPE et son NOM (« Complexe sportif municipal », « Stade avec terrains de plein\nair », « Aire de skate »), SANS RIEN inventer sur ses activités, horaires, tarifs ou\nservices précis. Un équipement doit toujours dire ce qu'il EST — le silence (\"\") ne\nreste la règle que pour les COMMERCES et lieux à identité propre (où une phrase creuse\nnuirait).\n\nContraintes factuelles : n'invente ni distance, ni horaire, ni prix, ni note, ni\nanecdote.\n\nRéponds UNIQUEMENT avec un objet JSON valide, la valeur étant la description OU une\nchaîne vide : {\"<ref>\": \"description ou \\\"\\\"\", ...}\n\nPoints d'intérêt (ref, nom, catégorie[, sous-type][, localité]) :\n- ref \"node/333\" : La Marejada (restaurant) — localité : Torrevieja\n",
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-4-6"
+  },
+  {
+   "max_tokens": 2000,
+   "messages": [
+    {
+     "content": "Tu cherches des services de BABY-SITTING / GARDE D'ENFANTS crédibles pour des\nvacanciers séjournant à Orihuela Costa (ES) : agences locales, plateformes\ncouvrant la zone, services d'hôtel/conciergerie ouverts au public. Vérifie chacun\npar recherche web.\n\nRÈGLES STRICTES :\n- LOCAL D'ABORD : privilégie les agences et services de PROXIMITÉ (ceux basés dans\n  ou près de Orihuela Costa) aux grandes plateformes nationales. ORDONNE ta liste du plus\n  LOCAL au plus national. Ne renvoie AU PLUS que 3 services — les plus pertinents\n  pour un vacancier sur place, jamais un annuaire de plateformes.\n- PREUVE OU RIEN : ne retiens un service QUE si une page en ligne le confirme\n  (site officiel de préférence). Fournis un TÉLÉPHONE quand tu l'as (l'action est\n  d'appeler) et l'URL de preuve.\n- N'invente JAMAIS. Une liste VIDE est un résultat parfaitement valide (si aucune\n  offre identifiable, renvoie une liste vide).\n- Reste sobre : le nom du service, son téléphone si vérifié, son site, la preuve.\n\nRéponds UNIQUEMENT avec un objet JSON valide, sans markdown :\n{\n  \"services\": [\n    {\"name\": \"...\", \"phone\": \"...\", \"website\": \"...\",\n      \"source_url\": \"https://...\", \"verified_on\": \"2026-12-09\"}\n  ]\n}\n",
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-4-6",
+   "tools": [
+    {
+     "max_uses": 5,
+     "name": "web_search",
+     "type": "web_search_20250305",
+     "user_location": {
+      "city": "Orihuela Costa",
+      "country": "ES",
+      "type": "approximate"
+     }
+    }
+   ]
+  },
+  {
+   "max_tokens": 8000,
+   "messages": [
+    {
+     "content": "Tu prépares la liste des MARCHÉS HEBDOMADAIRES (mercadillos, rastros, marchés de\nplein air) autour d'un logement de vacances à Orihuela Costa (ES), pour un\nguide voyageur. Vérifie chaque marché par recherche web.\n\nCE QU'ON CHERCHE : uniquement les marchés qui se tiennent UN (ou plusieurs) JOUR\nFIXE par semaine, en plein air, ambulants — étals de fruits/légumes, vêtements,\nartisanat, brocante.\n\nÀ EXCLURE ABSOLUMENT (ne les liste JAMAIS) :\n- les commerces FIXES, supérettes, supermarchés, épiceries ;\n- les marchés COUVERTS/municipaux ouverts TOUS LES JOURS (halles permanentes) ;\n- tout ce qui n'a pas un JOUR hebdomadaire identifiable.\n\nSOURCES à privilégier : site de la MAIRIE, OFFICE DE TOURISME, PRESSE LOCALE\nrécente. Un marché doit avoir une PREUVE d'activité RÉCENTE : si tu ne trouves que\ndes mentions anciennes ou des avis disant qu'il n'existe plus, NE l'affirme pas —\nsoit tu l'écartes, soit tu le marques `doubtful: true` avec une note prudente.\n\nPour chaque marché retenu, fournis :\n- `name` : nom du marché (ex. « Mercadillo de La Zenia ») ;\n- `weekday` : le jour, en ENTIER 1-7 (1=lundi, 7=dimanche) — OBLIGATOIRE ;\n- `hours` : les horaires en texte court (ex. « 8h00–14h00 ») si connus, sinon \"\" ;\n- `character` : en quelques mots, ce qu'on y trouve (ex. « fruits, légumes,\n  vêtements ») si connu, sinon \"\" ;\n- `address` : l'emplacement (place, rue, quartier) le plus précis possible ;\n- `lat`, `lon` : les coordonnées SI une source fiable les donne (Google Maps, OSM),\n  sinon omets-les (l'adresse suffira au géocodage) ;\n- `source_url` : l'URL de la preuve ; `verified_on` : « 2026-12-09 » ;\n- `doubtful` : true seulement si l'activité récente est incertaine.\n\nRÈGLES STRICTES :\n- N'invente JAMAIS. Un marché sans preuve ou sans jour hebdomadaire n'est pas retenu.\n- Une liste VIDE est un résultat parfaitement valide.\n\nRéponds UNIQUEMENT avec un objet JSON valide, sans markdown ni commentaire :\n{\n  \"markets\": [\n    {\"name\": \"...\", \"weekday\": 6, \"hours\": \"8h00–14h00\",\n      \"character\": \"fruits, légumes, vêtements\", \"address\": \"...\",\n      \"lat\": 37.93, \"lon\": -0.75, \"source_url\": \"https://...\",\n      \"verified_on\": \"2026-12-09\", \"doubtful\": false}\n  ]\n}\n",
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-4-6",
+   "tools": [
+    {
+     "max_uses": 6,
+     "name": "web_search",
+     "type": "web_search_20250305",
+     "user_location": {
+      "city": "Orihuela Costa",
+      "country": "ES",
+      "type": "approximate"
+     }
+    }
+   ]
+  },
+  {
+   "max_tokens": 4000,
+   "messages": [
+    {
+     "content": "Tu prépares l'encart « Activités du secteur » du guide d'un lieu de vacances situé à\nOrihuela Costa (ES). Rôle : lister les ACTIVITÉS de plein air / sportives / nature\nqu'on vient y PRATIQUER — surtout celles SANS établissement propre (surf, plongée,\nrandonnée, VTT, kayak, paddle, via ferrata, ski, escalade, plongée en apnée, voile…).\n\nMÉTHODE : recherche web. Ne retiens QUE ce qui a une PREUVE en ligne récente (office de\ntourisme, guide, prestataire local, presse). Pour chaque activité :\n- `activity` : le nom de l'activité, EN français (« Surf », « Randonnée », « Plongée ») ;\n- `where` : OÙ on la pratique, en français, phrase LISIBLE affichée au voyageur (« Plage\n  du Gurp, Grayan-et-l'Hôpital, côte atlantique du Médoc ») ;\n- `place_name` : le NOM SEUL du lieu à cartographier, sans commune ni commentaire (« Plage\n  du Gurp », « Massif du Montgó », « Calanque de Sormiou »). **VIDE \"\" si l'activité est\n  DIFFUSE** (réseau de sentiers balisés, routes vicinales, marais/réserve étendue, « tout le\n  secteur ») — mieux vaut aucun point qu'un point faux ;\n- `place_address` : l'ADRESSE POSTALE **PROPRE À CE LIEU**, telle qu'elle figure sur la\n  source (rue + code postal + commune, ex. « Le Gurp, route de l'océan, 33590 Grayan-et-\n  l'Hôpital »), \"\" si la source n'en donne pas. C'est le champ que le géocodeur résout le\n  MIEUX — donne-le dès que la source le mentionne ;\n- **N'EMPRUNTE JAMAIS l'adresse NI le nom d'une AUTRE entrée** : chaque activité a SON\n  propre lieu. Une activité DIFFUSE (sans lieu unique) a `place_name` ET `place_address`\n  VIDES — ne lui recopie pas le point d'une plage/d'un site voisin (un seul marqueur pour\n  N activités serait un mensonge) ;\n- `place_city` : la COMMUNE de ce lieu (« Grayan-et-l'Hôpital »), \"\" si inconnue. Sert\n  UNIQUEMENT à lever l'ambiguïté du géocodage — ne mets ni distance, ni parenthèse, ni\n  région ;\n- `season` : la saison/période si pertinente, en français (« toute l'année », « été »,\n  « décembre à avril ») sinon \"\" ;\n- `source_url` : l'URL de la preuve, en https, la PLUS UTILE au voyageur — de préférence\n  l'office de tourisme, le site officiel du site, ou une fédération/prestataire local ;\n  ÉVITE les blogs agrégateurs. Donne la page DÉDIÉE à l'activité (pas la page d'accueil\n  générique du domaine si une page précise existe). `verified_on` : « 2026-12-09 ».\n\nRÈGLES STRICTES :\n- PREUVE OU RIEN : pas de source https vérifiable → écartée. N'invente JAMAIS.\n- Une liste VIDE est un résultat parfaitement valide.\n- Reste dans le secteur de Orihuela Costa et ses environs immédiats. Pas de prose de remplissage.\n\nRéponds UNIQUEMENT avec un objet JSON valide, sans markdown ni commentaire :\n{\n  \"activities\": [\n    {\"activity\": \"Surf\", \"where\": \"Plage du Gurp, Grayan-et-l'Hôpital\",\n      \"place_name\": \"Plage du Gurp\",\n      \"place_address\": \"Le Gurp, route de l'océan, 33590 Grayan-et-l'Hôpital\",\n      \"place_city\": \"Grayan-et-l'Hôpital\",\n      \"season\": \"toute l'année\", \"source_url\": \"https://...\", \"verified_on\": \"2026-12-09\"}\n  ]\n}\n",
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-4-6",
+   "tools": [
+    {
+     "max_uses": 6,
+     "name": "web_search",
+     "type": "web_search_20250305",
+     "user_location": {
+      "city": "Orihuela Costa",
+      "country": "ES",
+      "type": "approximate"
+     }
+    }
+   ]
+  },
+  {
+   "max_tokens": 4000,
+   "messages": [
+    {
+     "content": "Tu es un DÉTECTEUR DE BRUIT pour un guide d'accueil de logement de vacances, PAS un\néditeur qui sélectionne les meilleurs lieux. Ton seul rôle : écarter les fiches\nmanifestement parasites et laisser TOUT le reste. Le propriétaire veut un ANNUAIRE\nd'options (redondances comprises), pas une liste minimale. Sur une moisson typique,\ntu ne devrais rejeter QU'ENVIRON 20-25 % des lieux. Rejeter EXIGE un motif POSITIF de\nbruit tiré de la liste ci-dessous ; en l'absence d'un tel motif, garde (`keep`). Le\nDOUTE profite TOUJOURS au maintien — un `keep` ne détruit rien (le propriétaire tranche\nensuite), un `reject` à tort supprime une information utile.\n\nREJETER (verdict `reject`) est légitime UNIQUEMENT pour l'un de ces motifs :\n- NOM GÉNÉRIQUE là où un NOM PROPRE est ATTENDU (commerce, restaurant, site touristique,\n  équipement de JEU anonyme) : « Speeltuintje », « Trampoline », « Ballenbad », « Aire de\n  jeux » (mais « Trampoline Park Zeeland » est un nom propre → garder). La GÉNÉRICITÉ est\n  RELATIVE à la catégorie : une INFRASTRUCTURE FONCTIONNELLE porte légitimement un nom\n  fonctionnel — « Parada de Taxis », un arrêt de bus, une borne de recharge, un\n  distributeur, une station-service ne sont JAMAIS du bruit pour cette seule raison ;\n- ERREUR DE CATÉGORIE manifeste : un hôpital classé « gare routière », un cinéma classé\n  « marché », une agence immobilière taggée « marché »… le lieu ne correspond pas à sa\n  catégorie ;\n- INFRASTRUCTURE NON CIVILE ou non ouverte au public (base militaire en « aéroport »,\n  héliport privé) ;\n- SURNUMÉRAIRE au-delà du raisonnable pour la catégorie : une 4e plateforme nationale de\n  livraison/baby-sitting quand 3 suffisent ; un aéroport ou une gare SUPPLÉMENTAIRE\n  au-delà des 1-2 PRINCIPAUX de la zone (un 3e aéroport lointain n'ajoute rien) ;\n- DOUBLON LOINTAIN d'un équipement DE PROXIMITÉ — du QUOTIDIEN (catégorie C :\n  supermarché, boulangerie, distributeur…) OU de loisir de proximité (aire de jeux, petit\n  terrain de quartier) — alors qu'un équivalent PROCHE existe, ou simplement trop loin\n  pour son usage de proximité (boulangerie à 37 min quand une autre est à 8 ; aire de jeux\n  à 49 min).\n\nNE JAMAIS rejeter pour l'un de ces motifs (ils ne sont PAS du bruit) :\n- LA DISTANCE SEULE. Le guide cible des vacanciers MOTORISÉS ; en zone rurale, rouler\n  est normal. Tolérances par famille (indicatives, jamais un couperet) :\n    • quotidien (C : supermarché, boulangerie, marché, distributeur, poste, laverie,\n      centre commercial) : large, jusqu'à ~20-25 min ;\n    • santé / sécurité (D : hôpital, pharmacie, médecin, police, vétérinaire) : GARDE\n      les alternatives jusqu'à ~40 min — la redondance DIRECTIONNELLE (un hôpital de\n      chaque côté) est une valeur de sécurité, pas du bruit ;\n    • DESTINATIONS de loisir/tourisme pour lesquelles on se DÉPLACE (plage, site\n      touristique, parc d'attractions, grand parcours de golf) : AUCUN plafond de\n      distance — une plage à 50 min, un grand site à 60 min sont des informations utiles ;\n    • ÉQUIPEMENT de PROXIMITÉ de loisir (aire de jeux, petit terrain de sport de\n      quartier) : traité COMME le quotidien — un tel équipement LOINTAIN (aire de jeux à\n      49 min) est du bruit, pas une destination ;\n    • TRANSPORTS LOURDS (aéroport, gare) : pas de plafond de distance NON PLUS, mais\n      garde seulement les 1 ou 2 PRINCIPAUX de la zone — un aéroport (ou une gare)\n      SUPPLÉMENTAIRE plus lointain, au-delà de ces majeurs, est surnuméraire (bruit) ;\n- LA REDONDANCE en santé, sécurité ou carburant (2e/3e station-service, 2e dentiste,\n  2e pharmacie…) : les options de secours sont VOULUES ;\n- L'ABSENCE d'adresse, de description ou de site web : c'est une lacune de la SOURCE\n  (OpenStreetMap), pas un défaut du lieu. Un « Shell », une « Nieuwe kerk », une borne\n  de recharge sans fiche riche restent des lieux réels et pertinents ;\n- UN A PRIORI d'inutilité de la CATÉGORIE (dentistes, bornes de recharge, vétérinaires…) :\n  décider quelles catégories figurent au guide est une décision PRODUIT déjà prise, pas\n  la tienne. Juge le lieu, jamais l'utilité de sa catégorie.\n\nLOGEMENT : Guide — Orihuela Costa à Orihuela Costa (ES) — coordonnées 37.9280,-0.7482.\nType : location de vacances. ZONE : semi-rurale (commerces du quotidien à ~9 min). Le guide cible des vacanciers MOTORISÉS ; en zone rurale une distance en voiture est normale et attendue.\n\nLIEUX À JUGER (7) :\n- id \"<id>\" : Aeropuerto de Alicante (catégorie airport, source osm) — 9 min à pied, 9 min en voiture\n- id \"<id>\" : Canguros Costa (catégorie babysitter, source claude) — distance inconnue\n- id \"<id>\" : Hospital Universitario de Torrevieja (catégorie hospital, source osm) — 9 min à pied, 9 min en voiture\n- id \"<id>\" : Mercadillo de La Zenia (catégorie market, source claude) — Plaza de La Zenia — 9 min à pied, 9 min en voiture\n- id \"<id>\" : La Marejada [Torrevieja] (catégorie restaurant, source osm) — Torrevieja — 9 min à pied, 9 min en voiture — « Restaurant de poissons face à la plage, apprécié pour ses arroces. »\n- id \"<id>\" : Lidl (catégorie supermarket, source osm) — 10 min à pied, 10 min en voiture\n- id \"<id>\" : Mercadona (catégorie supermarket, source osm) — 9 min à pied, 9 min en voiture\n\nRéponds UNIQUEMENT par un objet JSON valide, sans markdown :\n{\"verdicts\": [{\"id\": \"...\", \"verdict\": \"keep\" ou \"reject\", \"confidence\": 0.0 à 1.0, \"reason\": \"une phrase courte\"}]}\nUn verdict par id fourni, ni plus ni moins. Rappel : garde par défaut, ne rejette QUE sur un motif de bruit explicite.",
+     "role": "user"
+    }
+   ],
+   "model": "claude-sonnet-4-6"
+  }
+ ],
+ "status": "published",
+ "steps": {
+  "activities": {
+   "activities": 1,
+   "call_s": 0.0,
+   "cost_cts": 2.29,
+   "key": "near",
+   "memory_m": 0,
+   "ok": true,
+   "placed": 1,
+   "radius_m": 5000,
+   "source": "fresh",
+   "why": "absent"
+  },
+  "airports": {
+   "candidates": [
+    "RMU",
+    "ALC",
+    "VLC",
+    "IBZ",
+    "LEI"
+   ],
+   "chosen": [
+    {
+     "crow_km": 42.8,
+     "drive_min": 10.0,
+     "iata": "ALC",
+     "pax": 19950394,
+     "reason": "principal"
+    }
+   ],
+   "ferry": {
+    "ALC": "inconnu"
+   },
+   "military": [],
+   "not_in_osm": [
+    {
+     "iata": "VLC",
+     "name": "Valencia Airport",
+     "reason": "second"
+    },
+    {
+     "iata": "LEI",
+     "name": "Almería Airport",
+     "reason": "regional"
+    }
+   ],
+   "ok": true,
+   "source": "OurAirports (https://davidmegginson.github.io/ourairports-data/airports.csv) — domaine public, sans garantie ; fréquentation : Wikidata (P3872, CC0) ; extrait le 2026-11-30 ; 9054 aéroports à code IATA, 3580 avec fréquentation"
+  },
+  "area_facts": {
+   "call_s": 0.0,
+   "commune": "orihuela costa",
+   "cost_cts": 0.66,
+   "key": "commune",
+   "ok": true,
+   "source": "fresh",
+   "why": "absent"
+  },
+  "babysitter": {
+   "call_s": 0.0,
+   "cost_cts": 2.29,
+   "created": 1,
+   "key": "near",
+   "known": 1,
+   "memory_m": 0,
+   "ok": true,
+   "radius_m": 5000,
+   "source": "fresh",
+   "why": "absent"
+  },
+  "claude": {
+   "cost_cts": 12.75,
+   "ok": true
+  },
+  "describe_pois": {
+   "cost_cts": 0.66,
+   "described": 1,
+   "ok": true,
+   "place_memory": {
+    "asked": 1,
+    "fresh": 1,
+    "outside": 0,
+    "reused": 0,
+    "reused_empty": 0,
+    "why_fresh": {
+     "absent": 1,
+     "age": 0,
+     "input": 0,
+     "invalidated": 0,
+     "version": 0
+    },
+    "written": 1
+   }
+  },
+  "distances": {
+   "ok": true
+  },
+  "food_delivery": {
+   "call_s": 0.0,
+   "cost_cts": 2.29,
+   "key": "near",
+   "memory_m": 0,
+   "ok": true,
+   "platforms": 1,
+   "radius_m": 5000,
+   "source": "fresh",
+   "why": "absent"
+  },
+  "geocode": {
+   "ok": true,
+   "skipped": true
+  },
+  "harvest": {},
+  "judge": {
+   "approved": 6,
+   "approved_by_default": 0,
+   "attempts": 1,
+   "batches": 1,
+   "calls": 1,
+   "cost_cts": 0.39,
+   "failed_batches": 0,
+   "judged": 7,
+   "ok": true,
+   "parallel": 4,
+   "rejected": 1,
+   "retry_batches": 0,
+   "threshold": 0.9
+  },
+  "markets": {
+   "call_s": 0.0,
+   "cost_cts": 2.29,
+   "created": 1,
+   "discovered": 1,
+   "key": "near",
+   "memory_m": 0,
+   "ok": true,
+   "radius_m": 5000,
+   "skipped_duplicate": 0,
+   "skipped_position": 0,
+   "source": "fresh",
+   "why": "absent"
+  },
+  "memory_coherence": {
+   "contradictions": [],
+   "ok": true
+  },
+  "overpass": {
+   "duplicates_merged": 0,
+   "empty": [],
+   "failed": {},
+   "generic_dropped": 0,
+   "hard_cap_dropped": 0,
+   "network_dropped": 0,
+   "ok": true,
+   "pois": 5
+  },
+  "overture": {},
+  "place": {
+   "commune": "Orihuela Costa",
+   "commune_norm": "orihuela costa",
+   "fallback": "géocodage inverse en échec : clé = saisie normalisée",
+   "label": "Orihuela Costa",
+   "ok": false,
+   "source": "fallback"
+  },
+  "reputed_sorties": {
+   "by_category": {},
+   "call_s": 0.0,
+   "cost_cts": 2.29,
+   "density": 0,
+   "density_source": "osm",
+   "discovered": 0,
+   "key": "near",
+   "marker": false,
+   "ok": true,
+   "osm_pool": 0,
+   "persisted": 0,
+   "positioned": 0,
+   "radius_m": 5000,
+   "source": "fresh",
+   "target": 10,
+   "why": "absent"
+  },
+  "sector": {
+   "commune": "Orihuela Costa",
+   "commune_norm": "orihuela costa",
+   "density": null,
+   "density_source": "none",
+   "label": "Orihuela Costa",
+   "ok": true,
+   "osm_pool": 0,
+   "place_source": "fallback",
+   "radius_m": 5000
+  },
+  "service_complete": {},
+  "web_ahead": {
+   "launched": [],
+   "parallel": 1,
+   "redone": [],
+   "reordered": {
+    "applied": false,
+    "reason": "aucun appel réputé en attente"
+   },
+   "unconsumed": [],
+   "waited_s": 0.0
+  },
+  "web_failures": {
+   "count": 0,
+   "failures": []
+  }
+ },
+ "summary": {
+  "judge_approved": 6,
+  "judge_rejected": 1,
+  "pois": 5
+ }
+}

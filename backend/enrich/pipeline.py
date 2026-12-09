@@ -237,7 +237,11 @@ def _harvest_airports(conn, job_id: str, prop: dict, origin: tuple, http_client,
                        for c in trace.get("chosen") or []) or "aucun"
     _progress(f"  ✓ aéroports : {chosen}"
               + (f" — absents d'OSM : {', '.join(m['iata'] for m in trace['not_in_osm'])}"
-                 if trace.get("not_in_osm") else ""))
+                 if trace.get("not_in_osm") else "")
+              # V2-112b : écartés car le service s'est rabattu loin du point demandé.
+              + (" — injoignables par la route : " + ", ".join(
+                  f"{u['iata']} (rabattu de {u['snap_m']} m)" for u in trace["unreachable"])
+                 if trace.get("unreachable") else ""))
 
 
 def _cap_by_travel(code: str, pois: list[dict]) -> list[dict]:

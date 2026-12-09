@@ -647,7 +647,12 @@ def apply_drive_cap(pois: list[dict], preferred_m: int,
     le temps de route dépasse le plafond de pertinence (V2-44 volet 3). Renvoie
     `(gardés, n_retirés)`. Les POI DANS le rayon de préférence sont toujours gardés (ils
     sont réellement proches) ; sans plafond (None) ou sans `drive_min`/`crow_m` connu →
-    inchangé. En zone dense (tout dans la préférence), ne retire jamais rien."""
+    inchangé. En zone dense (tout dans la préférence), ne retire jamais rien.
+
+    V2-112b : un lieu INJOIGNABLE en voiture (point rabattu au-delà du seuil OSRM,
+    `distance.compute_distances` pose `_unreachable["drive"]`) a un temps de route
+    infini : il est traité comme HORS PLAFOND — retiré s'il est hors du rayon de
+    préférence dans une catégorie plafonnée ; gardé SANS temps sinon."""
     if not hard_cap_drive_min:
         return pois, 0
     kept: list[dict] = []
@@ -656,7 +661,9 @@ def apply_drive_cap(pois: list[dict], preferred_m: int,
         crow = p.get("crow_m")
         drive = p.get("drive_min")
         beyond_preferred = crow is not None and crow > preferred_m
-        if beyond_preferred and drive is not None and drive > hard_cap_drive_min:
+        unreachable = "drive" in (p.get("_unreachable") or {})
+        if beyond_preferred and (unreachable or (drive is not None
+                                                 and drive > hard_cap_drive_min)):
             dropped += 1
         else:
             kept.append(p)
