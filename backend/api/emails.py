@@ -510,6 +510,65 @@ def watchdog_restart_email(reason: str, when_utc: str) -> Email:
         "Redémarrage automatique du serveur", body_html))
 
 
+def watchdog_unreachable_open_email(*, since_utc: str, detail: str) -> Email:
+    """Alerte d'exploitation (OPS-9) : le site est injoignable DE L'EXTÉRIEUR alors que
+    l'application et Caddy répondent en local — le réseau du serveur manque. Le
+    watchdog ne relance RIEN (une relance n'y peut rien et interrompt ce qui tourne).
+    Souvent envoyée en retard : le réseau manque, justement."""
+    subject = f"{_BRAND} — site injoignable de l'extérieur (serveur sain)"
+    text = (
+        "Bonjour,\n\n"
+        f"Depuis {since_utc}, {_BRAND} ne répond plus par son adresse publique "
+        f"({detail or 'échec /health'}), mais l'application et Caddy répondent "
+        "normalement sur le serveur lui-même.\n\n"
+        "C'est le réseau du serveur qui manque (adresse, DHCP, hébergeur) : le "
+        "watchdog ne relance rien. Un second message dira quand le site est de "
+        "nouveau joignable, et combien de temps cela a duré.\n\n"
+        "À regarder : journalctl -u systemd-networkd, ip addr.\n\n"
+        f"— Supervision {_BRAND}"
+    )
+    body_html = (
+        '<p style="margin:0 0 12px;">Bonjour,</p>'
+        f'<p style="margin:0 0 12px;">Depuis <strong>{_html.escape(since_utc)}</strong>, '
+        f'{_html.escape(_BRAND)} ne répond plus par son adresse publique, mais '
+        "l'application et Caddy répondent normalement sur le serveur lui-même.</p>"
+        f'<p style="margin:0 0 16px;padding:12px 14px;background:{_SAND};'
+        f'border-radius:8px;font-size:14px;color:{_INK};">'
+        f"{_html.escape(detail or 'échec /health')}</p>"
+        f'<p style="margin:0;font-size:14px;color:{_MUTED};">Le réseau du serveur '
+        "manque : aucune relance. À regarder : <code>journalctl -u systemd-networkd"
+        "</code>.</p>"
+    )
+    return Email(subject=subject, text=text, html=_shell(
+        "Site injoignable de l'extérieur", body_html))
+
+
+def watchdog_unreachable_close_email(*, since_utc: str, until_utc: str,
+                                     duration: str) -> Email:
+    """Fin d'un épisode « injoignable de l'extérieur » (OPS-9), avec sa durée."""
+    subject = f"{_BRAND} — site de nouveau joignable ({duration})"
+    text = (
+        "Bonjour,\n\n"
+        f"{_BRAND} est de nouveau joignable de l'extérieur depuis {until_utc}.\n"
+        f"Coupure vue de l'extérieur : {since_utc} → {until_utc}, soit {duration}.\n\n"
+        "L'application n'a pas été relancée (elle répondait en local).\n\n"
+        f"— Supervision {_BRAND}"
+    )
+    body_html = (
+        '<p style="margin:0 0 12px;">Bonjour,</p>'
+        f'<p style="margin:0 0 12px;">{_html.escape(_BRAND)} est de nouveau joignable '
+        f'de l\'extérieur depuis <strong>{_html.escape(until_utc)}</strong>.</p>'
+        f'<p style="margin:0 0 16px;padding:12px 14px;background:{_SAND};'
+        f'border-radius:8px;font-size:14px;color:{_INK};">'
+        f"{_html.escape(since_utc)} → {_html.escape(until_utc)} — "
+        f"<strong>{_html.escape(duration)}</strong></p>"
+        f'<p style="margin:0;font-size:14px;color:{_MUTED};">L\'application n\'a pas '
+        "été relancée (elle répondait en local).</p>"
+    )
+    return Email(subject=subject, text=text, html=_shell(
+        "Site de nouveau joignable", body_html))
+
+
 def offsite_backup_failed_email(reason: str, when_utc: str, local_file: str) -> Email:
     """Alerte d'exploitation (OPS-8) : la copie HORS SITE de la sauvegarde nocturne a
     échoué. Même patron que `watchdog_restart_email`. `reason` est un message humain

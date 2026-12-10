@@ -893,33 +893,77 @@ def check_content(ctx: Context) -> Section:
 
 @check("Watchdog")
 def check_watchdog(ctx: Context) -> Section:
+    """Relances automatiques ET épisodes « injoignable de l'extérieur » (OPS-9), comptés
+    et signalés SÉPARÉMENT : une relance dit « l'application est tombée », un épisode
+    injoignable dit « le réseau du serveur a manqué, l'application répondait ». Une
+    ligne d'historique sans `type` (d'avant OPS-9) est une relance."""
     s = Section()
     path = Path(ctx.get("CASAGUIDE_WATCHDOG_HISTORY",
                         "/var/lib/casaguide/watchdog-restarts.jsonl"))
-    events = []
-    for line in (_read_text(path) or "").splitlines():
-        try:
-            events.append(json.loads(line))
-        except ValueError:
-            continue
     if not path.exists():
         s.lines.append("historique absent (aucun redémarrage automatique enregistré "
                        "depuis OPS-8)")
         return s
-    cutoff = ctx.now.timestamp() - WATCHDOG_WINDOW_D * 86400
-    recent = [e for e in events if float(e.get("at") or 0) >= cutoff]
+    events = []
+    for line in (_read_text(path) or "").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            e.setdefault("type", "restart")
+            events.append(e)
     if not events:
         s.lines.append("aucun redémarrage automatique enregistré")
         return s
-    last = events[-1]
-    when = _dt.datetime.fromtimestamp(float(last["at"])).astimezone()
-    s.lines.append(f"dernier redémarrage automatique : {_fmt_dt(when)} "
-                   f"({last.get('service')}) — {len(recent)} sur "
-                   f"{WATCHDOG_WINDOW_D} jours")
-    if recent:
-        s.alerts.append(f"watchdog : {len(recent)} redémarrage(s) automatique(s) en "
-                        f"{WATCHDOG_WINDOW_D} jours, dernier le {_fmt_dt(when)}")
+    cutoff = ctx.now.timestamp() - WATCHDOG_WINDOW_D * 86400
+
+    def _when(e):
+        return _dt.datetime.fromtimestamp(float(e.get("at") or 0)).astimezone()
+
+    restarts = [e for e in events if e["type"] == "restart"]
+    if restarts:
+        recent = [e for e in restarts if float(e.get("at") or 0) >= cutoff]
+        last = restarts[-1]
+        s.lines.append(f"relances : dernier redémarrage automatique : "
+                       f"{_fmt_dt(_when(last))} ({last.get('service')}) — "
+                       f"{len(recent)} sur {WATCHDOG_WINDOW_D} jours")
+        if recent:
+            s.alerts.append(f"watchdog : {len(recent)} redémarrage(s) automatique(s) en "
+                            f"{WATCHDOG_WINDOW_D} jours, dernier le "
+                            f"{_fmt_dt(_when(recent[-1]))}")
+    else:
+        s.lines.append("relances : aucun redémarrage automatique enregistré")
+
+    eps = [e for e in events if e["type"] == "unreachable"]
+    if eps:
+        recent = [e for e in eps if float(e.get("at") or 0) >= cutoff]
+        last = eps[-1]
+        start = _dt.datetime.fromtimestamp(float(last.get("start") or 0)).astimezone()
+        dur = _fmt_duration(float(last.get("duration_s") or 0))
+        total = _fmt_duration(sum(float(e.get("duration_s") or 0) for e in recent))
+        s.lines.append(f"injoignable de l'extérieur (application saine en local) : "
+                       f"dernier épisode {_fmt_dt(start)} → {_fmt_dt(_when(last))} "
+                       f"({dur}) — {len(recent)} sur {WATCHDOG_WINDOW_D} jours, "
+                       f"{total} au total")
+        if recent:
+            r = recent[-1]
+            s.alerts.append(f"réseau : {len(recent)} épisode(s) injoignable(s) de "
+                            f"l'extérieur en {WATCHDOG_WINDOW_D} jours (sans relance, "
+                            f"application saine), dernier le {_fmt_dt(_when(r))}, "
+                            f"durée {_fmt_duration(float(r.get('duration_s') or 0))}")
+    else:
+        s.lines.append("injoignable de l'extérieur : aucun épisode enregistré")
     return s
+
+
+def _fmt_duration(seconds: float) -> str:
+    """« 45 s », « 30 min », « 2 h 05 » (même forme que ops/watchdog.fmt_duration)."""
+    sec = int(round(seconds))
+    if sec < 60:
+        return f"{sec} s"
+    m = sec // 60
+    return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d}"
 
 
 # ── Lecture de fichiers (jamais d'écriture) ──────────────────────────────────

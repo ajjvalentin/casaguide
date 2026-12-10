@@ -32,7 +32,8 @@ def test_below_threshold_takes_no_action():
     restarts, notifies = [], []
     for i in range(2):                          # 2 échecs seulement
         state = wd.run_once(
-            state, probe_public=_fail(), probe_caddy=lambda: _ok(),
+            state, probe_public=_fail(), probe_app=_fail(),
+            probe_caddy=lambda: _ok(),
             restart=restarts.append, notify=lambda r, n: notifies.append(r),
             now=1000 + i, threshold=3, cooldown_s=600)
     assert state["failures"] == 2
@@ -44,7 +45,8 @@ def test_third_failure_restarts_casaguide_alerts_and_logs():
     restarts, notifies = [], []
     state = wd.run_once(
         state, probe_public=_fail("503 database: OperationalError"),
-        probe_caddy=lambda: _ok(),
+        probe_app=_fail("503 database: OperationalError"),
+            probe_caddy=lambda: _ok(),
         restart=restarts.append, notify=lambda r, n: notifies.append((r, n)),
         now=2000, threshold=3, cooldown_s=600)
     assert restarts == ["casaguide"]            # action
@@ -52,14 +54,16 @@ def test_third_failure_restarts_casaguide_alerts_and_logs():
     reason, when = notifies[0]
     assert "3 échecs" in reason and "casaguide redémarré" in reason and "503" in reason
     assert when == 2000
-    assert state == {"failures": 0, "last_restart": 2000}   # compteur remis, restart mémorisé
+    assert state == {"failures": 0, "last_restart": 2000,   # compteur remis,
+                     "unreachable": None}                  # restart mémorisé
 
 
 def test_success_resets_the_counter():
     state = {"failures": 2, "last_restart": None}
     restarts = []
     state = wd.run_once(
-        state, probe_public=lambda: _ok(), probe_caddy=lambda: _ok(),
+        state, probe_public=lambda: _ok(), probe_app=_fail(),
+            probe_caddy=lambda: _ok(),
         restart=restarts.append, notify=lambda r, n: None, now=3000)
     assert state["failures"] == 0 and restarts == []   # un succès efface l'ardoise
 
@@ -70,14 +74,16 @@ def test_cooldown_prevents_a_second_restart_then_allows_after():
     for _ in range(3):                              # 3 échecs DANS le cooldown
         now += 30
         state = wd.run_once(
-            state, probe_public=_fail("x"), probe_caddy=lambda: _ok(),
+            state, probe_public=_fail("x"), probe_app=_fail("x"),
+            probe_caddy=lambda: _ok(),
             restart=restarts.append, notify=lambda r, n: None,
             now=now, threshold=3, cooldown_s=600)
     assert restarts == []                            # jamais de 2e restart dans les 10 min
     assert state["failures"] == 3                    # compteur conservé
     # Après le cooldown, un nouvel échec redémarre bien.
     state = wd.run_once(
-        state, probe_public=_fail("x"), probe_caddy=lambda: _ok(),
+        state, probe_public=_fail("x"), probe_app=_fail("x"),
+            probe_caddy=lambda: _ok(),
         restart=restarts.append, notify=lambda r, n: None,
         now=5000 + 601, threshold=3, cooldown_s=600)
     assert restarts == ["casaguide"]
@@ -88,7 +94,8 @@ def test_caddy_unresponsive_restarts_caddy():
     restarts, notifies = [], []
     state = wd.run_once(
         state, probe_public=_fail("injoignable (ConnectError)"),
-        probe_caddy=lambda: wd.Probe(False),     # Caddy muet localement
+        probe_app=lambda: _ok(),
+            probe_caddy=lambda: wd.Probe(False),     # Caddy muet localement
         restart=restarts.append, notify=lambda r, n: notifies.append(r),
         now=1000, threshold=3, cooldown_s=600)
     assert restarts == ["caddy"]
@@ -103,10 +110,11 @@ def test_notify_failure_never_blocks_the_restart():
         raise RuntimeError("smtp down")
 
     state = wd.run_once(
-        state, probe_public=_fail("x"), probe_caddy=lambda: _ok(),
+        state, probe_public=_fail("x"), probe_app=_fail("x"),
+            probe_caddy=lambda: _ok(),
         restart=restarts.append, notify=boom, now=1000, threshold=3, cooldown_s=600)
     assert restarts == ["casaguide"]                 # l'auto-guérison a eu lieu
-    assert state == {"failures": 0, "last_restart": 1000}
+    assert state == {"failures": 0, "last_restart": 1000, "unreachable": None}
 
 
 def test_caddy_probe_only_when_public_fails():
@@ -115,7 +123,8 @@ def test_caddy_probe_only_when_public_fails():
     wd.run_once(
         {"failures": 0, "last_restart": None},
         probe_public=lambda: _ok(),
-        probe_caddy=lambda: caddy_calls.append(1) or wd.Probe(True),
+        probe_app=lambda: _ok(),
+            probe_caddy=lambda: caddy_calls.append(1) or wd.Probe(True),
         restart=lambda s: None, notify=lambda r, n: None, now=1000)
     assert caddy_calls == []
 
@@ -163,11 +172,12 @@ def test_restart_is_recorded_in_persistent_history(tmp_path):
     hist = tmp_path / "lib" / "watchdog-restarts.jsonl"
     wd.run_once(
         {"failures": 2, "last_restart": None}, probe_public=_fail("503 x"),
-        probe_caddy=lambda: _ok(), restart=lambda s: None,
+        probe_app=_fail("503 x"),
+            probe_caddy=lambda: _ok(), restart=lambda s: None,
         notify=lambda r, n: None, now=1234.0, threshold=3, cooldown_s=600,
         record=lambda svc, reason, now: wd.append_history(str(hist), svc, reason, now))
     rows = [json.loads(l) for l in hist.read_text().splitlines()]
-    assert rows == [{"at": 1234.0, "service": "casaguide",
+    assert rows == [{"type": "restart", "at": 1234.0, "service": "casaguide",
                      "reason": rows[0]["reason"]}]
     assert "casaguide redémarré" in rows[0]["reason"]
 
@@ -179,6 +189,7 @@ def test_history_failure_never_blocks_the_restart():
         raise OSError("disque plein")
     wd.run_once(
         {"failures": 2, "last_restart": None}, probe_public=_fail(),
-        probe_caddy=lambda: _ok(), restart=restarts.append,
+        probe_app=_fail(),
+            probe_caddy=lambda: _ok(), restart=restarts.append,
         notify=lambda r, n: None, now=1.0, threshold=3, cooldown_s=600, record=broken)
     assert restarts == ["casaguide"]

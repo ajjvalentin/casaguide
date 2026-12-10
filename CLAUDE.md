@@ -2843,6 +2843,23 @@ exposé, peer auth).
      des symptômes qui désignent le mauvais coupable (champ manquant, `undefined`
      affiché). Devant un symptôme « front OK / données absentes » après déploiement,
      **vérifier d'abord le journal des migrations**, pas le code applicatif.
+- **Une sonde par l'adresse publique ne distingue pas une panne de l'application d'une
+  coupure du réseau (OPS-9, 10/12)** : le watchdog sondait `https://holaguia.com/health`
+  seul ; les 9 et 10/12, la machine a perdu son adresse DHCP après les mises à jour
+  automatiques (06:47 → 07:16:57) et il a relancé `casaguide` cinq fois pour rien —
+  l'application n'était jamais tombée, et une relance interrompt ce qui tourne (une
+  génération de guide propriétaire est perdue, une commande voyageur repart de zéro).
+  Règle : **avant de guérir, regarder de l'intérieur.** `ops/watchdog.py` sonde, quand le
+  public échoue, l'application en local (`CASAGUIDE_WATCHDOG_APP_URL`, défaut
+  `http://127.0.0.1:8000/health`, l'adresse d'uvicorn de `ops/casaguide.service` — à
+  garder alignées) puis Caddy en local ; seule une panne LOCALE compte pour la relance
+  (mêmes seuil et délai). Tout sain en local = épisode « injoignable de l'extérieur » :
+  aucune relance, e-mail à l'ouverture (retenté à chaque passage, sinon envoyé à la
+  fermeture) et à la fermeture avec la durée, ligne `type: unreachable` dans
+  l'historique (une ligne sans `type` = `restart`) ; la recette les compte et les
+  signale SÉPARÉMENT (`watchdog : …` / `réseau : …`). `decide` reste PUR. Couvert par
+  `tests/test_watchdog_network.py` (rejeu du 10/12) et `tests/test_watchdog.py`.
+  Runbook : `docs/deploiement.md` § 2septies, `docs/ops.md` § 2.
 
 ## Leçons de méthode — à ne jamais réapprendre (consignées V2-75, 17/09/2026)
 

@@ -46,8 +46,18 @@ ne pas le renommer.
 
 - Sonde `/health` **par Caddy** (`https://holaguia.com/health`, le chemin réel du
   client — Caddy compris), délai court.
-- Après **3 échecs consécutifs** → `systemctl restart casaguide` (et si **Caddy**
-  lui-même ne répond pas localement → `restart caddy`).
+- **OPS-9 — avant de relancer, il regarde de l'intérieur.** Quand la sonde publique
+  échoue, il sonde l'application **en local** (`http://127.0.0.1:8000/health`, sans
+  Caddy ni réseau public) puis, si elle répond, Caddy en local. Seule une panne
+  **locale** compte pour la relance :
+  - application locale en échec **3 fois de suite** → `systemctl restart casaguide` ;
+  - application saine, **Caddy** local muet 3 fois → `restart caddy` ;
+  - application et Caddy sains en local, sonde publique en échec → **aucune relance**
+    : épisode « injoignable de l'extérieur » (c'est le réseau du serveur — cas des
+    9-10/12, DHCP perdu après les mises à jour automatiques). Ouvert au 3e passage
+    consécutif ; un e-mail à l'ouverture (dès que le réseau le permet, sinon à la
+    fermeture), un à la fermeture avec la durée ; une ligne `type: unreachable`
+    (début, fin, durée) dans l'historique.
 - **Cooldown de 10 min** après un redémarrage : jamais de boucle. Compteur remis à
   zéro au premier succès.
 - **Email à André** après un redémarrage (mailer Infomaniak existant) : « Holaguia
@@ -58,6 +68,8 @@ Journal type (`journalctl -u casaguide-watchdog`) :
 ```
 watchdog : 3 échecs consécutifs /health (503 database: OperationalError) → casaguide redémarré
 watchdog : alerte de redémarrage envoyée à andre@…
+watchdog : /health public en échec (injoignable (ConnectError)), application et Caddy sains en local → injoignable de l'extérieur, aucune relance (épisode ouvert)
+watchdog : épisode « injoignable de l'extérieur » fermé — 10/12/2026 06:46:57 UTC → 10/12/2026 07:16:57 UTC (30 min)
 ```
 
 ### Configuration
@@ -71,6 +83,9 @@ CASAGUIDE_OPS_EMAIL=andre@exemple.com     # destinataire des alertes (sinon : jo
 Réglages facultatifs (défauts entre parenthèses) : `CASAGUIDE_WATCHDOG_THRESHOLD`
 (3), `CASAGUIDE_WATCHDOG_COOLDOWN_S` (600), `CASAGUIDE_WATCHDOG_TIMEOUT_S` (8),
 `CASAGUIDE_WATCHDOG_URL` (`https://holaguia.com/health`),
+`CASAGUIDE_WATCHDOG_APP_URL` (`http://127.0.0.1:8000/health`, OPS-9 — doit suivre
+`--host/--port` de `ops/casaguide.service`),
+`CASAGUIDE_WATCHDOG_HISTORY` (`/var/lib/casaguide/watchdog-restarts.jsonl`),
 `CASAGUIDE_WATCHDOG_CADDY_URL` (`http://127.0.0.1:80/`),
 `CASAGUIDE_WATCHDOG_STATE` (`/run/casaguide-watchdog.json`).
 

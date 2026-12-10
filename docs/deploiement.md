@@ -1169,11 +1169,42 @@ fichier écrit, aucun appel payant, aucun secret, quelques secondes), à coller 
 servie), disque, mémoire, démarrage système, dernière sauvegarde locale, dernière copie
 hors site, dernière revérification nocturne, dernière génération de guide voyageur
 (durée, coût, étapes > 5 s, collectes fraîches et leur raison, lots du juge), watchdog
-(redémarrages automatiques sur 7 jours). Le bloc final **« À REGARDER »** ne liste que
+(**deux lignes distinctes**, OPS-9 : les relances automatiques — dernière, nombre sur 7
+jours — et les épisodes « injoignable de l'extérieur » — dernier, durée, nombre et durée
+cumulée sur 7 jours). Le bloc final **« À REGARDER »** ne liste que
 l'anormal (service arrêté, `/health` ≠ 200 ou autre version que le dépôt, sauvegarde
 ou copie hors site > 26 h ou absente, disque > 80 %, mémoire > 90 %, lot du juge en
-échec, logement en échec à la revérification, redémarrage automatique récent), sinon
-« rien à signaler ».
+échec, logement en échec à la revérification, redémarrage automatique récent —
+`watchdog : …` —, épisode injoignable récent — `réseau : …`, signalé à part : ce n'est
+pas l'application), sinon « rien à signaler ».
+
+### 2septies. Le site injoignable mais l'application saine (OPS-9)
+
+Constat des 9 et 10/12 : cinq relances de `casaguide` (« injoignable (ConnectError) »)
+alors que l'application n'était jamais tombée ; la machine avait perdu son adresse
+(`systemd-networkd` : « ens3: DHCPv4 address … acquired » à 07:16:57 le 10/12, juste
+après la fin des mises à jour automatiques à 06:47). Une sonde par l'adresse publique ne
+distingue pas une panne de l'application d'une coupure du réseau, et une relance
+interrompt ce qui tourne.
+
+Depuis OPS-9, le watchdog (`docs/ops.md` § 2) sonde aussi l'application **en local**
+(`CASAGUIDE_WATCHDOG_APP_URL`, défaut `http://127.0.0.1:8000/health` — l'adresse
+d'écoute d'uvicorn dans `ops/casaguide.service` ; aucun port ouvert, aucune unité
+modifiée) et ne relance que sur panne **locale** (mêmes seuil et délai qu'avant).
+Application et Caddy sains en local + sonde publique en échec = **épisode « injoignable
+de l'extérieur »** : aucune relance, un e-mail à l'ouverture (souvent reçu au retour du
+réseau), un à la fermeture avec la durée, une ligne dans
+`/var/lib/casaguide/watchdog-restarts.jsonl` :
+
+```json
+{"type": "unreachable", "at": 1796887017.0, "start": 1796885217.0, "end": 1796887017.0, "duration_s": 1800.0, "detail": "injoignable (ConnectError)"}
+```
+
+Les lignes d'avant OPS-9 (sans `type`) restent lues comme des relances. Un épisode en
+cours au moment d'un redémarrage de la machine est perdu (l'état vit en `/run`). La
+**cause** de la perte du réseau (DHCP après les mises à jour) se traite sur le serveur,
+hors dépôt. À regarder pendant un épisode : `journalctl -u systemd-networkd`,
+`ip addr show ens3`, `journalctl -u casaguide-watchdog`.
 
 Code de sortie : 0 rien à signaler, 1 anomalie(s), 2 erreur de la recette. Dans
 `deploy.sh`, le déploiement est déjà fait : la recette ne l'annule jamais (code 0),
