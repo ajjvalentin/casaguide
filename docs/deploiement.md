@@ -1154,6 +1154,47 @@ CASAGUIDE_GEOCODE_FALLBACK=ES
 - **Mention de la source** : « CC-BY 4.0 scne.es » ajoutée au pied du guide (« … données
   OpenStreetMap ») seulement si une position affichée en vient.
 
+### 1.33 Banc de qualification calibré ; rejeu des contrôles (V2-117)
+
+Aucune migration, aucun réglage nouveau, aucun changement de la fabrication des guides.
+Seuls changent les contrôles du banc, son rapport, `ops/qualify_country.py` et
+`ops/airports_abroad.py`.
+
+```bash
+# Rejouer les contrôles d'aujourd'hui sur un passage existant (rien régénéré, rien payé ;
+# seuls les sites web sont relevés de nouveau, deux essais espacés de 20 s) :
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/qualify_country.py ES --recheck ae0e522f
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/qualify_country.py ES --recheck 030d60ee
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/qualify_country.py ES --recheck c203868b
+```
+
+Le rejeu écrit `backend/var/qualification/ES-AAAA-MM-JJ-reverif-<passage>-HHMMSS.md` (le
+rapport d'origine reste), et en base seulement `report`, `report_path` et `verdict` du
+passage (`report.recheck` garde le verdict et le fichier d'origine). Il ne se combine pas
+avec `--run`, `--sites` ni `--restart`.
+
+Ce que dit désormais le rapport :
+
+- **Numéros d'urgence** : vert si chaque guide a un numéro vraisemblable et qu'un numéro au
+  moins est commun aux guides ; orange si aucun n'est commun ; rouge si un guide n'en a
+  aucun. Les numéros propres à une commune sont listés sous « À vérifier par l'auditeur ».
+- **Sites web** : seuls les MORTS (404, 410, nom de domaine inexistant, aux deux essais)
+  comptent dans le pourcentage ; les INDÉTERMINÉS (refus d'automate, 5xx, délai, connexion
+  refusée) sont listés à l'auditeur.
+- **Distance à l'ancre** : une fiche créée par une passe web est jugée sur la borne de sa
+  passe, lue dans les réglages du pipeline (`CASAGUIDE_WEB_PLACE_MAX_HOME_M` pour les
+  estancos, etc.).
+- **Aéroports** (nouveau) : liste par guide (pays, rôle, temps) ; rouge sans aéroport ;
+  orange si le principal est dans un autre pays, ou si un temps dépasse la borne du
+  pipeline pour son rôle ; écartés « injoignables par la route » rappelés.
+- **Pannes techniques** : l'alerte « incohérence mémoire/coût » est un orange expliqué
+  (collecte partielle des règles de service étiquetée « mémoire » par le pipeline ; coût
+  réel, non corrigé).
+- **Estimation à blanc** : médiane des derniers guides du pays, et la phrase « le coût
+  réel dépend de ce qui est déjà en mémoire ».
+
+`ops/airports_abroad.py` compte à part les aéroports de pays inconnu (« ? »).
+
 ### 2sexies. Recette en une commande (OPS-8)
 
 À la fin de chaque `deploy.sh`, et à la demande :

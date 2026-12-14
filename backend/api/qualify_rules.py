@@ -49,8 +49,11 @@ SCAN_MAX_MEMORY_MB = 1024
 
 DEFAULT_MAX_COST_CTS = 1500          # mission
 SITES_PER_COUNTRY = 3                # mission
-# Estimation À BLANC : le coût et la durée les plus élevés des derniers guides voyageur
-# RÉELLEMENT générés (base), à défaut ces valeurs de repli.
+# Estimation À BLANC (V2-117) : la MÉDIANE du coût des derniers guides voyageur
+# RÉELLEMENT générés DU PAYS (à défaut, de tous pays ; à défaut, les valeurs de repli).
+# Le maximum annonçait 9,72 € quand le passage réel coûtait 1,14 € (secteurs déjà en
+# mémoire) : la médiane dit le cas courant, le rapport dit que le réel dépend de la
+# mémoire. La durée reste le maximum (prudence sur l'attente, pas sur l'argent).
 ESTIMATE_HISTORY_N = 20
 ESTIMATE_FALLBACK_COST_CTS = 400
 ESTIMATE_FALLBACK_DURATION_S = 900
@@ -84,6 +87,9 @@ DIST_TOLERANCE = 1.2
 DIST_AIRPORT_MAX_M = 400_000         # repli de la règle des aéroports (V2-96 : ≤ 400 km)
 DIST_FALLBACK_MAX_M = 30_000         # catégorie sans rayon connu
 DIST_RED_PCT = 5.0                   # mission
+# V2-117 : une fiche créée par une PASSE WEB n'est pas jugée sur le rayon de sa catégorie
+# mais sur la borne que le pipeline applique à CETTE passe, lue dans les MÊMES réglages
+# (`qualify_checks.web_pass_bound_m`) — aucune valeur propre au banc ici.
 DIST_ORANGE_PCT = 2.0
 
 # Cohérence — téléphone au format du pays (indicatif seulement : aucune bibliothèque de
@@ -91,20 +97,37 @@ DIST_ORANGE_PCT = 2.0
 PHONE_RED_PCT = 5.0                  # mission
 PHONE_ORANGE_PCT = 2.0
 
-# Cohérence — sites web qui répondent. Échantillon borné, une requête par site, délai
-# court, rythme limité. « Répond » = 2xx/3xx, ou un refus d'automate (401/403/405/429 :
-# le serveur est vivant) ; « en erreur » = 404/410/5xx, délai dépassé, connexion refusée.
+# Cohérence — sites web (V2-117 : trois classes). Échantillon borné, une requête par
+# site, délai court, rythme limité ; un SECOND essai, espacé, pour tout site qui n'est pas
+# vivant au premier. VIVANT = 2xx/3xx (à l'un des deux essais). MORT = 404/410, ou nom de
+# domaine inexistant (résolution DNS « ce nom n'existe pas », cf. `qualify.probe_error`),
+# aux DEUX essais. INDÉTERMINÉ = tout le reste (401/403/405/406/429, autres 4xx, 5xx,
+# délai dépassé, connexion refusée, panne DNS temporaire) : listé à part, ne pèse pas.
+# Les pourcentages du verdict ne comptent QUE les morts (seuils inchangés).
 WEB_SAMPLE_MAX = 20
 WEB_TIMEOUT_S = 5.0
 WEB_PACE_S = 0.5
-WEB_ALIVE_REFUSALS = frozenset({401, 403, 405, 429})
-WEB_RED_PCT = 15.0                   # mission
-WEB_ORANGE_PCT = 5.0                 # mission
+WEB_RETRY_GAP_S = 20.0               # écart avant le second essai (laisser passer un pic)
+WEB_DEAD_STATUSES = frozenset({404, 410})
+WEB_RED_PCT = 15.0                   # mission (V2-111)
+WEB_ORANGE_PCT = 5.0                 # mission (V2-111)
 
 # Lisibilité — nom affiché en écriture lisible (latine).
 NAMES_RED_PCT = 2.0                  # mission
 NAMES_ORANGE_PCT = 0.0               # un seul nom illisible suffit à regarder
 
 # Urgences — plausibilité d'un numéro (chiffres seulement, longueur bornée).
+# V2-117 : les numéros LOCAUX (police municipale, centre de santé) diffèrent légitimement
+# d'une commune à l'autre — la règle V2-111 « identiques entre guides » était fausse.
+# Vert = chaque guide a au moins un numéro vraisemblable ET les guides ont au moins un
+# numéro en commun ; orange = aucun numéro commun ; rouge = un guide sans numéro
+# vraisemblable. Les différences vont à l'auditeur, sans peser. Aucune table.
 EMERGENCY_MIN_DIGITS = 2
 EMERGENCY_MAX_DIGITS = 15
+
+# Aéroports (V2-117) — liste par guide (pays, rôle, temps). Rouge = aucun aéroport ;
+# orange = aéroport principal dans un autre pays que le guide ; orange = un temps de route
+# au-delà de la borne que le pipeline applique au RÔLE (`qualify_checks.airport_time_bound`,
+# réglages `airport_*` du pipeline, lus au même endroit). Ordre des rôles pour désigner
+# l'aéroport « principal » d'un guide qui n'en a pas : principal, second, régional, repli.
+AIRPORT_ROLE_ORDER = ("principal", "second", "regional", "fallback")

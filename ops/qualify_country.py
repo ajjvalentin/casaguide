@@ -11,6 +11,13 @@ repérage Overture écrit seulement sa grille en cache, `backend/var/qualificati
     …/python ops/qualify_country.py ES --run --max-cost-cts 2000
     …/python ops/qualify_country.py CH --sites "46.2,7.3,Sion;46.0,7.7,Zermatt;46.3,7.1,Ovronnaz"
     …/python ops/qualify_country.py ES --run --restart       # abandonne le passage inachevé
+    …/python ops/qualify_country.py ES --recheck ae0e522f    # rejoue les contrôles (V2-117)
+
+Rejeu (V2-117) : `--recheck <passage>` rejoue les contrôles d'aujourd'hui sur les guides
+d'un passage existant — rien n'est régénéré ni payé (aucun appel IA, aucun pipeline), seuls
+les sites web sont relevés de nouveau. Rapport dans un NOUVEAU fichier
+(`CC-AAAA-MM-JJ-reverif-<passage>-HHMMSS.md`, l'ancien est conservé) ; en base, seuls le
+rapport et le verdict du passage rejoué changent.
 
 Reprise : un passage inachevé (interrompu, ou arrêté par le plafond) reprend au guide
 suivant avec ses lieux ; un guide terminé n'est ni refait ni repayé.
@@ -36,6 +43,30 @@ sys.path.insert(0, str(_HERE.parent / "backend"))  # backend/ (api.*, enrich.*)
 import opsenv  # noqa: E402
 
 log = logging.getLogger("casaguide.qualify_country")
+
+
+class ProgressEchoFilter(logging.Filter):
+    """V2-117 — chaque ligne de progression du pipeline s'affichait DEUX fois : sa
+    fonction `pipeline._progress` l'IMPRIME (stdout, OPS-4 pièce 3) ET la journalise
+    (`log.info`) ; or ce script installe un gestionnaire INFO sur la racine
+    (`basicConfig`), qui la réécrit sur stderr. Dans un terminal (ou un journal qui reçoit
+    les deux flux), chaque ligne paraît deux fois. Le filtre, posé sur le SEUL logger du
+    pipeline et pour CE processus, retire l'écho journalisé de `_progress` : la ligne
+    imprimée reste, une fois. Le pipeline n'est pas modifié ; ses avertissements
+    (`log.warning`, autres fonctions) passent."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not (record.name == "casaguide.pipeline" and record.funcName == "_progress")
+
+
+def install_log_dedup() -> ProgressEchoFilter:
+    lg = logging.getLogger("casaguide.pipeline")
+    for f in lg.filters:
+        if isinstance(f, ProgressEchoFilter):
+            return f
+    f = ProgressEchoFilter()
+    lg.addFilter(f)
+    return f
 
 
 def format_plan(p: dict) -> str:
@@ -73,8 +104,9 @@ def format_plan(p: dict) -> str:
             L.append(f"   lieu retenu le plus proche : {s['nearest_other_km']} km")
     est = p["estimate"]
     L += ["",
-          f"Coût maximal estimé : {p['cost_max_cts']:.0f} ct (par guide au plus "
-          f"{est['cost_cts']:.0f} ct — {est['basis']} ; plafond {p['max_cost_cts']:.0f} ct)",
+          f"Coût estimé : {p['cost_max_cts']:.0f} ct (par guide {est['cost_cts']:.0f} ct — "
+          f"{est['basis']} ; plafond {p['max_cost_cts']:.0f} ct)",
+          f"  {est.get('memory_note') or ''}".rstrip(),
           f"Durée estimée : {p['duration_s'] / 60:.0f} min au plus "
           f"({est['duration_s'] / 60:.0f} min par guide)"]
     for n in p.get("notes") or []:
@@ -99,11 +131,16 @@ def main(argv: list[str] | None = None) -> int:
                     help="ignorer la grille en cache et relire Overture")
     ap.add_argument("--restart", action="store_true",
                     help="abandonner le passage inachevé et en commencer un nouveau")
+    ap.add_argument("--recheck", metavar="PASSAGE", default=None,
+                    help="rejouer les contrôles sur les guides d'un passage existant "
+                         "(identifiant ou ses 8 premiers caractères) — rien n'est "
+                         "régénéré ni payé")
     ap.add_argument("--dsn", default=None)
     ap.add_argument("--env-file", default=None)
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    install_log_dedup()
     opsenv.load_env(args.env_file)
     if args.dsn:
         os.environ["CASAGUIDE_DB"] = args.dsn
@@ -113,7 +150,16 @@ def main(argv: list[str] | None = None) -> int:
     if cap is None:
         cap = float(os.getenv("CASAGUIDE_QUALIFY_MAX_COST_CTS")
                     or qualify_rules.DEFAULT_MAX_COST_CTS)
+    if args.recheck and (args.run or args.sites or args.restart):
+        log.error("✖ --recheck ne se combine ni avec --run, ni --sites, ni --restart")
+        return 2
     try:
+        if args.recheck:
+            rep = qualify.recheck(args.country, args.recheck)
+            print(rep["markdown"])
+            print(f"\nRapport du rejeu écrit : {rep['report_path']} (passage "
+                  f"{rep['qualification_id']} ; rapport d'origine conservé)")
+            return 0
         if not args.run:
             print(format_plan(qualify.plan(args.country, sites_arg=args.sites,
                                            release=args.release, rescan=args.rescan,

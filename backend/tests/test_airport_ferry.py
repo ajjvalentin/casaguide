@@ -343,10 +343,16 @@ def test_airports_abroad_lists_foreign_airports_by_kind():
          "meta": None},
     ]
     out = AA.abroad(rows, oa)
+    # V2-117 : un pays inconnu (« ? ») n'est plus « étranger » — compté à part.
     assert [(x["kind"], x["token"], x["iata"], x["country"]) for x in out] == [
-        ("voyageur", "abcdef01", "TNG", "MA"), ("logement", "9999aaaa", "GVA", "CH"),
-        ("logement", "1111bbbb", "—", "?")]
-    txt = AA.report(out)
+        ("voyageur", "abcdef01", "TNG", "MA"), ("logement", "9999aaaa", "GVA", "CH")]
+    foreign, unknown = AA.classify(rows, oa)
+    assert foreign == out
+    assert [(x["token"], x["country"]) for x in unknown] == [("1111bbbb", "?")]
+    txt = AA.report(foreign, unknown)
+    assert "Pays inconnu (compté à part, pas « étranger ») : 1 aéroport(s) dans 1 guide(s)" \
+        in txt
+    assert "Guides logement publiés : 1 aéroport(s)" in txt
     assert "Guides voyageur publiés : 1 aéroport(s)" in txt
     assert "abcdef01 · Zahora, Barbate (ES) · TNG Tanger · MA · 49 min · principal" in txt
     assert "Aucun rattrapage" in txt

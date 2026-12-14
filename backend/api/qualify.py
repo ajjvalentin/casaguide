@@ -31,13 +31,21 @@ génération est refait (sa fiche partielle reste marquée, son coût reste comp
 Plafond : avant chaque guide, si le coût cumulé du passage (somme d'`api_costs` sur ses
 fiches) atteint `max_cost_cts`, le passage s'arrête proprement (`stopped`) — il peut donc
 dépasser le plafond du coût d'UN guide au plus, ce que le rapport dit.
+
+Rejeu (V2-117, `recheck`) : les contrôles d'aujourd'hui sur les guides d'un passage
+existant, relus en base — rien n'est régénéré ni payé (aucun appel IA, aucun pipeline) ;
+seuls les sites web sont de nouveau relevés. Écrit un NOUVEAU fichier de rapport (l'ancien
+est conservé) et, en base, seulement le rapport et le verdict du passage rejoué.
 """
 from __future__ import annotations
 
 import datetime as _dt
+import functools
 import hashlib
 import json
 import logging
+import socket
+import statistics
 import time
 from pathlib import Path
 from typing import Callable
@@ -78,25 +86,41 @@ def prompt_versions() -> dict:
 
 # ── Estimations (à blanc) ────────────────────────────────────────────────────
 
-def estimate_per_guide(conn) -> dict:
-    """Coût et durée les plus élevés des derniers guides voyageur RÉELLEMENT générés
-    (ni copie, ni démo), à défaut les valeurs de repli de `qualify_rules`."""
-    rows = conn.execute(
-        """SELECT p.id,
-                  (SELECT coalesce(sum(c.cost_cts), 0) FROM api_costs c
-                    WHERE c.property_id = p.id) AS cost,
-                  (SELECT extract(epoch FROM max(j.finished_at) - min(j.started_at))
-                     FROM enrichment_jobs j WHERE j.property_id = p.id) AS seconds
-             FROM properties p
-            WHERE p.guest_guide AND NOT p.demo AND p.cloned_from IS NULL
-              AND p.status = 'published'
-            ORDER BY p.created_at DESC LIMIT %s""", (R.ESTIMATE_HISTORY_N,)).fetchall()
+COST_DEPENDS_ON_MEMORY = (
+    "Le coût réel dépend de ce qui est déjà en mémoire de secteur : un lieu dont le "
+    "secteur est déjà connu coûte bien moins que la médiane, un lieu neuf davantage.")
+
+
+def estimate_per_guide(conn, cc: str | None = None) -> dict:
+    """Coût d'un guide = MÉDIANE des derniers guides voyageur RÉELLEMENT générés (ni copie,
+    ni démo) DU PAYS `cc` (V2-117 ; le maximum surestimait d'un facteur 8 quand les
+    secteurs étaient en mémoire) ; à défaut de guide dans le pays, de tous pays ; à défaut,
+    les valeurs de repli. Durée : le maximum (prudence sur l'attente)."""
+    def recent(country: str | None) -> list:
+        return conn.execute(
+            """SELECT p.id,
+                      (SELECT coalesce(sum(c.cost_cts), 0) FROM api_costs c
+                        WHERE c.property_id = p.id) AS cost,
+                      (SELECT extract(epoch FROM max(j.finished_at) - min(j.started_at))
+                         FROM enrichment_jobs j WHERE j.property_id = p.id) AS seconds
+                 FROM properties p
+                WHERE p.guest_guide AND NOT p.demo AND p.cloned_from IS NULL
+                  AND p.status = 'published'
+                  AND (%s::text IS NULL OR p.country_code = %s::text)
+                ORDER BY p.created_at DESC LIMIT %s""",
+            (country, country, R.ESTIMATE_HISTORY_N)).fetchall()
+    where = f"en {cc.upper()}" if cc else "tous pays"
+    rows = recent(cc.upper()) if cc else []
+    if not [r for r in rows if r["cost"]]:
+        rows, where = recent(None), "tous pays (aucun guide du pays en base)"
     costs = [float(r["cost"]) for r in rows if r["cost"]]
     secs = [float(r["seconds"]) for r in rows if r["seconds"]]
-    return {"cost_cts": round(max(costs), 2) if costs else R.ESTIMATE_FALLBACK_COST_CTS,
+    return {"cost_cts": (round(statistics.median(costs), 2) if costs
+                         else R.ESTIMATE_FALLBACK_COST_CTS),
             "duration_s": round(max(secs)) if secs else R.ESTIMATE_FALLBACK_DURATION_S,
-            "basis": (f"maximum des {len(rows)} derniers guides voyageur générés"
-                      if costs else "valeurs de repli (aucun guide en base)")}
+            "basis": (f"médiane des {len(costs)} derniers guides voyageur générés, {where}"
+                      if costs else "valeurs de repli (aucun guide en base)"),
+            "memory_note": COST_DEPENDS_ON_MEMORY}
 
 
 # ── Lieux ────────────────────────────────────────────────────────────────────
@@ -198,6 +222,25 @@ def _category_bounds(conn) -> dict:
         "FROM poi_categories")}
 
 
+def _pass_radii(conn) -> dict:
+    """Rayon de rubrique tel que le PIPELINE le passe à une passe web (`max_radius_m or
+    default_radius_m`, cf. l'appel des loueurs) — V2-117."""
+    return {r["code"]: int(r["b"]) for r in conn.execute(
+        "SELECT code, coalesce(max_radius_m, default_radius_m) AS b FROM poi_categories")
+        if r["b"]}
+
+
+@functools.lru_cache(maxsize=1)
+def _ourairports_country() -> dict[str, str]:
+    """Pays par code IATA (fichier versionné OurAirports, aucun réseau) — repli quand une
+    fiche d'aéroport ne garde pas son pays (avant V2-96b)."""
+    from enrich import airports  # noqa: PLC0415
+    try:
+        return {a.iata: (a.country or "").upper() for a in airports.load_airports()}
+    except OSError:
+        return {}
+
+
 def _origin_job(conn, pid) -> dict | None:
     return conn.execute(
         """SELECT id, steps FROM enrichment_jobs WHERE property_id = %s AND trigger = 'guest'
@@ -219,11 +262,22 @@ def job_view(steps: dict | None) -> dict:
     else:
         remaining, recovered = origin, []
     place = steps.get("place") or {}
+    # V2-117 — alerte « mémoire/coût » du pipeline (V2-78c), et les passes qui ont
+    # collecté EN PARTIE (lieux inconnus du secteur demandés) sous l'étiquette « memory ».
+    from enrich import sector  # noqa: PLC0415
+    coherence = steps.get("memory_coherence") or {}
+    partial = sorted({sector._billed_operation(name) for name, st in steps.items()
+                      if isinstance(st, dict) and st.get("source") == "memory"
+                      and (st.get("asked") or 0) > 0})
     return {"web_failures_remaining": remaining, "web_failures_recovered": recovered,
             "judge_failed_batches": int((steps.get("judge") or {}).get("failed_batches")
                                         or 0),
             "place_ok": place.get("ok") if place else None,
-            "place_commune": place.get("commune"), "hold_state": hold.get("state")}
+            "place_commune": place.get("commune"), "hold_state": hold.get("state"),
+            "memory_contradictions": list(coherence.get("contradictions") or []),
+            "memory_partial_passes": partial,
+            "airports_unreachable": list((steps.get("airports") or {}).get("unreachable")
+                                         or [])}
 
 
 def snapshot(conn, pid, *, profile: str, label: str, country: str) -> dict:
@@ -248,11 +302,25 @@ def snapshot(conn, pid, *, profile: str, label: str, country: str) -> dict:
     prop_full, _s, pois, facts, _m, lang, _n = guide_router._assemble_guide(
         conn, prop, None, media_base=f"/g/{prop['guide_token']}")
     raw = {str(p["id"]): p for p in repo.guide_pois(conn, str(pid))}
-    dist = {str(r["id"]): float(r["d"]) for r in conn.execute(
-        """SELECT p.id, ST_Distance(p.geom::geography, pr.geom::geography) AS d
+    from enrich import overpass  # noqa: PLC0415
+    geo = {str(r["id"]): r for r in conn.execute(
+        """SELECT p.id, p.source_ref, p.has_location,
+                  ST_Distance(p.geom::geography, pr.geom::geography) AS d,
+                  ST_Y(p.geom) AS lat, ST_X(p.geom) AS lon,
+                  ST_Y(pr.geom) AS hlat, ST_X(pr.geom) AS hlon
              FROM pois p JOIN properties pr ON pr.id = p.property_id
-            WHERE p.property_id = %s AND p.has_location
+            WHERE p.property_id = %s
               AND p.status IN ('approved', 'edited')""", (str(pid),))}
+    dist = {k: float(r["d"]) for k, r in geo.items()
+            if r["has_location"] and r["d"] is not None}
+
+    def home_m(r) -> float | None:
+        # V2-117 : la distance telle que le PIPELINE la mesure pour placer une fiche web
+        # (vol d'oiseau depuis le point du guide, `overpass.haversine_m`).
+        if not r or not r["has_location"] or None in (r["lat"], r["hlat"]):
+            return None
+        return overpass.haversine_m(r["hlat"], r["hlon"], r["lat"], r["lon"])
+    oa = None
     tr: dict[str, dict[str, list]] = {}
     for r in conn.execute(
             """SELECT t.poi_id, t.lang, t.description_md, t.owner_comment
@@ -268,7 +336,24 @@ def snapshot(conn, pid, *, profile: str, label: str, country: str) -> dict:
         src = raw.get(pid_s, {})
         shown = (_name_pair(p)[0] if p.get("category_code") in _TRANSPORT_CATEGORIES
                  else _poi_display_name(p, lang))
+        g = geo.get(pid_s)
+        extra: dict = {"source_ref": g["source_ref"] if g else None,
+                       "home_m": home_m(g)}
+        if p.get("category_code") == "airport":
+            meta = src.get("airport_meta") if isinstance(src.get("airport_meta"),
+                                                        dict) else {}
+            iata = (meta.get("iata") or "").upper() or None
+            cc = (meta.get("country") or "").upper()
+            if not cc and iata:
+                oa = oa if oa is not None else _ourairports_country()
+                cc = oa.get(iata, "")
+            extra.update({"airport_iata": iata, "airport_country": cc or None,
+                          "airport_role": meta.get("reason"),
+                          "airport_ferry": meta.get("ferry") is True,
+                          "drive_min": (float(src["drive_min"])
+                                        if src.get("drive_min") is not None else None)})
         out.append({"id": pid_s, "category": p.get("category_code"),
+                    **extra,
                     "name": p.get("name"), "name_shown": shown,
                     "dist_m": dist.get(pid_s), "phone": p.get("phone"),
                     "website": p.get("website"), "editorial": bool(p.get("editorial")),
@@ -283,6 +368,7 @@ def snapshot(conn, pid, *, profile: str, label: str, country: str) -> dict:
     snap.update({"pois": out, "facts": facts or {}, "expected_langs": expected,
                  "missing_langs": [l for l in expected if l not in published],
                  "category_bounds_m": _category_bounds(conn),
+                 "pass_radius_m": _pass_radii(conn),
                  "websites_total": len(websites_of(out))})
     return snap
 
@@ -300,20 +386,74 @@ def sample_websites(urls: list[str], n: int = R.WEB_SAMPLE_MAX) -> list[str]:
     return sorted(urls, key=lambda u: hashlib.sha1(u.encode()).hexdigest())[:n]
 
 
+_DNS_NXDOMAIN = frozenset(e for e in (getattr(socket, "EAI_NONAME", None),
+                                       getattr(socket, "EAI_NODATA", None)) if e is not None)
+_DNS_TEMPORARY = frozenset(e for e in (getattr(socket, "EAI_AGAIN", None),) if e is not None)
+# Textes de `gai_strerror` pour « ce nom n'existe pas » (glibc, macOS) — repli quand la
+# chaîne d'exceptions a perdu le `socket.gaierror` d'origine.
+_NXDOMAIN_TEXTS = ("name or service not known", "nodename nor servname provided",
+                   "no address associated with hostname")
+
+
+def probe_error(exc: BaseException) -> tuple[str, str]:
+    """(nom, nature) d'une panne de relevé (V2-117, partie 0). `httpx.ConnectError` ne dit
+    pas, par son TYPE, si le nom de domaine n'existe plus ou si le serveur refuse : la
+    cause est dans la chaîne (`__cause__` / `__context__`) — `socket.gaierror` errno
+    EAI_NONAME/EAI_NODATA (« Name or service not known », « nodename nor servname
+    provided », « No address associated with hostname ») = nom INEXISTANT ; EAI_AGAIN
+    (« Temporary failure in name resolution ») = résolveur muet, temporaire ;
+    `ConnectionRefusedError` = serveur qui refuse ; `TimeoutError`/`*Timeout` = délai.
+    Nature ∈ dns_nxdomain, dns_temporary, dns_other, refused, timeout, other."""
+    name = type(exc).__name__
+    seen, e = set(), exc
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, socket.gaierror):
+            if e.errno in _DNS_NXDOMAIN:
+                return name, "dns_nxdomain"
+            if e.errno in _DNS_TEMPORARY:
+                return name, "dns_temporary"
+            return name, "dns_other"
+        if isinstance(e, ConnectionRefusedError):
+            return name, "refused"
+        if isinstance(e, TimeoutError) or type(e).__name__.endswith("Timeout"):
+            return name, "timeout"
+        e = e.__cause__ or e.__context__
+    if any(t in str(exc).lower() for t in _NXDOMAIN_TEXTS):
+        return name, "dns_nxdomain"
+    return name, "other"
+
+
+def _probe_once(client, url: str) -> dict:
+    try:
+        r = client.get(url, follow_redirects=False)
+        return {"url": url, "status": r.status_code, "error": None}
+    except Exception as exc:  # noqa: BLE001 — toute panne réseau est un relevé
+        name, kind = probe_error(exc)
+        return {"url": url, "status": None, "error": name, "error_kind": kind}
+
+
 def probe_websites(urls: list[str], *, client, pace_s: float = R.WEB_PACE_S,
+                   retry_gap_s: float = R.WEB_RETRY_GAP_S,
                    sleep: Callable[[float], None] = time.sleep) -> list[dict]:
     """UNE requête GET par site (sans suivre les redirections : une redirection est une
-    réponse), délai court (celui du client), rythme limité. Rend `[{url, status,
-    error}]`. `client` : un `httpx.Client` (injectable — aucun réseau en test)."""
+    réponse), délai court (celui du client), rythme limité. V2-117 : tout site qui n'est
+    pas VIVANT au premier essai est relevé une SECONDE fois, après `retry_gap_s` (même
+    rythme) — le second essai est rangé sous `retry`. Rend `[{url, status, error,
+    error_kind?, retry?}]`. `client` : un `httpx.Client` (injectable — aucun réseau en
+    test)."""
     out = []
     for i, url in enumerate(urls):
         if i and pace_s:
             sleep(pace_s)
-        try:
-            r = client.get(url, follow_redirects=False)
-            out.append({"url": url, "status": r.status_code, "error": None})
-        except Exception as exc:  # noqa: BLE001 — toute panne réseau est un « en erreur »
-            out.append({"url": url, "status": None, "error": type(exc).__name__})
+        out.append(_probe_once(client, url))
+    again = [p for p in out if QC.website_class(p["status"], p["error"],
+                                                p.get("error_kind")) != QC.ALIVE]
+    for i, p in enumerate(again):
+        sleep(retry_gap_s if i == 0 else pace_s)
+        r = _probe_once(client, p["url"])
+        r.pop("url")
+        p["retry"] = r
     return out
 
 
@@ -410,7 +550,7 @@ def plan(cc: str, *, sites_arg: str | None = None, release: str | None = None,
     cc = cc.upper()
     with db.connect() as conn:
         pending = unfinished_run(conn, cc)
-        est = estimate_per_guide(conn)
+        est = estimate_per_guide(conn, cc)
         if pending is not None:
             sites = run_sites(conn, pending["id"])
             todo = [s for s in sites if s["state"] != "done"]
@@ -533,6 +673,113 @@ def finish(qid: str, *, stopped: bool, elapsed_s: float,
     return report
 
 
+# ── Rejeu des contrôles (V2-117) ─────────────────────────────────────────────
+
+def find_run(conn, cc: str, ref: str) -> dict:
+    """Le passage `ref` (identifiant complet ou début, 8 caractères au moins) du pays."""
+    ref = (ref or "").strip().lower()
+    if len(ref) < 8:
+        raise QualifyError("passage à rejouer : donner au moins les 8 premiers caractères "
+                           "de son identifiant (ex. ae0e522f)")
+    rows = conn.execute(
+        """SELECT * FROM guest_qualifications
+            WHERE country_code = %s AND id::text LIKE %s
+            ORDER BY started_at DESC""", (cc.upper(), ref + "%")).fetchall()
+    if not rows:
+        raise QualifyError(f"aucun passage {cc.upper()} dont l'identifiant commence par "
+                           f"{ref}")
+    if len(rows) > 1:
+        raise QualifyError(f"{len(rows)} passages {cc.upper()} commencent par {ref} : "
+                           "préciser l'identifiant")
+    return rows[0]
+
+
+def recheck(cc: str, ref: str, *, web_client=None, report_dir: Path | None = None,
+            sleep: Callable[[float], None] = time.sleep) -> dict:
+    """Rejoue les contrôles D'AUJOURD'HUI sur les guides d'un passage existant (V2-117).
+
+    Rien n'est régénéré ni payé : aucun appel IA, aucun pipeline, aucune écriture sur les
+    fiches, les journaux ou les lieux du passage (`guest_qualification_sites` garde les
+    résultats d'origine). Les guides sont relus en base (`snapshot`), les sites web
+    relevés de nouveau (deux essais). Coût et durée d'un guide : ceux relevés au passage.
+    Écrit un NOUVEAU fichier (`CC-AAAA-MM-JJ-reverif-<passage>-HHMMSS.md`, l'ancien reste)
+    et, en base, seulement `report`, `report_path` et `verdict` du passage rejoué."""
+    cc = cc.upper()
+    t0 = time.monotonic()
+    with db.connect() as conn:
+        q = find_run(conn, cc, ref)
+        qid = str(q["id"])
+        sites = run_sites(conn, qid)
+        cost = run_cost_cts(conn, qid)
+        snaps: list[tuple[dict, dict]] = []
+        for site in sites:
+            if not site.get("property_id"):
+                continue
+            snap = snapshot(conn, site["property_id"], profile=site["profile"],
+                            label=site["label"], country=cc)
+            if site.get("error"):
+                snap["generation_error"] = site["error"]
+            snap["held"] = bool(snap.get("held") or site.get("held"))
+            snap["duration_s"] = (float(site["duration_s"])
+                                  if site.get("duration_s") is not None else None)
+            snap["cost_cts"] = (float(site["cost_cts"])
+                                if site.get("cost_cts") is not None else None)
+            snaps.append((site, snap))
+        conn.rollback()                    # lecture seule jusqu'ici
+    client = web_client
+    try:
+        for _site, snap in snaps:
+            if snap.get("pois") is None:
+                continue
+            client = client or _default_web_client()
+            snap["web_probes"] = probe_websites(sample_websites(websites_of(snap["pois"])),
+                                                client=client, sleep=sleep)
+    finally:
+        if web_client is None and client is not None:
+            client.close()
+    em = QC.run_country_checks([snap for _s, snap in snaps])
+    by_id = {}
+    for (site, snap), e in zip(snaps, em):
+        by_id[site["id"]] = (QC.run_site_checks(snap) + [e], snap.get("guide_token"))
+    for site in sites:
+        if site["id"] in by_id:
+            site["results"], tok = by_id[site["id"]]
+            site["checks"] = {**(site.get("checks") or {}), "guide_token": tok}
+        else:                              # guide jamais créé : résultats d'origine
+            site["results"] = list((site.get("checks") or {}).get("results") or [])
+    statuses = [r["status"] for s in sites for r in s["results"]]
+    done = [s for s in sites if s["state"] in ("done", "failed") and s["results"]]
+    complete = len(done) == len(sites) and q["state"] == "done"
+    verdict = QC.verdict(statuses, len(done) if complete else 0)
+    report = build_report(q, sites, cost=cost, verdict=verdict,
+                          stopped=q["state"] == "stopped", elapsed_s=time.monotonic() - t0)
+    prev = q.get("report") or {}
+    report["recheck"] = {
+        "at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+        "previous_verdict": q.get("verdict"),
+        "previous_report_path": q.get("report_path"),
+        "previous_date": prev.get("date"),
+        "run_date": (q["started_at"].date().isoformat() if q.get("started_at") else None)}
+    md = render_markdown(report)
+    out_dir = Path(report_dir or REPORT_DIR)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = _dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    path = out_dir / f"{cc}-{stamp[:10]}-reverif-{qid[:8]}-{stamp[11:]}.md"
+    n = 1
+    while path.exists():                   # jamais d'écrasement
+        n += 1
+        path = out_dir / f"{cc}-{stamp[:10]}-reverif-{qid[:8]}-{stamp[11:]}-{n}.md"
+    path.write_text(md, encoding="utf-8")
+    report["report_path"] = str(path)
+    with db.connect() as conn:
+        conn.execute("UPDATE guest_qualifications SET verdict = %s, report = %s, "
+                     "report_path = %s WHERE id = %s",
+                     (verdict, Jsonb(report), str(path), qid))
+        conn.commit()
+    report["markdown"] = md
+    return report
+
+
 # ── Rapport ──────────────────────────────────────────────────────────────────
 
 VERDICT_FR = {"vert": "VERT", "orange": "ORANGE", "rouge": "ROUGE",
@@ -581,9 +828,17 @@ def render_markdown(rep: dict) -> str:
     """Le rapport d'une page, en français, pour un lecteur non développeur."""
     from enrich import web_location as wl  # noqa: PLC0415
     name = wl.country_name_fr(rep["country"]) or rep["country"]
-    L = [f"# Qualification — {name} ({rep['country']}), {rep['date']}", "",
-         f"**Verdict des contrôles automatiques : {VERDICT_FR.get(rep['verdict'], rep['verdict'])}**",
-         "", rep["registry"], "", "## Les lieux d'essai", ""]
+    L = [f"# Qualification — {name} ({rep['country']}), {rep['date']}", ""]
+    rc = rep.get("recheck")
+    if rc:
+        prev = VERDICT_FR.get(rc.get("previous_verdict"), rc.get("previous_verdict") or "—")
+        L += [f"**Contrôles REJOUÉS** sur le passage {rep['qualification_id'][:8]} du "
+              f"{rc.get('run_date') or '—'} (V2-117) : aucun guide régénéré, rien payé ; "
+              "sites web relevés de nouveau. Verdict d'origine : "
+              f"{prev}" + (f" (rapport {rc['previous_report_path']}, conservé)"
+                           if rc.get("previous_report_path") else "") + ".", ""]
+    L += [f"**Verdict des contrôles automatiques : {VERDICT_FR.get(rep['verdict'], rep['verdict'])}**",
+          "", rep["registry"], "", "## Les lieux d'essai", ""]
     for s in rep["sites"]:
         why = (s.get("why") or {}).get("text") or ""
         L.append(f"{s['ord']}. **{QS.PROFILE_FR.get(s['profile'], s['profile']).capitalize()}"
@@ -618,6 +873,28 @@ def render_markdown(rep: dict) -> str:
             L += [f"  - {d}" for d in r["defects"]]
     if not any_defect:
         L.append("Aucun.")
+    # V2-117 — ce que les contrôles ont vu SANS que cela pèse sur la couleur.
+    L += ["", "## À vérifier par l'auditeur", "",
+          "Relevé sans effet sur le verdict : numéros propres à un guide (locaux), sites "
+          "indéterminés (refus d'automate, 5xx, délai, connexion refusée), aéroports "
+          "écartés par le pipeline ou de pays inconnu.", ""]
+    any_audit = False
+    for s in cols:
+        for r in s["results"]:
+            if not r.get("to_audit"):
+                continue
+            any_audit = True
+            more = (f" (et {r['to_audit_total'] - len(r['to_audit'])} autre(s))"
+                    if r.get("to_audit_total", 0) > len(r["to_audit"]) else "")
+            L.append(f"- **{s['label']} — {r['label']}**{more}")
+            L += [f"  - {d}" for d in r["to_audit"]]
+    if not any_audit:
+        L.append("Rien.")
+    airports = [(s["label"], r) for s in cols for r in s["results"]
+                if r["key"] == "airports" and (r.get("figures") or {}).get("aéroports")]
+    if airports:
+        L += ["", "## Aéroports retenus", ""]
+        L += [f"- {label} : {r['figures']['aéroports']}" for label, r in airports]
     L += ["", "## Coût et durée", "",
           f"- Coût total : {rep['cost_cts']:.2f} ct (plafond {rep['max_cost_cts']:.0f} ct ;"
           " le plafond se vérifie avant chaque guide, un guide entamé va à son terme)"]

@@ -269,7 +269,9 @@ def test_cli_dry_run_prints_sites_and_estimates(world, capsys, monkeypatch):
     assert qualify_country.main(["ES"]) == 0
     out = capsys.readouterr().out
     assert "À BLANC" in out and "grande ville — Capitale" in out
-    assert "pourquoi :" in out and "Coût maximal estimé" in out and "--run" in out
+    assert "pourquoi :" in out and "Coût estimé" in out and "--run" in out
+    # V2-117 : médiane, et la phrase sur la mémoire de secteur.
+    assert "médiane" in out and "dépend de ce qui est déjà en mémoire" in out
 
 
 # ── 4. Plafond, reprise ──────────────────────────────────────────────────────

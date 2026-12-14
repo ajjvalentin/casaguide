@@ -1778,6 +1778,46 @@ exposé, peer auth).
   `test_qualify_checks.py` (faux serveur httpx), `test_qualify_run.py` (pipeline réel,
   achat simulé à 20 m sans copie), `test_migrations_replay.py` (057), `test_recette.py`.
   Runbook : `docs/deploiement.md` § 1.26.
+  **V2-117 — banc calibré sur trois passages réels** (ES `ae0e522f` 8/12, `030d60ee` et
+  `c203868b` 9/12 : rouges pour des non-défauts). Règles en vigueur : **urgences** = vert si
+  chaque guide a ≥ 1 numéro vraisemblable ET les guides ont ≥ 1 numéro COMMUN, orange sinon,
+  rouge si un guide n'en a aucun ; numéros propres à un guide (locaux) et invraisemblables
+  → « à vérifier par l'auditeur », sans peser (la règle V2-111 « identiques » était fausse).
+  **Sites web** = vivant / MORT (404, 410, nom de domaine inexistant) / INDÉTERMINÉ (401,
+  403, 405, 406, 429, autres 4xx, 5xx, délai, connexion refusée, DNS temporaire) ; second
+  essai après `WEB_RETRY_GAP_S` pour tout non-vivant, mort seulement si les deux essais le
+  disent ; les pourcentages ne comptent que les morts (seuils inchangés). `httpx.
+  ConnectError` ne dit PAS la cause par son type : `qualify.probe_error` descend la chaîne
+  (`__cause__`/`__context__`) — `socket.gaierror` EAI_NONAME/EAI_NODATA = nom inexistant,
+  EAI_AGAIN = résolveur muet (indéterminé), `ConnectionRefusedError` = refus (vérifié sur
+  httpx 0.28.1). **Distance** : une fiche créée par une passe web (`source_ref`
+  `claude:estancos|shisha_bars|local|tobacco_shops|market:`, `web:rental|reputed:`) est
+  jugée sur la borne que le pipeline applique à CETTE passe (`qualify_checks.
+  web_pass_bound_m`, lue dans `settings`/`claude_enrich`/`pipeline` — jamais une valeur
+  du banc), mesurée au vol d'oiseau depuis le point du guide comme le pipeline. **Aéroports**
+  (nouveau contrôle) : rouge sans aéroport, orange si le principal est dans un autre pays,
+  orange si un temps dépasse la borne du pipeline pour son RÔLE (`airport_time_bound` :
+  principal et repli sans borne de temps, second = max(fenêtre, ratio × principal),
+  régional = `airport_regional_max_min`) ; pays inconnu → auditeur ; écartés
+  « injoignables par la route » (`steps.airports.unreachable`) rappelés. **Technique** :
+  l'alerte « incohérence mémoire/coût » (`steps.memory_coherence`) est un ORANGE expliqué.
+  Cause établie (partie 0, NON corrigée) : `_apply_service_rules_step` demande au web les
+  lieux INCONNUS d'un secteur dont la mémoire est fraîche, facture, puis écrit
+  `dec.step_note(coût)` — or `step_note` d'une décision `use=True` rend `source: memory`
+  et perd le coût ; la garde V2-78c lit l'étiquette. Dépense réelle et attendue, étiquette
+  fausse. **Journal** : chaque ligne de progression paraissait deux fois (`pipeline.
+  _progress` imprime ET journalise ; le `basicConfig` du script réécrit sur stderr) —
+  `qualify_country.ProgressEchoFilter` retire l'écho journalisé pour CE processus
+  (`make_guest_guide.py` a le même défaut, non traité). **Estimation à blanc** = médiane
+  des 20 derniers guides du PAYS (tous pays à défaut) + phrase « le coût réel dépend de la
+  mémoire » ; durée = maximum. **Rejeu** `ops/qualify_country.py CC --recheck <passage>`
+  (`qualify.recheck`) : relit les guides en base, relève les sites, rejoue les contrôles —
+  ni IA, ni pipeline, ni écriture hors `guest_qualifications.report/report_path/verdict` ;
+  nouveau fichier `CC-AAAA-MM-JJ-reverif-<passage>-HHMMSS.md`, l'ancien conservé ;
+  `report.recheck` garde le verdict et le fichier d'origine. `ops/airports_abroad.py` :
+  pays inconnu compté à part, plus « étranger ». Couvert par `tests/test_qualify_v2117.py`
+  (valeurs RELEVÉES du brief, reconstitutions nommées). Runbook : `docs/deploiement.md`
+  § 1.33.
 - **Une réponse TRONQUÉE n'est jamais rejouée à l'identique (V2-112, `claude_enrich.
   _json_retry`)** : Barcelone (8/12), estancos `stop_reason=max_tokens` quatre fois sur
   quatre, le second essai repartait avec le même plafond — guide retenu sans fin (V2-107),

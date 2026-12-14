@@ -217,7 +217,9 @@ def test_websites_thresholds():
 
 def test_probe_websites_on_a_fake_server_200_404_timeout():
     """Vrai client httpx, faux serveur : 200, 404, délai dépassé (l'exception RÉELLE de
-    httpx), redirection non suivie (une requête par site). Rythme respecté."""
+    httpx), redirection non suivie (une requête par site). Rythme respecté. V2-117 : un
+    site non vivant est relevé une SECONDE fois, après l'écart `WEB_RETRY_GAP_S` ; le 404
+    (deux fois) est MORT, le délai dépassé INDÉTERMINÉ (listé à part, ne pèse pas)."""
     hits: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -234,13 +236,19 @@ def test_probe_websites_on_a_fake_server_200_404_timeout():
     urls = ["https://ok.example/", "https://absent.example/x", "https://lent.example/",
             "https://redir.example/"]
     with httpx.Client(transport=httpx.MockTransport(handler), timeout=0.1) as c:
-        out = qualify.probe_websites(urls, client=c, pace_s=0.5, sleep=pauses.append)
+        out = qualify.probe_websites(urls, client=c, pace_s=0.5, retry_gap_s=20.0,
+                                     sleep=pauses.append)
     assert [(p["status"], p["error"]) for p in out] == [
         (200, None), (404, None), (None, "ReadTimeout"), (301, None)]
-    assert hits == urls                         # une requête par site, aucune de plus
-    assert pauses == [0.5, 0.5, 0.5]
+    assert [bool(p.get("retry")) for p in out] == [False, True, True, False]
+    # une requête par site, puis une seule de plus pour chaque site non vivant
+    assert hits == urls + ["https://absent.example/x", "https://lent.example/"]
+    assert pauses == [0.5, 0.5, 0.5, 20.0, 0.5]
     r = QC.check_websites(guide(web_probes=out))
-    assert r["status"] == RED and r["figures"]["en erreur"] == 2
+    assert r["figures"]["morts"] == 1 and r["figures"]["indéterminés"] == 1
+    # 1 mort sur 4 (25 % > 15 %) : rouge ; le délai dépassé est seulement listé.
+    assert r["status"] == RED and r["defects_total"] == 1
+    assert any("lent.example" in x for x in r["to_audit"])
 
 
 def test_sample_websites_bounded_and_deterministic():
@@ -284,21 +292,33 @@ def _em(*numbers):
     return {"emergency_numbers": {"items": [{"number": n} for n in numbers]}}
 
 
-def test_emergency_identical_across_the_three():
+def test_emergency_common_number_is_enough_differences_go_to_the_auditor():
+    """V2-117 : la règle V2-111 « identiques entre guides » était fausse (numéros locaux)."""
     gs = [guide(facts=_em("112", "062")), guide(facts=_em("062", " 112")),
           guide(facts=_em("112", "062"))]
     assert [r["status"] for r in QC.run_country_checks(gs)] == [G, G, G]
     gs[2] = guide(facts=_em("112", "091"))
     res = QC.run_country_checks(gs)
-    assert [r["status"] for r in res] == [G, G, RED]
-    assert "différents" in res[2]["defects"][0]
+    assert [r["status"] for r in res] == [G, G, G]           # 112 en commun
+    assert res[2]["defects"] == []
+    assert "091" in res[2]["to_audit"][0] and "062" in res[0]["to_audit"][0]
+    # Aucun numéro commun : orange (jamais rouge).
+    res = QC.run_country_checks([guide(facts=_em("112")), guide(facts=_em("911"))])
+    assert [r["status"] for r in res] == [O, O]
 
 
 def test_emergency_absent_implausible_and_never_compared_to_a_table():
     assert QC.run_country_checks([guide(facts={})])[0]["status"] == RED
-    assert QC.run_country_checks([guide(facts=_em("112", "9"))])[0]["status"] == RED
+    # Un numéro invraisemblable à côté d'un vraisemblable : à l'auditeur, sans peser.
+    r = QC.run_country_checks([guide(facts=_em("112", "9"))])[0]
+    assert r["status"] == G and "invraisemblable : 9" in r["to_audit"][0]
+    # Aucun numéro vraisemblable : rouge (comme aucun numéro).
     assert QC.run_country_checks([guide(facts=_em("11a2"))])[0]["status"] == RED
     assert QC.run_country_checks([guide(facts=None)])[0]["status"] == NM
+    # Un guide sans numéro, deux avec : rouge pour lui seul.
+    res = QC.run_country_checks([guide(facts=_em("112")), guide(facts={}),
+                                 guide(facts=_em("112"))])
+    assert [r["status"] for r in res] == [G, RED, G]
     # Un numéro inconnu de toute table mais plausible et cohérent : VERT — l'exactitude
     # est l'affaire de la partie B, et le contrôle le dit.
     r = QC.run_country_checks([guide(facts=_em("1234"))])[0]
