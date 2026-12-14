@@ -1,0 +1,725 @@
+{
+ "logement": {
+  "costs": {
+   "activities": 1,
+   "area_facts": 1,
+   "babysitter": 1,
+   "describe_pois": 1,
+   "estancos": 1,
+   "food_delivery": 1,
+   "local_commerces": 1,
+   "markets": 1,
+   "rental_web": 1
+  },
+  "facts": [
+   [
+    "activities",
+    "{\"activities\": [{\"activity\": \"Surf\", \"exact\": false, \"lat\": 37.928, \"lon\": -0.7482, \"place_address\": \"\", \"place_city\": \"Orihuela Costa\", \"place_name\": \"Playa de La Zenia\", \"season\": \"toute l'ann\\u00e9e\", \"source_url\": \"https://turismo.example/surf\", \"verified_on\": \"2026-09-15\", \"where\": \"plage de La Zenia\"}], \"v\": 6}"
+   ],
+   [
+    "babysitters",
+    "{\"sitters\": [{\"name\": \"Canguros Costa\", \"phone\": \"+34 966 000 111\", \"source_url\": \"https://canguroscosta.example\", \"verified_on\": \"2026-08-11\", \"website\": \"https://canguroscosta.example\"}], \"v\": 1}"
+   ],
+   [
+    "emergency_numbers",
+    "{\"items\": [{\"label\": \"Urgences (UE)\", \"number\": \"112\"}, {\"label\": \"Guardia Civil\", \"number\": \"062\"}], \"notes\": \"Le 112 fonctionne dans toute l'Espagne.\"}"
+   ],
+   [
+    "estancos",
+    "{\"estancos\": [{\"name\": \"Estanco n\\u00ba 3\", \"place_address\": \"Calle Mayor 3, La Zenia\", \"source_url\": \"https://estancos.example/3\", \"verified_on\": \"<today>\"}], \"raw\": 1, \"v\": 3}"
+   ],
+   [
+    "food_delivery",
+    "{\"note\": \"\", \"platforms\": [{\"name\": \"Glovo\", \"url\": \"https://glovoapp.com/es\", \"verified_on\": \"2026-08-11\"}], \"v\": 1}"
+   ],
+   [
+    "local_commerces",
+    "{\"commerces\": [], \"v\": 5}"
+   ],
+   [
+    "markets",
+    "{\"markets\": [{\"address\": \"Plaza de La Zenia\", \"doubtful\": false, \"lat\": 37.93, \"lon\": -0.75, \"name\": \"Mercadillo de La Zenia\", \"source_url\": \"https://orihuela.es/mercadillos\", \"verified_on\": \"2026-08-12\", \"weekday\": 6, \"weekday_note\": \"8h00\\u201314h00 \\u2014 fruits, v\\u00eatements \\u00b7 Horaires indicatifs\"}], \"v\": 1}"
+   ],
+   [
+    "noise_rules",
+    "{\"quiet_hours\": \"23h00-08h00\", \"summary\": \"Bruit limit\\u00e9 la nuit.\"}"
+   ],
+   [
+    "rental_web",
+    "{\"renters\": [], \"v\": 1}"
+   ],
+   [
+    "waste_rules",
+    "{\"containers\": [{\"accepts\": \"emballages\", \"color_or_type\": \"jaune\"}, {\"accepts\": \"verre\", \"color_or_type\": \"vert\"}], \"summary\": \"Tri par conteneurs de couleur.\"}"
+   ]
+  ],
+  "picks": [],
+  "pois": [
+   [
+    "babysitter",
+    "Canguros Costa",
+    "suggested",
+    "claude",
+    "claude:babysitter:canguros-costa",
+    "",
+    "+34 966 000 111",
+    "https://canguroscosta.example",
+    "",
+    37.928,
+    -0.7482
+   ],
+   [
+    "hospital",
+    "Hospital Universitario de Torrevieja",
+    "suggested",
+    "osm",
+    "way/111",
+    "",
+    "+34 965 72 12 00",
+    "",
+    "",
+    37.995,
+    -0.713
+   ],
+   [
+    "market",
+    "Mercadillo de La Zenia",
+    "suggested",
+    "claude",
+    "claude:market:mercadillo-de-la-zenia:6",
+    "",
+    "",
+    "",
+    "",
+    37.93,
+    -0.75
+   ],
+   [
+    "restaurant",
+    "La Marejada",
+    "suggested",
+    "osm",
+    "node/333",
+    "",
+    "",
+    "https://lamarejada.example",
+    "Restaurant de poissons face à la plage, apprécié pour ses arroces.",
+    37.929,
+    -0.747
+   ],
+   [
+    "supermarket",
+    "Lidl",
+    "suggested",
+    "osm",
+    "node/223",
+    "",
+    "",
+    "",
+    "",
+    37.933,
+    -0.755
+   ],
+   [
+    "supermarket",
+    "Mercadona",
+    "suggested",
+    "osm",
+    "node/222",
+    "",
+    "",
+    "",
+    "",
+    37.931,
+    -0.751
+   ],
+   [
+    "tobacco",
+    "Estanco nº 3",
+    "suggested",
+    "claude",
+    "claude:estancos:estanco-no-3",
+    "estanco",
+    "",
+    "",
+    "",
+    37.928,
+    -0.7482
+   ]
+  ],
+  "steps": {
+   "activities": {
+    "activities": 1,
+    "cost_cts": 2.29,
+    "key": "near",
+    "memory_m": 0,
+    "ok": true,
+    "placed": 1,
+    "radius_m": 5000,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "area_facts": {
+    "commune": "orihuela costa",
+    "cost_cts": 0.66,
+    "key": "commune",
+    "ok": true,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "babysitter": {
+    "cost_cts": 2.29,
+    "created": 1,
+    "key": "near",
+    "known": 1,
+    "memory_m": 0,
+    "ok": true,
+    "radius_m": 5000,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "claude": {
+    "cost_cts": 17.33,
+    "ok": true
+   },
+   "describe_pois": {
+    "cost_cts": 0.66,
+    "described": 1,
+    "ok": true
+   },
+   "distances": {
+    "ok": true
+   },
+   "estancos": {
+    "cost_cts": 2.29,
+    "created": 1,
+    "dropped_unproven": 0,
+    "geocoded": 1,
+    "kept": 1,
+    "key": "near",
+    "marked": 0,
+    "max_geocode": 12,
+    "max_items": 8,
+    "memory_m": 0,
+    "merged_memory": false,
+    "ok": true,
+    "radius_m": 5000,
+    "raw": 1,
+    "skipped_capped": 0,
+    "skipped_far": 0,
+    "skipped_geocode_budget": 0,
+    "skipped_no_place": 0,
+    "skipped_stacked": 0,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "food_delivery": {
+    "cost_cts": 2.29,
+    "key": "near",
+    "memory_m": 0,
+    "ok": true,
+    "platforms": 1,
+    "radius_m": 5000,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "geocode": {
+    "accuracy": "rooftop",
+    "ok": true
+   },
+   "harvest": {},
+   "local_commerces": {
+    "cost_cts": 2.29,
+    "created": 0,
+    "discovered": 0,
+    "excluded_failed": [],
+    "geocoded": 0,
+    "key": "near",
+    "max_geocode": 20,
+    "max_per_cat": 3,
+    "memory_m": 0,
+    "merged_memory": false,
+    "ok": true,
+    "radius_m": 5000,
+    "skipped_capped": 0,
+    "skipped_far": 0,
+    "skipped_geocode_budget": 0,
+    "skipped_position": 0,
+    "skipped_stacked": 0,
+    "source": "fresh",
+    "void": [
+     "pharmacy",
+     "tobacco"
+    ],
+    "why": "absent"
+   },
+   "markets": {
+    "cost_cts": 2.29,
+    "created": 1,
+    "discovered": 1,
+    "key": "near",
+    "memory_m": 0,
+    "ok": true,
+    "radius_m": 5000,
+    "skipped_duplicate": 0,
+    "skipped_position": 0,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "memory_coherence": {
+    "contradictions": [],
+    "ok": true
+   },
+   "overpass": {
+    "duplicates_merged": 0,
+    "empty": [
+     "pharmacy",
+     "rental",
+     "tobacco"
+    ],
+    "failed": {},
+    "generic_dropped": 0,
+    "hard_cap_dropped": 0,
+    "network_dropped": 0,
+    "ok": true,
+    "pois": 4
+   },
+   "overture": {},
+   "place": {
+    "commune": "Orihuela Costa",
+    "commune_norm": "orihuela costa",
+    "fallback": "géocodage inverse en échec : clé = saisie normalisée",
+    "label": "Orihuela Costa",
+    "ok": false,
+    "source": "fallback"
+   },
+   "rental_web": {
+    "cost_cts": 2.29,
+    "discovered": 0,
+    "kept": 0,
+    "key": "near",
+    "memory_m": 0,
+    "ok": true,
+    "radius_m": 25000,
+    "skipped_geocode": 0,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "sector": {
+    "commune": "Orihuela Costa",
+    "commune_norm": "orihuela costa",
+    "density": null,
+    "density_source": "none",
+    "label": "Orihuela Costa",
+    "ok": true,
+    "osm_pool": 0,
+    "place_source": "fallback",
+    "radius_m": 5000
+   },
+   "service_complete": {},
+   "web_ahead": "présent",
+   "web_failures": {
+    "count": 0,
+    "failures": []
+   }
+  }
+ },
+ "voyageur": {
+  "costs": {
+   "activities": 1,
+   "area_facts": 1,
+   "babysitter": 1,
+   "describe_pois": 1,
+   "estancos": 1,
+   "food_delivery": 1,
+   "judge": 1,
+   "local_commerces": 1,
+   "markets": 1,
+   "rental_web": 1,
+   "reputed_sorties": 1
+  },
+  "facts": [
+   [
+    "activities",
+    "{\"activities\": [{\"activity\": \"Surf\", \"exact\": false, \"lat\": 37.928, \"lon\": -0.7482, \"place_address\": \"\", \"place_city\": \"Orihuela Costa\", \"place_name\": \"Playa de La Zenia\", \"season\": \"toute l'ann\\u00e9e\", \"source_url\": \"https://turismo.example/surf\", \"verified_on\": \"2026-09-15\", \"where\": \"plage de La Zenia\"}], \"v\": 6}"
+   ],
+   [
+    "babysitters",
+    "{\"sitters\": [{\"name\": \"Canguros Costa\", \"phone\": \"+34 966 000 111\", \"source_url\": \"https://canguroscosta.example\", \"verified_on\": \"2026-08-11\", \"website\": \"https://canguroscosta.example\"}], \"v\": 1}"
+   ],
+   [
+    "emergency_numbers",
+    "{\"items\": [{\"label\": \"Urgences (UE)\", \"number\": \"112\"}, {\"label\": \"Guardia Civil\", \"number\": \"062\"}], \"notes\": \"Le 112 fonctionne dans toute l'Espagne.\"}"
+   ],
+   [
+    "estancos",
+    "{\"estancos\": [{\"name\": \"Estanco n\\u00ba 3\", \"place_address\": \"Calle Mayor 3, La Zenia\", \"source_url\": \"https://estancos.example/3\", \"verified_on\": \"<today>\"}], \"raw\": 1, \"v\": 3}"
+   ],
+   [
+    "food_delivery",
+    "{\"note\": \"\", \"platforms\": [{\"name\": \"Glovo\", \"url\": \"https://glovoapp.com/es\", \"verified_on\": \"2026-08-11\"}], \"v\": 1}"
+   ],
+   [
+    "local_commerces",
+    "{\"commerces\": [], \"v\": 5}"
+   ],
+   [
+    "markets",
+    "{\"markets\": [{\"address\": \"Plaza de La Zenia\", \"doubtful\": false, \"lat\": 37.93, \"lon\": -0.75, \"name\": \"Mercadillo de La Zenia\", \"source_url\": \"https://orihuela.es/mercadillos\", \"verified_on\": \"2026-08-12\", \"weekday\": 6, \"weekday_note\": \"8h00\\u201314h00 \\u2014 fruits, v\\u00eatements \\u00b7 Horaires indicatifs\"}], \"v\": 1}"
+   ],
+   [
+    "noise_rules",
+    "{\"quiet_hours\": \"23h00-08h00\", \"summary\": \"Bruit limit\\u00e9 la nuit.\"}"
+   ],
+   [
+    "rental_web",
+    "{\"renters\": [], \"v\": 1}"
+   ],
+   [
+    "reputed_sorties",
+    "{\"cost_cts\": 2.29, \"density\": 0, \"discovered\": 2, \"persisted\": 2, \"target\": 10, \"v\": 2}"
+   ],
+   [
+    "waste_rules",
+    "{\"containers\": [{\"accepts\": \"emballages\", \"color_or_type\": \"jaune\"}, {\"accepts\": \"verre\", \"color_or_type\": \"vert\"}], \"summary\": \"Tri par conteneurs de couleur.\"}"
+   ]
+  ],
+  "picks": [
+   "Brown's Cocktail Bar",
+   "Casa Manolo"
+  ],
+  "pois": [
+   [
+    "babysitter",
+    "Canguros Costa",
+    "approved",
+    "claude",
+    "claude:babysitter:canguros-costa",
+    "",
+    "+34 966 000 111",
+    "https://canguroscosta.example",
+    "",
+    37.928,
+    -0.7482
+   ],
+   [
+    "hospital",
+    "Hospital Universitario de Torrevieja",
+    "approved",
+    "osm",
+    "way/111",
+    "",
+    "+34 965 72 12 00",
+    "",
+    "",
+    37.995,
+    -0.713
+   ],
+   [
+    "market",
+    "Mercadillo de La Zenia",
+    "approved",
+    "claude",
+    "claude:market:mercadillo-de-la-zenia:6",
+    "",
+    "",
+    "",
+    "",
+    37.93,
+    -0.75
+   ],
+   [
+    "restaurant",
+    "Casa Manolo",
+    "approved",
+    "web",
+    "web:reputed:casa-manolo",
+    "",
+    "+34 966 333 444",
+    "https://casamanolo.example",
+    "",
+    37.928,
+    -0.7482
+   ],
+   [
+    "restaurant",
+    "La Marejada",
+    "approved",
+    "osm",
+    "node/333",
+    "",
+    "",
+    "https://lamarejada.example",
+    "Restaurant de poissons face à la plage, apprécié pour ses arroces.",
+    37.929,
+    -0.747
+   ],
+   [
+    "supermarket",
+    "Lidl",
+    "rejected",
+    "osm",
+    "node/223",
+    "",
+    "",
+    "",
+    "",
+    37.933,
+    -0.755
+   ],
+   [
+    "supermarket",
+    "Mercadona",
+    "approved",
+    "osm",
+    "node/222",
+    "",
+    "",
+    "",
+    "",
+    37.931,
+    -0.751
+   ],
+   [
+    "tobacco",
+    "Estanco nº 3",
+    "approved",
+    "claude",
+    "claude:estancos:estanco-no-3",
+    "estanco",
+    "",
+    "",
+    "",
+    37.928,
+    -0.7482
+   ]
+  ],
+  "steps": {
+   "activities": {
+    "activities": 1,
+    "cost_cts": 2.29,
+    "key": "near",
+    "memory_m": 0,
+    "ok": true,
+    "placed": 1,
+    "radius_m": 5000,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "area_facts": {
+    "commune": "orihuela costa",
+    "cost_cts": 0.66,
+    "key": "commune",
+    "ok": true,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "babysitter": {
+    "cost_cts": 2.29,
+    "created": 1,
+    "key": "near",
+    "known": 1,
+    "memory_m": 0,
+    "ok": true,
+    "radius_m": 5000,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "claude": {
+    "cost_cts": 19.62,
+    "ok": true
+   },
+   "describe_pois": {
+    "cost_cts": 0.66,
+    "described": 1,
+    "ok": true,
+    "place_memory": {
+     "asked": 2,
+     "fresh": 2,
+     "outside": 0,
+     "reused": 0,
+     "reused_empty": 0,
+     "why_fresh": {
+      "absent": 2,
+      "age": 0,
+      "input": 0,
+      "invalidated": 0,
+      "version": 0
+     },
+     "written": 2
+    }
+   },
+   "distances": {
+    "ok": true
+   },
+   "estancos": {
+    "cost_cts": 2.29,
+    "created": 1,
+    "dropped_unproven": 0,
+    "geocoded": 1,
+    "kept": 1,
+    "key": "near",
+    "marked": 0,
+    "max_geocode": 12,
+    "max_items": 8,
+    "memory_m": 0,
+    "merged_memory": false,
+    "ok": true,
+    "radius_m": 5000,
+    "raw": 1,
+    "skipped_capped": 0,
+    "skipped_far": 0,
+    "skipped_geocode_budget": 0,
+    "skipped_no_place": 0,
+    "skipped_stacked": 0,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "food_delivery": {
+    "cost_cts": 2.29,
+    "key": "near",
+    "memory_m": 0,
+    "ok": true,
+    "platforms": 1,
+    "radius_m": 5000,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "geocode": {
+    "ok": true,
+    "skipped": true
+   },
+   "harvest": {},
+   "judge": {
+    "approved": 7,
+    "approved_by_default": 0,
+    "attempts": 1,
+    "batches": 1,
+    "calls": 1,
+    "cost_cts": 0.39,
+    "failed_batches": 0,
+    "judged": 8,
+    "ok": true,
+    "parallel": 4,
+    "rejected": 1,
+    "retry_batches": 0,
+    "threshold": 0.9
+   },
+   "local_commerces": {
+    "cost_cts": 2.29,
+    "created": 0,
+    "discovered": 0,
+    "excluded_failed": [],
+    "geocoded": 0,
+    "key": "near",
+    "max_geocode": 20,
+    "max_per_cat": 3,
+    "memory_m": 0,
+    "merged_memory": false,
+    "ok": true,
+    "radius_m": 5000,
+    "skipped_capped": 0,
+    "skipped_far": 0,
+    "skipped_geocode_budget": 0,
+    "skipped_position": 0,
+    "skipped_stacked": 0,
+    "source": "fresh",
+    "void": [
+     "pharmacy",
+     "tobacco"
+    ],
+    "why": "absent"
+   },
+   "markets": {
+    "cost_cts": 2.29,
+    "created": 1,
+    "discovered": 1,
+    "key": "near",
+    "memory_m": 0,
+    "ok": true,
+    "radius_m": 5000,
+    "skipped_duplicate": 0,
+    "skipped_position": 0,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "memory_coherence": {
+    "contradictions": [],
+    "ok": true
+   },
+   "overpass": {
+    "duplicates_merged": 0,
+    "empty": [
+     "pharmacy",
+     "rental",
+     "tobacco"
+    ],
+    "failed": {},
+    "generic_dropped": 0,
+    "hard_cap_dropped": 0,
+    "network_dropped": 0,
+    "ok": true,
+    "pois": 5
+   },
+   "overture": {},
+   "place": {
+    "commune": "Orihuela Costa",
+    "commune_norm": "orihuela costa",
+    "fallback": "géocodage inverse en échec : clé = saisie normalisée",
+    "label": "Orihuela Costa",
+    "ok": false,
+    "source": "fallback"
+   },
+   "rental_web": {
+    "cost_cts": 2.29,
+    "discovered": 0,
+    "kept": 0,
+    "key": "near",
+    "memory_m": 0,
+    "ok": true,
+    "radius_m": 25000,
+    "skipped_geocode": 0,
+    "source": "fresh",
+    "why": "absent"
+   },
+   "reputed_sorties": {
+    "by_category": {
+     "bar": 1,
+     "restaurant": 1
+    },
+    "cost_cts": 2.29,
+    "density": 0,
+    "density_source": "osm",
+    "discovered": 2,
+    "key": "near",
+    "marker": true,
+    "memory_m": 0,
+    "ok": true,
+    "osm_pool": 0,
+    "persisted": 2,
+    "positioned": 2,
+    "radius_m": 5000,
+    "source": "fresh",
+    "target": 10,
+    "why": "absent"
+   },
+   "sector": {
+    "commune": "Orihuela Costa",
+    "commune_norm": "orihuela costa",
+    "density": null,
+    "density_source": "none",
+    "label": "Orihuela Costa",
+    "ok": true,
+    "osm_pool": 0,
+    "place_source": "fallback",
+    "radius_m": 5000
+   },
+   "service_complete": {},
+   "web_ahead": "présent",
+   "web_failures": {
+    "count": 0,
+    "failures": []
+   }
+  }
+ }
+}

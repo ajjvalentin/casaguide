@@ -1189,11 +1189,60 @@ Ce que dit désormais le rapport :
   pipeline pour son rôle ; écartés « injoignables par la route » rappelés.
 - **Pannes techniques** : l'alerte « incohérence mémoire/coût » est un orange expliqué
   (collecte partielle des règles de service étiquetée « mémoire » par le pipeline ; coût
-  réel, non corrigé).
+  réel — étiquette corrigée en V2-118, § 1.34, pour les guides fabriqués depuis).
 - **Estimation à blanc** : médiane des derniers guides du pays, et la phrase « le coût
   réel dépend de ce qui est déjà en mémoire ».
 
 `ops/airports_abroad.py` compte à part les aéroports de pays inconnu (« ? »).
+
+### 1.34 Liens morts retirés à la fabrication ; étiquette « mémoire + collecte partielle » (V2-118)
+
+Aucune migration. **Rien n'est retiré des guides existants.** Tout est COUPÉ par défaut :
+`CASAGUIDE_DEAD_LINKS=0` = fabrication d'avant à l'octet près (prouvé contre `233beb7`,
+guide voyageur et guide de logement, `tests/test_dead_links_off_golden.py`).
+
+```bash
+# 1. Décompte à blanc (LECTURE SEULE, réseau borné) : ce qui serait retiré, par guide.
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/dead_links.py --limit 3
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/dead_links.py --token <guide_token>
+
+# 2. Activation (décision d'André), dans backend/.env, puis redémarrage du service :
+CASAGUIDE_DEAD_LINKS=1
+# Réglages (défauts) :
+# CASAGUIDE_DEAD_LINKS_TIMEOUT_S=5        délai d'attente d'un essai
+# CASAGUIDE_DEAD_LINKS_PARALLEL=16        essais simultanés
+# CASAGUIDE_DEAD_LINKS_RETRY_GAP_S=20     écart minimal entre les deux essais d'un mort
+# CASAGUIDE_DEAD_LINKS_MAX_WAIT_S=4       budget de l'attente ajoutée en fin de guide
+# CASAGUIDE_DEAD_LINKS_WITNESS=https://www.wikipedia.org/   site témoin (vide = aucun)
+
+# 3. Rétablir un lien retiré (fiche retenue OU suggérée ; auteur « support ») :
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/revert_changes.py --dead-link <poi_id> --dry-run
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/revert_changes.py --dead-link <poi_id>
+```
+
+Règle (la même que le banc, `enrich/dead_links.py`) : MORT = 404, 410 ou nom de domaine
+inexistant, aux DEUX essais ; tout le reste est indéterminé et ne change rien. Le lien
+part, la fiche reste. Jamais une saisie humaine (`website` dans `human_fields` : ni
+essayée ni retirée), jamais un lien rétabli à la main. **Réseau en panne** (plus de la
+moitié des sites sans aucune réponse au premier essai, ou témoin muet à l'un des deux
+essais) : rien n'est retiré pour ce guide, l'étape le dit (`network_down`).
+
+Trace : `pois.completion_meta._dead_link` (ancienne adresse, motif, date, les deux
+réponses, job) — toujours ; en plus une ligne `content_changes` (auteur `system`, lot et
+job du guide) quand la fiche est retenue au moment du retrait (guide voyageur : le retrait
+se fait après le juge, avant la publication). Journal du job : étape `dead_links` (essayés,
+vivants, indéterminés, morts retirés, épargnés, réseau en panne, attente ajoutée) ; la
+recette l'affiche avec la dernière génération.
+
+Durée : les premiers essais partent à la fin de la moisson et pendant le juge ; en fin de
+guide, l'attente ajoutée ne dépasse jamais le budget (mesure sur 200 fiches simulées :
+1,9 s ; pire cas, tout lancé au dernier moment : 2,0 s et rien retiré — les premiers essais encore en cours n’ont droit qu’à la moitié du budget, les seconds essais au reste).
+
+Étiquette mémoire : une passe de règles de service servie en partie par la mémoire, qui
+paie les lieux inconnus, s'écrit désormais `source: memory_partial` (« mémoire + collecte
+partielle », `asked`, `cost_cts`) ; l'alerte « incohérence mémoire/coût » ne se lève plus
+pour elle, et se lève toujours pour une passe « mémoire » qui paie sans lieu demandé. Les
+guides fabriqués avant gardent leur alerte enregistrée (non réécrite).
 
 ### 2sexies. Recette en une commande (OPS-8)
 

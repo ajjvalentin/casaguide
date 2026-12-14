@@ -30,7 +30,7 @@ import httpx
 
 from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
                overpass, overture)
-from . import (content_rules, geocode_fallback, journal, parallel, place_memory, sector,
+from . import (content_rules, dead_links, geocode_fallback, journal, parallel, place_memory, sector,
                steptime, web_ahead, web_location)
 from .sector_store import SectorMemory
 from .settings import settings
@@ -333,7 +333,10 @@ def _apply_service_rules_step(conn, code: str, pois: list[dict], prop: dict, ai,
                               if claude_enrich._norm_service_name(p.get("name"))
                               not in merged}
             db.job_step(conn, job_id, step,
-                        {"ok": True, **dec.step_note(meta["cost_cts"]), **mem.note(fact_type),
+                        {"ok": True,
+                         # V2-118 : servie en partie par la mémoire → elle le DIT.
+                         **(dec.partial_note(meta["cost_cts"], len(todo)) if dec.use
+                            else dec.step_note(meta["cost_cts"])), **mem.note(fact_type),
                          "asked": len(todo), "from_memory": len(pois) - len(todo),
                          **({"unanswered_kept": len(unanswered)} if unanswered else {})})
     except Exception as exc:  # noqa: BLE001 — best-effort : jamais de retrait faute de web
@@ -2129,6 +2132,74 @@ def _overture_source_note(trace: dict | None) -> str:
     return f"lecture S3 (release {trace.get('release')})"
 
 
+
+# ── V2-118 : liens morts (`enrich/dead_links.py`) ─────────────────────────────
+# Trois points d'accroche, tous sans effet à `CASAGUIDE_DEAD_LINKS=0` (aucun essai,
+# aucune étape) : `_dead_links_start` à la fin de la moisson (les premiers essais partent
+# en arrière-plan pendant les passes web), `_dead_links_feed` après la complétion 4c et
+# avant le juge (les sites ajoutés depuis partent pendant le juge), `_dead_links_finish`
+# avant la publication (seconds essais des morts, retrait tracé, étape `dead_links`).
+# Jamais bloquant pour le guide : une panne du contrôle est notée, rien n'est retiré.
+
+def _dead_links_start(conn, prop: dict) -> None:
+    if not settings.dead_links_enabled:
+        return
+    try:
+        prop["_dead_links"] = dead_links.from_settings(settings)
+        prop["_dead_links_t0"] = time.monotonic()
+        _dead_links_feed(conn, prop)
+    except Exception as exc:  # noqa: BLE001 — le contrôle ne casse jamais un guide
+        log.warning("Liens morts : contrôle non lancé (%s)", exc)
+        chk = prop.pop("_dead_links", None)
+        if chk is not None:
+            chk.close()
+
+
+def _dead_links_feed(conn, prop: dict) -> None:
+    chk = prop.get("_dead_links")
+    if chk is None:
+        return
+    try:
+        test, _h, _r = dead_links.candidates(conn, prop["id"])
+        chk.submit(dead_links.urls_of(test))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Liens morts : sites non relus (%s)", exc)
+
+
+def _dead_links_finish(conn, prop: dict, job_id: str, summary: dict) -> None:
+    chk = prop.get("_dead_links")
+    if chk is None:
+        return
+    try:
+        test, human, restored = dead_links.candidates(conn, prop["id"])
+        chk.submit(dead_links.urls_of(test))          # derniers venus
+        res = chk.finish()
+        # SAVEPOINT : un échec ici n'annule que ce bloc (jamais les verdicts du juge,
+        # validés par l'appelant avec la publication).
+        with conn.transaction():
+            removed = ([] if res["network_down"] else
+                       dead_links.remove_dead(conn, test, res["probes"], job_id=job_id))
+            step = dead_links.step_report(
+                res, removed, fiches_tested=len(test), spared_human=len(human),
+                spared_restored=len(restored),
+                duration_s=time.monotonic() - prop.get("_dead_links_t0", time.monotonic()))
+            db.job_step(conn, job_id, "dead_links", step)
+        summary["dead_links_removed"] = len(removed)
+        _progress(f"  ✓ liens morts : {step['tested']} site(s) essayé(s), "
+                  f"{step['dead_removed']} retiré(s), {step['undetermined']} "
+                  f"indéterminé(s), {step['spared_human']} saisie(s) humaine(s) "
+                  f"épargnée(s), attente ajoutée {step['wait_s']:.1f} s"
+                  + (f" — RIEN RETIRÉ : {res['network_down']}"
+                     if res["network_down"] else ""))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Liens morts : contrôle en échec (%s)", exc)
+        db.job_step(conn, job_id, "dead_links",
+                    {"ok": False, "error": overpass._short(f"{type(exc).__name__}: {exc}")})
+    finally:
+        prop.pop("_dead_links", None)
+        chk.close()
+
+
 def _judge_guest_pois(conn, prop: dict, ai, job_id: str, summary: dict,
                       use_claude: bool, pois: list[dict], *,
                       zone_type: str | None = None) -> dict:
@@ -2265,7 +2336,8 @@ def _two_passes(step1: dict, cost1: float, step2: dict, cost2: float,
 def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
                              summary: dict, use_claude: bool, *,
                              first: dict | None = None,
-                             publish_stage: str | None = "complete") -> None:
+                             publish_stage: str | None = "complete",
+                             before_publish: Callable[[], None] | None = None) -> None:
     """Offre « Guide Voyageur » (V2-54) : arbitre AUTOMATIQUEMENT les POI encore
     `suggested` (`_judge_guest_pois`) puis publie la fiche — un guide FR utile vaut
     mieux qu'un échec. Idempotent (n'agit que sur les 'suggested').
@@ -2297,6 +2369,8 @@ def _judge_and_publish_guest(conn, prop: dict, ai, job_id: str,
     summary["judge_rejected"] = rejected
     summary["judge"] = jrun
     db.job_step(conn, job_id, "judge", step)
+    if before_publish is not None:          # V2-118 : liens morts, avant la publication
+        before_publish()
     if publish_stage is not None:
         db.publish_property(conn, property_id, publish_stage)
     if first is not None:
@@ -3661,6 +3735,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                          "failed": failed_categories})
             db.job_step(conn, job_id, "distances", {"ok": True})
             conn.commit()
+            _dead_links_start(conn, prop)          # V2-118 (sans effet à 0)
             _progress(f"  ✓ Overpass : {summary['pois']} POI"
                       + (f", {summary['duplicates_merged']} doublon(s) fusionné(s)"
                          if summary["duplicates_merged"] else "")
@@ -3854,6 +3929,7 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                         _progress(f"  ⚠ complétion {cat} non résolue : "
                                   f"{overpass._short(str(sc_exc))}")
                 summary["services_completed"] = completed
+                _dead_links_feed(conn, prop)       # V2-118 : sites complétés
                 # 4c au journal : compteurs par catégorie + coût + erreurs éventuelles.
                 if service_complete_only is not None and not (svc_by_cat or svc_errors):
                     db.job_step(conn, job_id, "service_complete",
@@ -4197,11 +4273,19 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             # ── 5. Guide voyageur (V2-54) : arbitrage auto par le juge + publication ─
             # UNIQUEMENT pour une fiche guest (les fiches propriétaires gardent leurs
             # POI 'suggested' pour l'arbitrage humain — invariant 1 intact).
+            _dead_links_feed(conn, prop)           # V2-118 : essais pendant le juge
             if prop.get("guest_guide"):
                 with steptime.phase("judge"):
-                    _judge_and_publish_guest(conn, prop, ai, job_id, summary, use_claude,
-                                             first=preview.get("judge"),
-                                             publish_stage=publish_stage)
+                    _judge_and_publish_guest(
+                        conn, prop, ai, job_id, summary, use_claude,
+                        first=preview.get("judge"), publish_stage=publish_stage,
+                        before_publish=(None if prop.get("_dead_links") is None else
+                                        lambda: _dead_links_finish(conn, prop, job_id,
+                                                                   summary)))
+            if prop.get("_dead_links") is not None:     # guide de propriétaire
+                with steptime.phase("dead_links"):
+                    _dead_links_finish(conn, prop, job_id, summary)
+                conn.commit()
 
             # V2-97 (section 6) : la fiche garde les faits que SA génération a retenus —
             # l'affichage les lit tels quels, sans nouvelle recherche.
@@ -4243,6 +4327,9 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
             leftover = prop.pop("_web_ahead", None)
             if leftover is not None:
                 leftover.close()
+            dl_left = prop.pop("_dead_links", None)     # V2-118
+            if dl_left is not None:
+                dl_left.close()
             # OPS-4 Pièce 4 : fermeture EXPLICITE du client Anthropic créé ici (son
             # pool httpx laissé ouvert bloquait la sortie du process). Quel que soit
             # le dénouement (succès, échec, re-levée).

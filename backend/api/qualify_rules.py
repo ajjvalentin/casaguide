@@ -108,7 +108,7 @@ WEB_SAMPLE_MAX = 20
 WEB_TIMEOUT_S = 5.0
 WEB_PACE_S = 0.5
 WEB_RETRY_GAP_S = 20.0               # écart avant le second essai (laisser passer un pic)
-WEB_DEAD_STATUSES = frozenset({404, 410})
+WEB_DEAD_STATUSES = frozenset({404, 410})    # = enrich.dead_links.DEAD_STATUSES (test)
 WEB_RED_PCT = 15.0                   # mission (V2-111)
 WEB_ORANGE_PCT = 5.0                 # mission (V2-111)
 

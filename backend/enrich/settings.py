@@ -672,5 +672,24 @@ class Settings:
     place_memory_commerce_categories: tuple = ("restaurant", "market")
     place_memory_stable_categories: tuple = ("beach", "sight", "family_activity", "sport")
 
+    # V2-118 — LIENS MORTS à la fabrication (`enrich/dead_links.py`). À 0 (défaut) :
+    # chemin d'avant à l'octet près (aucun essai, aucune étape au journal). À 1 : chaque
+    # site d'une fiche est essayé en arrière-plan ; mort deux fois (404/410, nom de
+    # domaine inexistant) → retiré de la fiche (trace `completion_meta._dead_link`).
+    dead_links_enabled: bool = os.getenv("CASAGUIDE_DEAD_LINKS", "0").strip().lower() in (
+        "1", "true", "yes", "on")
+    dead_links_timeout_s: float = float(os.getenv("CASAGUIDE_DEAD_LINKS_TIMEOUT_S", "5"))
+    dead_links_parallel: int = int(os.getenv("CASAGUIDE_DEAD_LINKS_PARALLEL", "16"))
+    # Écart minimal entre les deux essais d'un mort (celui du banc, V2-117).
+    dead_links_retry_gap_s: float = float(os.getenv("CASAGUIDE_DEAD_LINKS_RETRY_GAP_S", "20"))
+    # BUDGET de l'attente ajoutée en fin de fabrication (premiers essais encore en cours,
+    # écart avant le second essai, second essai) ; ce qui n'a pas répondu à temps, ou un
+    # mort dont le second essai viendrait trop tôt, est CONSERVÉ.
+    dead_links_max_wait_s: float = float(os.getenv("CASAGUIDE_DEAD_LINKS_MAX_WAIT_S", "4"))
+    # Site témoin : muet à l'un des deux essais → réseau en panne, rien n'est retiré.
+    # Vide = pas de témoin (la règle « plus de la moitié sans réponse » reste).
+    dead_links_witness: str = os.getenv("CASAGUIDE_DEAD_LINKS_WITNESS",
+                                        "https://www.wikipedia.org/")
+
 
 settings = Settings()

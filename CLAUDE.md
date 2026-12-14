@@ -1801,7 +1801,7 @@ exposé, peer auth).
   régional = `airport_regional_max_min`) ; pays inconnu → auditeur ; écartés
   « injoignables par la route » (`steps.airports.unreachable`) rappelés. **Technique** :
   l'alerte « incohérence mémoire/coût » (`steps.memory_coherence`) est un ORANGE expliqué.
-  Cause établie (partie 0, NON corrigée) : `_apply_service_rules_step` demande au web les
+  Cause établie (partie 0, corrigée en V2-118) : `_apply_service_rules_step` demande au web les
   lieux INCONNUS d'un secteur dont la mémoire est fraîche, facture, puis écrit
   `dec.step_note(coût)` — or `step_note` d'une décision `use=True` rend `source: memory`
   et perd le coût ; la garde V2-78c lit l'étiquette. Dépense réelle et attendue, étiquette
@@ -1818,6 +1818,39 @@ exposé, peer auth).
   pays inconnu compté à part, plus « étranger ». Couvert par `tests/test_qualify_v2117.py`
   (valeurs RELEVÉES du brief, reconstitutions nommées). Runbook : `docs/deploiement.md`
   § 1.33.
+- **Liens morts retirés à la fabrication ; « mémoire + collecte partielle » (V2-118)** :
+  UNE règle de site web pour le banc ET la fabrication, `enrich/dead_links.py`
+  (`website_class`, `probe_class`, `probe_error`, `probe_once` déplacés du banc sans
+  changer leurs résultats ; `qualify`/`qualify_checks` les ré-exportent — ne jamais en
+  réécrire une seconde copie). `CASAGUIDE_DEAD_LINKS` (0 par défaut = fabrication de
+  `233beb7` à l'octet, `tests/test_dead_links_off_golden.py`, référence écrite PAR ce test
+  sur l'arbre de `233beb7`). À 1 : `pipeline._dead_links_start` (fin de moisson : premiers
+  essais en fils, pendant les passes web), `_dead_links_feed` (après 4c, avant le juge),
+  `_dead_links_finish` (voyageur : `before_publish` du juge, fiches déjà retenues ;
+  logement : après les passes). Mort deux fois (404/410/nom inexistant) → `website` = NULL,
+  la fiche reste ; trace TOUJOURS dans `completion_meta._dead_link` (le seul endroit qui
+  garde motif et réponses) + `content_changes` si la fiche est retenue (déclencheur).
+  Jamais `human_fields` (garde redite dans le SQL), jamais un lien rétabli
+  (`_dead_link_restored`, posé par `dead_links.restore` / `ops/revert_changes.py
+  --dead-link`). Réseau en panne (> 50 % sans réponse HTTP — un « nom inexistant »
+  compte : hors ligne, macOS répond EAI_NONAME à tout — ou témoin muet à l'un des deux
+  essais) → rien retiré. `finish` tient dans un BUDGET (`CASAGUIDE_DEAD_LINKS_MAX_WAIT_S`,
+  4 s ; premiers essais en cours : la moitié au plus, le reste aux seconds essais) : ce qui
+  n'a pas répondu, ou un mort dont le second essai viendrait trop tôt, est CONSERVÉ. Le contrôle ne casse jamais un guide (SAVEPOINT ; jamais de `rollback` : il
+  tourne avant la validation des verdicts du juge). À blanc : `ops/dead_links.py`
+  (`--limit`, `--token`, lecture seule). La revérification nocturne et `upsert_pois`
+  REMETTENT le lien de la source (OSM) sur une fiche retenue d'un guide de logement :
+  non branché ici (proposition au rapport). **Partie C** : `MemoryDecision.partial_note`
+  → `source: memory_partial` (« mémoire + collecte partielle », `asked`, `cost_cts`) dans
+  `_apply_service_rules_step` ; `memory_contradictions` ne s'alarme plus d'une passe qui a
+  demandé des lieux (`asked > 0`, ancien journal compris) et s'alarme toujours d'une passe
+  « mémoire » qui paie sans lieu demandé. **Partie B (téléphone sans indicatif) NON
+  faite — condition d'arrêt** : `content_rules.national_number` lit `+956437122` comme un
+  numéro du Myanmar (« 95 ») et aucune règle vivante ne connaît de longueur par pays
+  (retirée en V2-98b ; seule la copie FIGÉE de V2-98 dans `ops/fix_implausible_phones.py`
+  en a, pour prouver d'anciens refus). Couvert par `tests/test_dead_links.py` (14 sites
+  RELEVÉS, banc = fabrication, pipeline voyageur et logement, panne, durée 200 fiches).
+  Runbook : `docs/deploiement.md` § 1.34.
 - **Une réponse TRONQUÉE n'est jamais rejouée à l'identique (V2-112, `claude_enrich.
   _json_retry`)** : Barcelone (8/12), estancos `stop_reason=max_tokens` quatre fois sur
   quatre, le second essai repartait avec le même plafond — guide retenu sans fin (V2-107),

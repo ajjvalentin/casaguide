@@ -470,6 +470,19 @@ def check_guest_generation(ctx: Context) -> Section:
     fresh = [f"{k} ({v.get('why') or '?'})" for k, v in sorted(steps.items())
              if isinstance(v, dict) and v.get("source") == "fresh"]
     s.lines.append("collecte fraîche : " + (", ".join(fresh) if fresh else "aucune"))
+    # V2-118 : passes servies en partie par la mémoire, lieux inconnus payés.
+    partial = [f"{k} ({v.get('asked', 0)} lieu(x), {float(v.get('cost_cts') or 0):.2f} ct)"
+               for k, v in sorted(steps.items())
+               if isinstance(v, dict) and v.get("source") == "memory_partial"]
+    if partial:
+        s.lines.append("mémoire + collecte partielle : " + ", ".join(partial))
+    dl = steps.get("dead_links") if isinstance(steps.get("dead_links"), dict) else {}
+    if dl:
+        s.lines.append(f"liens morts : {dl.get('tested', 0)} essayé(s), "
+                       f"{dl.get('dead_removed', 0)} retiré(s), "
+                       f"{dl.get('undetermined', 0)} indéterminé(s)"
+                       + (f" — rien retiré : {dl['network_down']}"
+                          if dl.get("network_down") else ""))
     judge = steps.get("judge") if isinstance(steps.get("judge"), dict) else {}
     if judge:
         s.lines.append(f"juge : {judge.get('batches', 0)} lot(s), "

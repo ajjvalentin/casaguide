@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from enrich import content_rules
+from enrich import content_rules, dead_links
 
 from . import qualify_rules as R
 
@@ -75,8 +75,9 @@ def _published(guide: dict, cats) -> list[dict]:
 MEMORY_COST_EXPLAINED = (
     "passe servie en partie par la mémoire de secteur : les lieux INCONNUS du secteur ont "
     "été demandés au web et facturés (coût réel et attendu, V2-78b), mais l'étape du "
-    "journal reste étiquetée « mémoire » — l'alerte du pipeline lit l'étiquette, pas une "
-    "dépense cachée (défaut d'étiquette du pipeline, V2-117 partie 0 ; non corrigé ici)")
+    "journal était étiquetée « mémoire » — l'alerte du pipeline lisait l'étiquette, pas une "
+    "dépense cachée (défaut d'étiquette corrigé en V2-118 : « mémoire + collecte "
+    "partielle » ; seuls les guides fabriqués avant portent encore cette alerte)")
 MEMORY_COST_UNEXPLAINED = ("passe déclarée « mémoire » mais facturée, sans collecte "
                            "partielle au journal : à examiner")
 
@@ -356,38 +357,11 @@ def check_phones(guide: dict) -> dict:
                   defects=bad, note="indicatif seulement (aucune validation complète)")
 
 
-ALIVE, DEAD, UNDETERMINED = "vivant", "mort", "indéterminé"
-
-
-def website_class(status: int | None, error: str | None = None,
-                  error_kind: str | None = None) -> str:
-    """Classe d'UNE réponse (V2-117) : vivant (2xx/3xx) ; mort (404/410, ou nom de
-    domaine inexistant — `error_kind == "dns_nxdomain"`, reconnu par `qualify.
-    probe_error`) ; indéterminé pour tout le reste (refus d'automate 401/403/405/406/429,
-    autres 4xx, 5xx, délai dépassé, connexion refusée, panne DNS temporaire). PURE."""
-    if error or status is None:
-        return DEAD if error_kind == "dns_nxdomain" else UNDETERMINED
-    if status < 400:
-        return ALIVE
-    if status in R.WEB_DEAD_STATUSES:
-        return DEAD
-    return UNDETERMINED
-
-
-def probe_class(p: dict) -> str:
-    """Classe d'un site relevé, sur ses DEUX essais : vivant si l'un des essais l'est ;
-    mort si les deux le disent ; indéterminé sinon. Un relevé sans second essai (rapport
-    d'avant V2-117) est classé sur son seul essai."""
-    first = website_class(p.get("status"), p.get("error"), p.get("error_kind"))
-    retry = p.get("retry")
-    if not retry:
-        return first
-    second = website_class(retry.get("status"), retry.get("error"), retry.get("error_kind"))
-    if ALIVE in (first, second):
-        return ALIVE
-    if first == second == DEAD:
-        return DEAD
-    return UNDETERMINED
+# V2-118 : le classement vit dans `enrich.dead_links` (partagé avec la fabrication,
+# résultats inchangés) ; ré-exporté ici sous ses noms d'avant.
+ALIVE, DEAD, UNDETERMINED = dead_links.ALIVE, dead_links.DEAD, dead_links.UNDETERMINED
+website_class = dead_links.website_class
+probe_class = dead_links.probe_class
 
 
 def website_alive(status: int | None, error: str | None) -> bool:

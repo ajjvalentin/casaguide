@@ -44,7 +44,6 @@ import functools
 import hashlib
 import json
 import logging
-import socket
 import statistics
 import time
 from pathlib import Path
@@ -52,7 +51,7 @@ from typing import Callable
 
 from psycopg.types.json import Jsonb
 
-from enrich import db, web_location
+from enrich import db, dead_links, web_location
 from enrich.settings import settings
 
 from . import guest_hold, qualify_checks as QC, qualify_rules as R, qualify_sites as QS
@@ -267,7 +266,8 @@ def job_view(steps: dict | None) -> dict:
     from enrich import sector  # noqa: PLC0415
     coherence = steps.get("memory_coherence") or {}
     partial = sorted({sector._billed_operation(name) for name, st in steps.items()
-                      if isinstance(st, dict) and st.get("source") == "memory"
+                      if isinstance(st, dict)
+                      and st.get("source") in ("memory", sector.PARTIAL)
                       and (st.get("asked") or 0) > 0})
     return {"web_failures_remaining": remaining, "web_failures_recovered": recovered,
             "judge_failed_batches": int((steps.get("judge") or {}).get("failed_batches")
@@ -386,51 +386,10 @@ def sample_websites(urls: list[str], n: int = R.WEB_SAMPLE_MAX) -> list[str]:
     return sorted(urls, key=lambda u: hashlib.sha1(u.encode()).hexdigest())[:n]
 
 
-_DNS_NXDOMAIN = frozenset(e for e in (getattr(socket, "EAI_NONAME", None),
-                                       getattr(socket, "EAI_NODATA", None)) if e is not None)
-_DNS_TEMPORARY = frozenset(e for e in (getattr(socket, "EAI_AGAIN", None),) if e is not None)
-# Textes de `gai_strerror` pour « ce nom n'existe pas » (glibc, macOS) — repli quand la
-# chaîne d'exceptions a perdu le `socket.gaierror` d'origine.
-_NXDOMAIN_TEXTS = ("name or service not known", "nodename nor servname provided",
-                   "no address associated with hostname")
-
-
-def probe_error(exc: BaseException) -> tuple[str, str]:
-    """(nom, nature) d'une panne de relevé (V2-117, partie 0). `httpx.ConnectError` ne dit
-    pas, par son TYPE, si le nom de domaine n'existe plus ou si le serveur refuse : la
-    cause est dans la chaîne (`__cause__` / `__context__`) — `socket.gaierror` errno
-    EAI_NONAME/EAI_NODATA (« Name or service not known », « nodename nor servname
-    provided », « No address associated with hostname ») = nom INEXISTANT ; EAI_AGAIN
-    (« Temporary failure in name resolution ») = résolveur muet, temporaire ;
-    `ConnectionRefusedError` = serveur qui refuse ; `TimeoutError`/`*Timeout` = délai.
-    Nature ∈ dns_nxdomain, dns_temporary, dns_other, refused, timeout, other."""
-    name = type(exc).__name__
-    seen, e = set(), exc
-    while e is not None and id(e) not in seen:
-        seen.add(id(e))
-        if isinstance(e, socket.gaierror):
-            if e.errno in _DNS_NXDOMAIN:
-                return name, "dns_nxdomain"
-            if e.errno in _DNS_TEMPORARY:
-                return name, "dns_temporary"
-            return name, "dns_other"
-        if isinstance(e, ConnectionRefusedError):
-            return name, "refused"
-        if isinstance(e, TimeoutError) or type(e).__name__.endswith("Timeout"):
-            return name, "timeout"
-        e = e.__cause__ or e.__context__
-    if any(t in str(exc).lower() for t in _NXDOMAIN_TEXTS):
-        return name, "dns_nxdomain"
-    return name, "other"
-
-
-def _probe_once(client, url: str) -> dict:
-    try:
-        r = client.get(url, follow_redirects=False)
-        return {"url": url, "status": r.status_code, "error": None}
-    except Exception as exc:  # noqa: BLE001 — toute panne réseau est un relevé
-        name, kind = probe_error(exc)
-        return {"url": url, "status": None, "error": name, "error_kind": kind}
+# V2-118 : relevé et nature des pannes déplacés dans `enrich.dead_links` (partagés avec
+# la fabrication, résultats inchangés).
+probe_error = dead_links.probe_error
+_probe_once = dead_links.probe_once
 
 
 def probe_websites(urls: list[str], *, client, pace_s: float = R.WEB_PACE_S,

@@ -62,6 +62,19 @@ class MemoryDecision:
             note["cost_cts"] = round(cost_cts, 2)
         return note
 
+    def partial_note(self, cost_cts: float, asked: int) -> dict:
+        """V2-118 — passe servie EN PARTIE par la mémoire (décision `use`) : les lieux
+        INCONNUS du secteur (`asked`) ont été demandés au web et payés. L'étape le dit :
+        source « mémoire + collecte partielle », nombre de lieux demandés, montant."""
+        return {"source": PARTIAL, "source_label": PARTIAL_LABEL,
+                "age_days": self.age_days, "asked": int(asked),
+                "cost_cts": round(cost_cts, 2)}
+
+
+# V2-118 — étiquette d'une passe servie en partie par la mémoire, en partie collectée.
+PARTIAL = "memory_partial"
+PARTIAL_LABEL = "mémoire + collecte partielle"
+
 
 def memory_decision(fact: dict | None, age_days: int | None, *, max_age_days: int,
                     schema_v: int | None, refresh: bool = False) -> MemoryDecision:
@@ -167,17 +180,27 @@ def memory_contradictions(steps: dict | None, costs: dict | None) -> list[dict]:
     pas seulement le cas vu, on rend le suivant IMPOSSIBLE À TAIRE.
 
     Opération partagée (`service_rules`) : la contradiction n'est certaine que si TOUS ses
-    steps disent `memory` — dès qu'un seul a collecté à frais, le coût lui revient."""
+    steps disent `memory` — dès qu'un seul a collecté à frais, le coût lui revient.
+
+    V2-118 — une passe servie EN PARTIE par la mémoire qui a demandé des lieux au web
+    (`source: memory_partial`, ou `memory` avec `asked > 0` — journal d'avant V2-118, cas
+    de Barbate) a une RAISON de payer : pas d'alerte. Une passe « mémoire » qui paie sans
+    aucun lieu demandé reste une contradiction."""
     steps = steps or {}
     costs = costs or {}
-    by_op: dict[str, list[str]] = {}
+    by_op: dict[str, list[bool]] = {}       # opération → [la step justifie-t-elle un coût]
     for name, st in steps.items():
-        if isinstance(st, dict) and st.get("source") in ("memory", "fresh"):
-            by_op.setdefault(_billed_operation(name), []).append(st["source"])
+        if not isinstance(st, dict):
+            continue
+        src = st.get("source")
+        if src in ("memory", "fresh", PARTIAL):
+            justified = (src == "fresh"
+                         or (src in ("memory", PARTIAL) and (st.get("asked") or 0) > 0))
+            by_op.setdefault(_billed_operation(name), []).append(justified)
     out: list[dict] = []
-    for op, sources in sorted(by_op.items()):
+    for op, justified in sorted(by_op.items()):
         billed = float(costs.get(op) or 0)
-        if billed > 0 and all(s == "memory" for s in sources):
+        if billed > 0 and not any(justified):
             out.append({"pass": op, "cost_cts": round(billed, 2)})
     return out
 

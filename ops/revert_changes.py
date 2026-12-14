@@ -20,6 +20,13 @@ s'annule qu'une fois.
 
 `--dry-run` joue EXACTEMENT la même logique puis annule la transaction (ROLLBACK) :
 le plan affiché est celui qui serait appliqué, sans aucune écriture.
+
+V2-118 — `--dead-link POI_ID` rétablit le site retiré d'une fiche par le contrôle des liens
+morts (`completion_meta._dead_link`), qu'elle soit retenue (journalisée) ou encore
+« suggested » (non journalisée) ; marque `_dead_link_restored` pour que la fabrication
+suivante l'épargne. Refusé si le champ a été saisi par un humain ou regarni depuis.
+
+    /opt/casaguide/.venv/bin/python /opt/casaguide/ops/revert_changes.py --dead-link <poi_id>
 """
 from __future__ import annotations
 
@@ -61,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--batch", help="UUID du lot à annuler (ordre inverse).")
     target.add_argument("--change", type=int, help="id de la ligne content_changes.")
+    target.add_argument("--dead-link", metavar="POI_ID",
+                        help="rétablit le site retiré par le contrôle des liens morts (V2-118).")
     parser.add_argument("--dry-run", action="store_true",
                         help="affiche le plan sans rien écrire (ROLLBACK).")
     parser.add_argument("--dsn", default=None,
@@ -73,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     if loaded:
         log.info("· configuration chargée depuis %s", loaded)
 
-    from enrich import journal  # noqa: PLC0415 — après le .env
+    from enrich import dead_links, journal  # noqa: PLC0415 — après le .env
 
     if args.batch:
         try:
@@ -87,6 +96,19 @@ def main(argv: list[str] | None = None) -> int:
     except psycopg.OperationalError as exc:
         log.error("✗ connexion à la base impossible : %s", exc)
         return 1
+
+    if args.dead_link:
+        with conn:
+            with journal.acting(conn, "support"):
+                r = dead_links.restore(conn, args.dead_link)
+            log.info("Fiche %s : %s%s%s", args.dead_link, r["outcome"],
+                     f" — {r['url']}" if r.get("url") else "",
+                     f" ({r['reason']})" if r.get("reason") else "")
+            if args.dry_run:
+                conn.rollback()
+            else:
+                conn.commit()
+        return 0 if r["outcome"] == "restored" else 4
 
     with conn:
         if args.batch:

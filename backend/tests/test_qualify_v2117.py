@@ -332,16 +332,18 @@ def test_airports_red_none_orange_beyond_pipeline_window_unknown_country_not_for
 # ── 6. Alerte « mémoire/coût » (partie 0) ────────────────────────────────────
 
 def test_memory_cost_alert_is_how_the_pipeline_labels_a_partial_collection():
-    """Constat de la partie 0, sur le code du pipeline tel quel : une passe de règles de
-    service dont la mémoire est fraîche mais qui demande les lieux INCONNUS du secteur
-    écrit `dec.step_note(coût)` — et `step_note` d'une décision `use=True` rend
-    `source: memory`, coût omis. La garde V2-78c voit alors « mémoire » + facturé."""
+    """Constat de la partie 0 (V2-117) : une passe de règles de service dont la mémoire est
+    fraîche mais qui demande les lieux INCONNUS du secteur écrivait `dec.step_note(coût)`
+    — `source: memory`, coût omis — et la garde V2-78c criait « mémoire » + facturé.
+    V2-118 (partie C) : l'étape dit « mémoire + collecte partielle » (`partial_note`), et
+    la garde ne s'alarme plus d'une passe qui a demandé des lieux, ancien journal compris."""
     dec = sector.MemoryDecision(use=True, reason="fresh", age_days=3, content={})
-    note = dec.step_note(5.51)
-    assert note == {"source": "memory", "age_days": 3}          # le coût est perdu
-    steps = {"service_rules_rental": {"ok": True, **note, "asked": 2, "from_memory": 9}}
-    assert sector.memory_contradictions(steps, {"service_rules": 5.51}) == [
-        {"pass": "service_rules", "cost_cts": 5.51}]
+    assert dec.step_note(5.51) == {"source": "memory", "age_days": 3}   # inchangé
+    note = dec.partial_note(5.51, 2)
+    assert note["source"] == "memory_partial" and note["cost_cts"] == 5.51
+    for st in (note, {"source": "memory", "age_days": 3}):           # nouveau, ancien
+        steps = {"service_rules_rental": {"ok": True, **st, "asked": 2, "from_memory": 9}}
+        assert sector.memory_contradictions(steps, {"service_rules": 5.51}) == []
 
 
 def test_memory_cost_alert_orange_with_explanation():
