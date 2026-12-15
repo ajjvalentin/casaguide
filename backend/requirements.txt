@@ -15,3 +15,4 @@ reportlab>=4.0            # PDF « QR code à imprimer » (M-07) — QR natif in
 stripe>=11.0              # Facturation Stripe : Checkout, webhooks, portail (V2-05b)
 icalendar>=6.0           # Parsing des flux iCal du calendrier des séjours (V2-23a)
 Babel>=2.12              # Noms de jours localisés (CLDR) pour le badge du jour de marché (V2-33)
+phonenumberslite==9.0.45 # Plans de numérotation (libphonenumber, Apache-2.0) : téléphones privés de leur indicatif (V2-118b) — version « lite », sans géocodeur/opérateurs

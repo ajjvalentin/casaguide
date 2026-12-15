@@ -691,5 +691,14 @@ class Settings:
     dead_links_witness: str = os.getenv("CASAGUIDE_DEAD_LINKS_WITNESS",
                                         "https://www.wikipedia.org/")
 
+    # V2-118b — TÉLÉPHONE PRIVÉ DE SON INDICATIF (`enrich/phone_repair.py`). À 0 (défaut) :
+    # fabrication d'avant à l'octet près (aucune lecture, aucune étape au journal). À 1 :
+    # en fin de fabrication, un numéro « + »/« 00 » non valable en international mais
+    # valable en national du pays du guide (pays OUVERT) est réécrit (trace
+    # `completion_meta._phone_repair`) ; valable des deux façons → seulement si le pays de
+    # la fiche est connu et égal à celui du guide.
+    phone_repair_enabled: bool = os.getenv("CASAGUIDE_PHONE_REPAIR", "0").strip().lower() in (
+        "1", "true", "yes", "on")
+
 
 settings = Settings()

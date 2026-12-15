@@ -30,8 +30,8 @@ import httpx
 
 from . import (airports, claude_enrich, db, dedup, distance, fusion, geocode, judge,
                overpass, overture)
-from . import (content_rules, dead_links, geocode_fallback, journal, parallel, place_memory, sector,
-               steptime, web_ahead, web_location)
+from . import (content_rules, dead_links, geocode_fallback, journal, parallel, phone_repair,
+               place_memory, sector, steptime, web_ahead, web_location)
 from .sector_store import SectorMemory
 from .settings import settings
 
@@ -2187,7 +2187,10 @@ def _dead_links_finish(conn, prop: dict, job_id: str, summary: dict) -> None:
         summary["dead_links_removed"] = len(removed)
         _progress(f"  ✓ liens morts : {step['tested']} site(s) essayé(s), "
                   f"{step['dead_removed']} retiré(s), {step['undetermined']} "
-                  f"indéterminé(s), {step['spared_human']} saisie(s) humaine(s) "
+                  f"indéterminé(s)"
+                  + (f" dont {step['second_try_too_soon']} trop tôt pour juger"
+                     if step["second_try_too_soon"] else "")
+                  + f", {step['spared_human']} saisie(s) humaine(s) "
                   f"épargnée(s), attente ajoutée {step['wait_s']:.1f} s"
                   + (f" — RIEN RETIRÉ : {res['network_down']}"
                      if res["network_down"] else ""))
@@ -2198,6 +2201,44 @@ def _dead_links_finish(conn, prop: dict, job_id: str, summary: dict) -> None:
     finally:
         prop.pop("_dead_links", None)
         chk.close()
+
+
+# ── V2-118b : téléphone privé de son indicatif (`enrich/phone_repair.py`) ──────
+# Sans effet à `CASAGUIDE_PHONE_REPAIR=0` (aucune lecture, aucune étape). À 1 : au même
+# point que `_dead_links_finish` (voyageur : après le juge, avant la publication ;
+# logement : après les passes). Jamais bloquant : une panne est notée, rien n'est réécrit.
+
+def _phone_repair_finish(conn, prop: dict, job_id: str, summary: dict) -> None:
+    if not settings.phone_repair_enabled:
+        return
+    try:
+        with conn.transaction():                     # SAVEPOINT (comme les liens morts)
+            step = phone_repair.run(conn, prop, job_id=job_id)
+            db.job_step(conn, job_id, "phone_repair", step)
+        summary["phones_repaired"] = step.get("repaired", 0)
+        if not step.get("skipped"):
+            _progress(f"  ✓ téléphones sans indicatif : {step['repaired']} réécrit(s) "
+                      f"({step[phone_repair.REWRITE_CLEAR]} sans ambiguïté, "
+                      f"{step[phone_repair.REWRITE_PLACE]} par le pays de la fiche), "
+                      f"{step[phone_repair.AMBIGUOUS]} ambigu(s) laissé(s) intact(s)")
+    except Exception as exc:  # noqa: BLE001 — la réparation ne casse jamais un guide
+        log.warning("Téléphones sans indicatif : réparation en échec (%s)", exc)
+        db.job_step(conn, job_id, "phone_repair",
+                    {"ok": False, "error": overpass._short(f"{type(exc).__name__}: {exc}")})
+
+
+def _before_publish(conn, prop: dict, job_id: str, summary: dict):
+    """Ce qui se fait après le juge et avant la publication d'un guide voyageur : liens
+    morts (V2-118), téléphones (V2-118b). None quand les deux sont coupés (chemin d'avant)."""
+    dl = prop.get("_dead_links") is not None
+    if not dl and not settings.phone_repair_enabled:
+        return None
+
+    def go() -> None:
+        if dl:
+            _dead_links_finish(conn, prop, job_id, summary)
+        _phone_repair_finish(conn, prop, job_id, summary)
+    return go
 
 
 def _judge_guest_pois(conn, prop: dict, ai, job_id: str, summary: dict,
@@ -4279,12 +4320,14 @@ def run(property_id: str, *, use_claude: bool = True, trigger: str = "manual",
                     _judge_and_publish_guest(
                         conn, prop, ai, job_id, summary, use_claude,
                         first=preview.get("judge"), publish_stage=publish_stage,
-                        before_publish=(None if prop.get("_dead_links") is None else
-                                        lambda: _dead_links_finish(conn, prop, job_id,
-                                                                   summary)))
+                        before_publish=_before_publish(conn, prop, job_id, summary))
             if prop.get("_dead_links") is not None:     # guide de propriétaire
                 with steptime.phase("dead_links"):
                     _dead_links_finish(conn, prop, job_id, summary)
+                conn.commit()
+            if not prop.get("guest_guide") and settings.phone_repair_enabled:
+                with steptime.phase("phone_repair"):     # V2-118b, guide de propriétaire
+                    _phone_repair_finish(conn, prop, job_id, summary)
                 conn.commit()
 
             # V2-97 (section 6) : la fiche garde les faits que SA génération a retenus —

@@ -481,8 +481,15 @@ def check_guest_generation(ctx: Context) -> Section:
         s.lines.append(f"liens morts : {dl.get('tested', 0)} essayé(s), "
                        f"{dl.get('dead_removed', 0)} retiré(s), "
                        f"{dl.get('undetermined', 0)} indéterminé(s)"
+                       + (f" dont {dl['second_try_too_soon']} trop tôt pour juger"
+                          if dl.get("second_try_too_soon") else "")
                        + (f" — rien retiré : {dl['network_down']}"
                           if dl.get("network_down") else ""))
+    pr = steps.get("phone_repair") if isinstance(steps.get("phone_repair"), dict) else {}
+    if pr and not pr.get("skipped"):                                   # V2-118b
+        s.lines.append(f"téléphones sans indicatif : {pr.get('repaired', 0)} réécrit(s), "
+                       f"{pr.get('ambigu', 0)} ambigu(s) laissé(s) intact(s)"
+                       + (f" — échec : {pr['error']}" if pr.get("error") else ""))
     judge = steps.get("judge") if isinstance(steps.get("judge"), dict) else {}
     if judge:
         s.lines.append(f"juge : {judge.get('batches', 0)} lot(s), "

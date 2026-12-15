@@ -27,6 +27,13 @@ morts (`completion_meta._dead_link`), qu'elle soit retenue (journalisée) ou enc
 suivante l'épargne. Refusé si le champ a été saisi par un humain ou regarni depuis.
 
     /opt/casaguide/.venv/bin/python /opt/casaguide/ops/revert_changes.py --dead-link <poi_id>
+
+V2-118b — `--phone-repair POI_ID` rétablit l'ancien numéro d'une fiche réparée (téléphone
+privé de son indicatif, `completion_meta._phone_repair`), retenue ou « suggested » ; marque
+`_phone_repair_restored` pour que la fabrication suivante l'épargne. Refusé si le numéro a
+été saisi par un humain ou a changé depuis.
+
+    /opt/casaguide/.venv/bin/python /opt/casaguide/ops/revert_changes.py --phone-repair <poi_id>
 """
 from __future__ import annotations
 
@@ -70,6 +77,9 @@ def main(argv: list[str] | None = None) -> int:
     target.add_argument("--change", type=int, help="id de la ligne content_changes.")
     target.add_argument("--dead-link", metavar="POI_ID",
                         help="rétablit le site retiré par le contrôle des liens morts (V2-118).")
+    target.add_argument("--phone-repair", metavar="POI_ID",
+                        help="rétablit le numéro réécrit par la réparation des téléphones "
+                             "sans indicatif (V2-118b).")
     parser.add_argument("--dry-run", action="store_true",
                         help="affiche le plan sans rien écrire (ROLLBACK).")
     parser.add_argument("--dsn", default=None,
@@ -82,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     if loaded:
         log.info("· configuration chargée depuis %s", loaded)
 
-    from enrich import dead_links, journal  # noqa: PLC0415 — après le .env
+    from enrich import dead_links, journal, phone_repair  # noqa: PLC0415 — après le .env
 
     if args.batch:
         try:
@@ -103,6 +113,19 @@ def main(argv: list[str] | None = None) -> int:
                 r = dead_links.restore(conn, args.dead_link)
             log.info("Fiche %s : %s%s%s", args.dead_link, r["outcome"],
                      f" — {r['url']}" if r.get("url") else "",
+                     f" ({r['reason']})" if r.get("reason") else "")
+            if args.dry_run:
+                conn.rollback()
+            else:
+                conn.commit()
+        return 0 if r["outcome"] == "restored" else 4
+
+    if args.phone_repair:
+        with conn:
+            with journal.acting(conn, "support"):
+                r = phone_repair.restore(conn, args.phone_repair)
+            log.info("Fiche %s : %s%s%s", args.phone_repair, r["outcome"],
+                     f" — {r['phone']}" if r.get("phone") else "",
                      f" ({r['reason']})" if r.get("reason") else "")
             if args.dry_run:
                 conn.rollback()

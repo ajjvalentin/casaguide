@@ -172,6 +172,7 @@ class LinkCheck:
                  fail_ratio: float = 0.5, clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep, owns_client: bool = False):
         self.client = client
+        self.parallel = max(1, int(parallel))
         self.retry_gap_s = float(retry_gap_s)
         self.max_wait_s = float(max_wait_s)
         self.witness = (witness or "").strip() or None
@@ -421,6 +422,21 @@ def restore(conn, poi_id: str) -> dict:
                  "'_dead_link') || jsonb_build_object('_dead_link_restored', %s::jsonb) "
                  "WHERE id = %s", (dl["url"], json.dumps(restored), str(poi_id)))
     return {"outcome": "restored", "url": dl["url"]}
+
+
+def unhurried_budget(n_urls: int, *, parallel: int, timeout_s: float,
+                     retry_gap_s: float) -> float:
+    """Budget de `finish` qui laisse TOUT juger (V2-118b, décompte à blanc lancé sans
+    avance) : premiers essais au pire en `F = ⌈(n+1)/parallèle⌉ × délai` (témoin compris),
+    écart `G` avant le second essai, seconds essais au pire en `F`. `finish` ne donne aux
+    premiers essais que la moitié du budget et n'attend l'écart que s'il tient dans la
+    moitié du reste : il faut donc `B ≥ 2F`, `B ≥ F + 2G` et `B ≥ 2F + G` ; une marge d'un
+    délai en plus. `finish` n'attend que ce qui manque : un budget large ne rallonge pas
+    un décompte où tout répond vite. PURE."""
+    t = max(0.0, float(timeout_s))
+    f = -(-(max(0, int(n_urls)) + 1) // max(1, int(parallel))) * t
+    g = max(0.0, float(retry_gap_s))
+    return round(max(2 * f, f + 2 * g, 2 * f + g) + t, 3)
 
 
 def tally(probes: dict[str, dict]) -> dict:

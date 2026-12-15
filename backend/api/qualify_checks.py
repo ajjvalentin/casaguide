@@ -347,14 +347,29 @@ def check_phones(guide: dict) -> dict:
     if phone_matches_country("+0", cc) is None:
         return result("phones", "Cohérence", "Téléphones au format du pays", NM,
                       note=f"indicatif de {cc} inconnu de content_rules")
+    # V2-118b : une fiche située HORS du pays du guide (pays CONNU et différent — pour un
+    # aéroport, le pays gardé par la fiche ou celui d'OurAirports) a légitimement un numéro
+    # étranger : ignorée (Grächen, 15/12 : « Aeroporto internazionale Milano Malpensa :
+    # +39 02 232323 » en orange). Pays de la fiche inconnu : jugée comme avant.
+    abroad = [p for p in with_phone if _fiche_abroad(p, cc)]
+    judged = [p for p in with_phone if not _fiche_abroad(p, cc)]
     bad = [f"{p.get('name_shown') or p.get('name')} : {p['phone']}"
-           for p in with_phone if phone_matches_country(p["phone"], cc) is False]
-    pct = _pct(len(bad), len(with_phone))
+           for p in judged if phone_matches_country(p["phone"], cc) is False]
+    pct = _pct(len(bad), len(judged))
+    figures = {"téléphones": len(judged), "autre indicatif": len(bad), "part (%)": pct}
+    if abroad:
+        figures["fiches hors du pays du guide (ignorées)"] = len(abroad)
     return result("phones", "Cohérence", "Téléphones au format du pays",
                   _graded(pct, R.PHONE_RED_PCT, R.PHONE_ORANGE_PCT, len(bad)),
-                  figures={"téléphones": len(with_phone), "autre indicatif": len(bad),
-                           "part (%)": pct},
+                  figures=figures,
                   defects=bad, note="indicatif seulement (aucune validation complète)")
+
+
+def _fiche_abroad(p: dict, cc: str) -> bool:
+    """Pays de la fiche CONNU et différent de celui du guide (V2-118b). Le banc ne connaît
+    le pays que des aéroports (`airport_country`)."""
+    fcc = (p.get("airport_country") or "").strip().upper()
+    return bool(fcc) and bool(cc) and fcc != cc.upper()
 
 
 # V2-118 : le classement vit dans `enrich.dead_links` (partagé avec la fabrication,

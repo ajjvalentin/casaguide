@@ -1851,6 +1851,33 @@ exposé, peer auth).
   en a, pour prouver d'anciens refus). Couvert par `tests/test_dead_links.py` (14 sites
   RELEVÉS, banc = fabrication, pipeline voyageur et logement, panne, durée 200 fiches).
   Runbook : `docs/deploiement.md` § 1.34.
+- **Téléphone privé de son indicatif (V2-118b, `enrich/phone_repair.py`)** : `+956437122`
+  (Misajora, Barbate) est un numéro espagnol sans « 34 » ET un numéro VALABLE du Myanmar.
+  Aucune table maison : `phonenumberslite==9.0.45` (libphonenumber, Apache-2.0, chargé
+  paresseusement). Règle, numéro « + »/« 00 », guide d'un pays OUVERT : non valable en
+  international + valable en national du pays du guide → réécrit au format de la
+  bibliothèque (`+34 956 43 71 22`) ; valable des DEUX façons → réécrit seulement si le
+  pays de la FICHE est connu et égal (« piste A », décision d'André 15/12), sinon intact et
+  listé « ambigu » ; étranger / non valable → intact ; fiche connue hors du pays → jamais.
+  Jamais `human_fields`, jamais urgence/santé (`PHONE_UNFILTERED_CATEGORIES`), jamais un
+  numéro rétabli (`_phone_repair_restored`). Pays de la fiche SANS réseau
+  (`fiche_country`) : aéroport (`_airport.country` / OurAirports), `source_tags.addr:country`,
+  `_geocode` CartoCiudad → ES, fiche web/claude placée (géocodage restreint au pays du
+  guide) ; OSM/Overture → INCONNU (base locale 15/12 : 0 fiche à téléphone sur 416 au pays
+  connu — piste A quasi muette tant que l'option « frontières » n'est pas décidée).
+  `CASAGUIDE_PHONE_REPAIR` (0 = `841ed84` à l'octet, `tests/test_phone_repair_off_golden.py`) ;
+  à 1 : `pipeline._phone_repair_finish` au même point que `_dead_links_finish`
+  (`_before_publish` compose les deux ; None si tout est coupé). Trace
+  `completion_meta._phone_repair` (+ `content_changes` si retenue), étape `phone_repair`,
+  rétablissement `restore` / `ops/revert_changes.py --phone-repair`. À blanc :
+  `ops/phone_repair.py` (par pays, lecture seule, sans réseau). La règle d'AFFICHAGE
+  (`plausible_phone`, `national_number`) n'a pas changé. Banc : `check_phones` ignore une
+  fiche dont le pays est connu et différent (`airport_country` ; Malpensa dans le guide de
+  Grächen). **Décompte des liens morts** : `ops/dead_links.py` prend son propre budget
+  (`dead_links.unhurried_budget`, `judge_urls`) — avec les 4 s de la fabrication et sans
+  avance, tout mort était « trop tôt » (15/12 : 0 en 10 s, 22 avec 120 s) ; « trop tôt pour
+  juger » affiché par le script, la progression et la recette (`second_try_too_soon`).
+  Couvert par `tests/test_phone_repair.py`. Runbook : `docs/deploiement.md` § 1.35.
 - **Une réponse TRONQUÉE n'est jamais rejouée à l'identique (V2-112, `claude_enrich.
   _json_retry`)** : Barcelone (8/12), estancos `stop_reason=max_tokens` quatre fois sur
   quatre, le second essai repartait avec le même plafond — guide retenu sans fin (V2-107),

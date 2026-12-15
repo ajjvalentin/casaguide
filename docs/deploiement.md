@@ -1244,6 +1244,61 @@ partielle », `asked`, `cost_cts`) ; l'alerte « incohérence mémoire/coût » 
 pour elle, et se lève toujours pour une passe « mémoire » qui paie sans lieu demandé. Les
 guides fabriqués avant gardent leur alerte enregistrée (non réécrite).
 
+### 1.35 Téléphone privé de son indicatif ; décompte des liens morts qui attend (V2-118b)
+
+Aucune migration. **Nouvelle dépendance** : `phonenumberslite==9.0.45` (portage Python de
+libphonenumber, Apache-2.0, pur Python, sans dépendance ; 474 Ko, 5,3 Mo installé — la
+version « lite » n'a ni géocodeur ni opérateurs). `deploy.sh` l'installe de lui-même
+(empreinte de `requirements.txt` changée). **Rien n'est réécrit dans les guides
+existants.** Tout est COUPÉ par défaut : `CASAGUIDE_PHONE_REPAIR=0` = fabrication de
+`841ed84` à l'octet près (voyageur et logement, `tests/test_phone_repair_off_golden.py`).
+
+```bash
+# 1. Décompte à blanc (LECTURE SEULE, SANS RÉSEAU), par pays ouvert :
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/phone_repair.py
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/phone_repair.py --country CH --list 200
+
+# 2. Activation (décision d'André), dans backend/.env, puis redémarrage du service :
+CASAGUIDE_PHONE_REPAIR=1
+
+# 3. Rétablir un numéro réécrit (fiche retenue OU suggérée ; auteur « support ») :
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/revert_changes.py --phone-repair <poi_id> --dry-run
+sudo -u casaguide /opt/casaguide/.venv/bin/python /opt/casaguide/ops/revert_changes.py --phone-repair <poi_id>
+```
+
+Règle (`enrich/phone_repair.py`), pour un numéro écrit avec « + » ou « 00 », dans un guide
+d'un pays OUVERT du registre : non valable en international ET valable en national du pays
+du guide → réécrit au format international de la bibliothèque (`+956437122` →
+`+34 956 43 71 22`) ; valable des DEUX façons (`+956437122` est aussi un numéro valable du
+Myanmar) → réécrit seulement si le pays de la FICHE est connu et égal à celui du guide,
+sinon intact et listé « ambigu » ; valable en international seulement → intact (vrai
+numéro étranger) ; valable d'aucune façon → intact. Une fiche dont le pays est connu et
+différent n'est jamais réparée. Jamais une saisie humaine, jamais une fiche d'urgence ou
+de santé, jamais un numéro rétabli à la main.
+
+Pays de la fiche, lu dans la base sans réseau : aéroport (pays gardé, sinon OurAirports),
+`source_tags.addr:country` (OSM, rare), second recours de géocodage (`_geocode`,
+CartoCiudad → ES), fiche créée par une passe web et placée (`source` web/claude : géocodage
+restreint au pays du guide). Une fiche OSM ou Overture sans adresse de pays reste
+« inconnu » : ses numéros ambigus ne sont pas réparés.
+
+Trace : `pois.completion_meta._phone_repair` (ancienne et nouvelle valeur, classe, pays de
+la fiche et sa provenance, date, job) + une ligne `content_changes` quand la fiche est
+retenue. Journal du job : étape `phone_repair` (compte par classe, réécrits, laissés) ;
+la recette l'affiche.
+
+Banc : le contrôle « Téléphones au format du pays » ignore une fiche dont le pays est
+connu et différent de celui du guide (aéroport : pays d'OurAirports) — Malpensa
+`+39 02 232323` dans le guide de Grächen n'est plus signalé ; pays inconnu : inchangé.
+
+**Décompte des liens morts** (`ops/dead_links.py`) : il prend désormais son propre budget
+(`dead_links.unhurried_budget` : premiers essais, écart de 20 s, second essai — sans
+réglage à passer) au lieu des 4 s de la fabrication, et affiche les liens « trop tôt pour
+juger » s'il en reste. La fabrication garde ses 4 s ; son étape `dead_links` portait déjà
+`second_try_too_soon`, la ligne de progression et la recette le disent maintenant
+(« N indéterminé(s) dont M trop tôt pour juger »). Durée du décompte : de l'ordre de
+20 à 30 s par guide quand un mort doit attendre son second essai.
+
 ### 2sexies. Recette en une commande (OPS-8)
 
 À la fin de chaque `deploy.sh`, et à la demande :
