@@ -363,13 +363,18 @@ def is_non_latin(s: str | None) -> bool:
 
 def name_order(name: str | None, *, latin: Iterable[str | None] = (),
                local: str | None = None, human: bool = False,
-               original_ok: bool = False, local_row: bool = False
-               ) -> tuple[str, str | None]:
+               original_ok: bool = False, local_row: bool = False,
+               latin_part_ok: bool = False) -> tuple[str, str | None]:
     """(nom en TÊTE, nom en SECOND ou None). PURE.
 
     - tête : le premier candidat `latin` réellement latin quand `name` est en écriture
       non latine — sauf si un humain a saisi le nom (`human` : jamais écrasé) ; sinon
       `name` ;
+    - V2-119 : sans aucun candidat latin, et si `latin_part_ok` (pays d'écriture latine
+      connu, interrupteur posé — décidé par `poi_name_order`), un nom à DEUX écritures
+      (« Lavanda прачечная самообслуживания ») a pour tête sa partie latine
+      (`latin_part` : « Lavanda ») et rien en second — la partie retirée n'est affichée
+      nulle part. Saisie humaine : jamais ;
     - second : `local` (nom en écriture d'origine connu) s'il n'est pas déjà dans la
       tête ; à défaut, quand la tête a remplacé l'original, l'original lui-même si
       `original_ok` (il a sa place comme nom local) ; à défaut, V2-66b cas (b) : nom
@@ -378,6 +383,10 @@ def name_order(name: str | None, *, latin: Iterable[str | None] = (),
     name = (name or "").strip()
     loc = (local or "").strip()
     latins = [c.strip() for c in latin if c and c.strip() and not is_non_latin(c)]
+    if latin_part_ok and not human and not latins:
+        part = latin_part(name)
+        if part:
+            return part, None
     head = latins[0] if latins and not human and is_non_latin(name) else name
     if loc:
         return head, (loc if loc != head and loc not in head else None)
@@ -411,14 +420,110 @@ def poi_name_order(p: Mapping[str, Any], country_code: str | None = None
                    ) -> tuple[str, str | None]:
     """`name_order` d'une fiche : candidats latins (aéroport : nom OurAirports d'abord,
     puis `name_latin` = `int_name`/`name:en`/romanisation OSM), nom local, saisie
-    humaine (`human_fields` ou `name_human` posé par `prepare_guide_pois`)."""
+    humaine (`human_fields` ou `name_human` posé par `prepare_guide_pois`). V2-119 : la
+    partie latine d'un nom à deux écritures, si l'interrupteur est posé et le pays connu
+    et d'écriture latine (`latin_part_applies`)."""
     human = bool(p.get("name_human")) or "name" in (p.get("human_fields") or ())
     name = p.get("name")
     return name_order(
         name, latin=(airport_source_name(p), p.get("name_latin")),
         local=p.get("name_local"), human=human,
         original_ok=local_name_allowed(name, country_code),
-        local_row=not p.get("no_local_row"))
+        local_row=not p.get("no_local_row"),
+        latin_part_ok=latin_part_enabled() and latin_part_applies(country_code))
+
+
+# ── 6. Nom à deux écritures (V2-119) ─────────────────────────────────────────
+# Constat (banc ES, Calp, 15/12) : une laverie s'affichait « Lavanda прачечная
+# самообслуживания » — latin pour un quart, russe pour le reste, aucun nom latin dans les
+# sources. Directive d'André : afficher le nom sous lequel le commerce se présente et se
+# retrouve (« Lavanda »). AFFICHAGE seulement : `name` n'est jamais modifié, rien n'est
+# écrit, l'identité de la mémoire par lieu ne change pas. Appliquée par `name_order`
+# (tête), donc par tous les affichages qui lisent `name_pair`.
+
+# Lettres latines minimales du reste ; en dessous, le nom reste entier (« La кафе »).
+NAME_LATIN_PART_MIN_LETTERS = 3
+# Interrupteur (0 par défaut : aucun affichage ne change). Lu à chaque appel.
+NAME_LATIN_PART_ENV = "CASAGUIDE_NAME_LATIN_PART"
+_PART_EDGE = "-–/|·,:"                       # séparateurs orphelins en début / fin
+_PART_EMPTY_BRACKETS_RE = re.compile(r"[(\[][\s\-–/|·,:]*[)\]]")
+_PAIRS = {")": "(", "]": "["}
+
+
+def latin_part_enabled() -> bool:
+    """Interrupteur `CASAGUIDE_NAME_LATIN_PART` (« 1 » = règle active)."""
+    import os   # noqa: PLC0415
+    return (os.getenv(NAME_LATIN_PART_ENV) or "").strip() == "1"
+
+
+def latin_part_applies(country_code: str | None) -> bool:
+    """Pays CONNU et d'écriture latine. Pays absent ou mal formé : non."""
+    cc = (country_code or "").strip()
+    if len(cc) != 2 or not cc.isalpha():
+        return False
+    from enrich.overpass import country_language   # différé : overpass nous importe
+    return country_language(cc) is None and country_scripts(cc) is None
+
+
+# Indicateurs ordinaux (« nº 12 », « 1ª planta ») : lettres pour Unicode, sans « LATIN »
+# dans leur nom — `scripts_of` les compte hors écriture latine. La règle les tient pour
+# latins (constat base de dév. : « puesto nº 12 » aurait perdu « nº »). `scripts_of`
+# reste inchangé : il décide aussi de V2-105.
+_LATIN_EXTRA = frozenset("ªº")
+
+
+def foreign_letters(s: str | None) -> bool:
+    """Vrai si `s` porte une lettre hors écriture latine, indicateurs ordinaux exclus."""
+    return any(ch.isalpha() and ch not in _LATIN_EXTRA and scripts_of(ch) for ch in s or "")
+
+
+def _latin_letters(s: str) -> int:
+    return sum(1 for ch in s if ch.isalpha() and (ch in _LATIN_EXTRA or not scripts_of(ch)))
+
+
+def _drop_unmatched_brackets(s: str) -> str:
+    """Retire les parenthèses/crochets sans partenaire (« Café (de » → « Café de »)."""
+    stack: list[int] = []
+    drop: set[int] = set()
+    for i, ch in enumerate(s):
+        if ch in "([":
+            stack.append(i)
+        elif ch in ")]":
+            if stack and s[stack[-1]] == _PAIRS[ch]:
+                stack.pop()
+            else:
+                drop.add(i)
+    drop.update(stack)
+    return "".join(ch for i, ch in enumerate(s) if i not in drop)
+
+
+def _tidy_part(s: str) -> str:
+    prev = None
+    while prev != s:
+        prev = s
+        s = _drop_unmatched_brackets(s)
+        s = _PART_EMPTY_BRACKETS_RE.sub(" ", s)
+        s = " ".join(s.split()).strip(_PART_EDGE + " ")
+    return s
+
+
+def latin_part(name: str | None) -> str | None:
+    """Partie LATINE d'un nom à deux écritures, ou None si la règle ne s'applique pas.
+    PURE, sans pays ni interrupteur (décidés par l'appelant).
+
+    Nom découpé en mots sur les espaces ; tout mot portant une lettre non latine est
+    retiré (un mot mêlé aussi) ; les autres gardent leur ordre, chiffres compris ;
+    séparateurs (`- – / | · , :`) orphelins en bord, parenthèses/crochets vides ou
+    orphelins et espaces doublés sont nettoyés. None si le nom n'a pas les deux
+    écritures, ou si le reste compte moins de `NAME_LATIN_PART_MIN_LETTERS` lettres
+    latines (le nom reste alors entier)."""
+    s = (name or "").strip()
+    if not foreign_letters(s) or not _latin_letters(s):
+        return None
+    rest = _tidy_part(" ".join(w for w in s.split() if not foreign_letters(w)))
+    if _latin_letters(rest) < NAME_LATIN_PART_MIN_LETTERS:
+        return None
+    return rest
 
 
 # ── Passe d'affichage (guide, /data, back-office) ────────────────────────────

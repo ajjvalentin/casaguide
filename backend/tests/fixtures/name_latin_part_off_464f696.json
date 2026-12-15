@@ -1,0 +1,1812 @@
+{
+ "CH": {
+  "a1": {
+   "clear_kind": null,
+   "display_name": "Santorini International Airport",
+   "name": "Διεθνής Αερολιμένας Σαντορίνης",
+   "name_pair": [
+    "Santorini International Airport",
+    null
+   ]
+  },
+  "p1": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    null
+   ]
+  },
+  "p10": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    null
+   ]
+  },
+  "p11": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    null
+   ]
+  },
+  "p12": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p13": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    null
+   ]
+  },
+  "p14": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    null
+   ]
+  },
+  "p15": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p16": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    null
+   ]
+  },
+  "p17": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    null
+   ]
+  },
+  "p18": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p19": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    null
+   ]
+  },
+  "p2": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    null
+   ]
+  },
+  "p20": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    null
+   ]
+  },
+  "p21": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p22": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    null
+   ]
+  },
+  "p23": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    null
+   ]
+  },
+  "p24": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "La кафе",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p25": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    null
+   ]
+  },
+  "p26": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    null
+   ]
+  },
+  "p27": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p28": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    null
+   ]
+  },
+  "p29": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    null
+   ]
+  },
+  "p3": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p30": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p31": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p32": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p33": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p34": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p35": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p36": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p37": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    null
+   ]
+  },
+  "p38": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    null
+   ]
+  },
+  "p39": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p4": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    null
+   ]
+  },
+  "p5": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    null
+   ]
+  },
+  "p6": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p7": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    null
+   ]
+  },
+  "p8": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    null
+   ]
+  },
+  "p9": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  }
+ },
+ "ES": {
+  "a1": {
+   "clear_kind": null,
+   "display_name": "Santorini International Airport",
+   "name": "Διεθνής Αερολιμένας Σαντορίνης",
+   "name_pair": [
+    "Santorini International Airport",
+    null
+   ]
+  },
+  "p1": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    null
+   ]
+  },
+  "p10": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    null
+   ]
+  },
+  "p11": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    null
+   ]
+  },
+  "p12": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p13": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    null
+   ]
+  },
+  "p14": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    null
+   ]
+  },
+  "p15": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p16": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    null
+   ]
+  },
+  "p17": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    null
+   ]
+  },
+  "p18": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p19": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    null
+   ]
+  },
+  "p2": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    null
+   ]
+  },
+  "p20": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    null
+   ]
+  },
+  "p21": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p22": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    null
+   ]
+  },
+  "p23": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    null
+   ]
+  },
+  "p24": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "La кафе",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p25": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    null
+   ]
+  },
+  "p26": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    null
+   ]
+  },
+  "p27": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p28": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    null
+   ]
+  },
+  "p29": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    null
+   ]
+  },
+  "p3": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p30": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p31": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p32": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p33": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p34": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p35": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p36": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p37": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    null
+   ]
+  },
+  "p38": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    null
+   ]
+  },
+  "p39": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p4": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    null
+   ]
+  },
+  "p5": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    null
+   ]
+  },
+  "p6": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p7": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    null
+   ]
+  },
+  "p8": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    null
+   ]
+  },
+  "p9": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  }
+ },
+ "GR": {
+  "a1": {
+   "clear_kind": null,
+   "display_name": "Santorini International Airport",
+   "name": "Διεθνής Αερολιμένας Σαντορίνης",
+   "name_pair": [
+    "Santorini International Airport",
+    "Διεθνής Αερολιμένας Σαντορίνης"
+   ]
+  },
+  "p1": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    "Lavanda прачечная самообслуживания"
+   ]
+  },
+  "p10": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    "Lavanda - прачечная"
+   ]
+  },
+  "p11": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    "Lavanda - прачечная"
+   ]
+  },
+  "p12": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p13": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    "Lavanda (прачечная)"
+   ]
+  },
+  "p14": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    "Lavanda (прачечная)"
+   ]
+  },
+  "p15": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p16": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    "Кафе Café Niño"
+   ]
+  },
+  "p17": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    "Кафе Café Niño"
+   ]
+  },
+  "p18": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p19": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    "Bar 24 часа"
+   ]
+  },
+  "p2": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    "Lavanda прачечная самообслуживания"
+   ]
+  },
+  "p20": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    "Bar 24 часа"
+   ]
+  },
+  "p21": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p22": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    "La кафе"
+   ]
+  },
+  "p23": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    "La кафе"
+   ]
+  },
+  "p24": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "La кафе",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p25": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    "Lavandaпрачечная"
+   ]
+  },
+  "p26": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    "Lavandaпрачечная"
+   ]
+  },
+  "p27": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p28": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    "Lavanda Πλυντήριο"
+   ]
+  },
+  "p29": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    "Lavanda Πλυντήριο"
+   ]
+  },
+  "p3": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p30": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Laundry",
+    "Lavanda Πλυντήριο"
+   ]
+  },
+  "p31": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p32": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p33": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p34": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p35": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p36": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p37": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    "みんなのぱんや"
+   ]
+  },
+  "p38": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    "みんなのぱんや"
+   ]
+  },
+  "p39": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p4": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    "Laundry прачечная"
+   ]
+  },
+  "p5": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    "Laundry прачечная"
+   ]
+  },
+  "p6": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p7": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    "Музей моря и соли"
+   ]
+  },
+  "p8": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    "Музей моря и соли"
+   ]
+  },
+  "p9": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  }
+ },
+ "JP": {
+  "a1": {
+   "clear_kind": null,
+   "display_name": "Santorini International Airport",
+   "name": "Διεθνής Αερολιμένας Σαντορίνης",
+   "name_pair": [
+    "Santorini International Airport",
+    null
+   ]
+  },
+  "p1": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    "Lavanda прачечная самообслуживания"
+   ]
+  },
+  "p10": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    "Lavanda - прачечная"
+   ]
+  },
+  "p11": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    "Lavanda - прачечная"
+   ]
+  },
+  "p12": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p13": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    "Lavanda (прачечная)"
+   ]
+  },
+  "p14": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    "Lavanda (прачечная)"
+   ]
+  },
+  "p15": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p16": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    "Кафе Café Niño"
+   ]
+  },
+  "p17": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    "Кафе Café Niño"
+   ]
+  },
+  "p18": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p19": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    "Bar 24 часа"
+   ]
+  },
+  "p2": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    "Lavanda прачечная самообслуживания"
+   ]
+  },
+  "p20": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    "Bar 24 часа"
+   ]
+  },
+  "p21": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p22": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    "La кафе"
+   ]
+  },
+  "p23": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    "La кафе"
+   ]
+  },
+  "p24": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "La кафе",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p25": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    "Lavandaпрачечная"
+   ]
+  },
+  "p26": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    "Lavandaпрачечная"
+   ]
+  },
+  "p27": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p28": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    "Lavanda Πλυντήριο"
+   ]
+  },
+  "p29": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    "Lavanda Πλυντήριο"
+   ]
+  },
+  "p3": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p30": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p31": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p32": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p33": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p34": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p35": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p36": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p37": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    "みんなのぱんや"
+   ]
+  },
+  "p38": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    "みんなのぱんや"
+   ]
+  },
+  "p39": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "Lavanda Laundry",
+    "みんなのぱんや"
+   ]
+  },
+  "p4": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    "Laundry прачечная"
+   ]
+  },
+  "p5": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    "Laundry прачечная"
+   ]
+  },
+  "p6": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p7": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    "Музей моря и соли"
+   ]
+  },
+  "p8": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    "Музей моря и соли"
+   ]
+  },
+  "p9": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  }
+ },
+ "None": {
+  "a1": {
+   "clear_kind": null,
+   "display_name": "Santorini International Airport",
+   "name": "Διεθνής Αερολιμένας Σαντορίνης",
+   "name_pair": [
+    "Santorini International Airport",
+    null
+   ]
+  },
+  "p1": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    null
+   ]
+  },
+  "p10": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    null
+   ]
+  },
+  "p11": {
+   "clear_kind": null,
+   "display_name": "Lavanda - прачечная",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda - прачечная",
+    null
+   ]
+  },
+  "p12": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda - прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p13": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    null
+   ]
+  },
+  "p14": {
+   "clear_kind": null,
+   "display_name": "Lavanda (прачечная)",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda (прачечная)",
+    null
+   ]
+  },
+  "p15": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda (прачечная)",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p16": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    null
+   ]
+  },
+  "p17": {
+   "clear_kind": null,
+   "display_name": "Кафе Café Niño",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Кафе Café Niño",
+    null
+   ]
+  },
+  "p18": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Кафе Café Niño",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p19": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    null
+   ]
+  },
+  "p2": {
+   "clear_kind": null,
+   "display_name": "Lavanda прачечная самообслуживания",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda прачечная самообслуживания",
+    null
+   ]
+  },
+  "p20": {
+   "clear_kind": null,
+   "display_name": "Bar 24 часа",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Bar 24 часа",
+    null
+   ]
+  },
+  "p21": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Bar 24 часа",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p22": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    null
+   ]
+  },
+  "p23": {
+   "clear_kind": null,
+   "display_name": "La кафе",
+   "name": "La кафе",
+   "name_pair": [
+    "La кафе",
+    null
+   ]
+  },
+  "p24": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "La кафе",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p25": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    null
+   ]
+  },
+  "p26": {
+   "clear_kind": null,
+   "display_name": "Lavandaпрачечная",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavandaпрачечная",
+    null
+   ]
+  },
+  "p27": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavandaпрачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p28": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    null
+   ]
+  },
+  "p29": {
+   "clear_kind": null,
+   "display_name": "Lavanda Πλυντήριο",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Πλυντήριο",
+    null
+   ]
+  },
+  "p3": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda прачечная самообслуживания",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p30": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Lavanda Πλυντήριο",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p31": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p32": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p33": {
+   "clear_kind": "generic",
+   "display_name": "<pharmacy>",
+   "name": "Pharmacy",
+   "name_pair": [
+    "Pharmacy",
+    null
+   ]
+  },
+  "p34": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p35": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p36": {
+   "clear_kind": null,
+   "display_name": "Farmacia Central",
+   "name": "Farmacia Central",
+   "name_pair": [
+    "Farmacia Central",
+    null
+   ]
+  },
+  "p37": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    null
+   ]
+  },
+  "p38": {
+   "clear_kind": null,
+   "display_name": "みんなのぱんや",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "みんなのぱんや",
+    null
+   ]
+  },
+  "p39": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "みんなのぱんや",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p4": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    null
+   ]
+  },
+  "p5": {
+   "clear_kind": "generic",
+   "display_name": "<laundry>",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Laundry прачечная",
+    null
+   ]
+  },
+  "p6": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Laundry прачечная",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  },
+  "p7": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    null
+   ]
+  },
+  "p8": {
+   "clear_kind": null,
+   "display_name": "Музей моря и соли",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Музей моря и соли",
+    null
+   ]
+  },
+  "p9": {
+   "clear_kind": null,
+   "display_name": "Lavanda Laundry",
+   "name": "Музей моря и соли",
+   "name_pair": [
+    "Lavanda Laundry",
+    null
+   ]
+  }
+ }
+}

@@ -1878,6 +1878,14 @@ exposé, peer auth).
   avance, tout mort était « trop tôt » (15/12 : 0 en 10 s, 22 avec 120 s) ; « trop tôt pour
   juger » affiché par le script, la progression et la recette (`second_try_too_soon`).
   Couvert par `tests/test_phone_repair.py`. Runbook : `docs/deploiement.md` § 1.35.
+- **Nom à deux écritures : la partie lisible seule (V2-119, `content_rules.latin_part`)** :
+  pays d'écriture latine CONNU, nom non saisi par un humain, aucun candidat latin (V2-105
+  prime) → les mots portant une lettre non latine sont retirés (« Lavanda прачечная
+  самообслуживания » → « Lavanda ») ; reste < `NAME_LATIN_PART_MIN_LETTERS` (3) → nom entier.
+  AFFICHAGE seul, dans `name_order` (tous les lecteurs de `name_pair` suivent), rien en second ;
+  `ª`/`º` comptent comme latins (`foreign_letters`, `scripts_of` inchangé). Back-office :
+  `name` brut, non traité. Interrupteur `CASAGUIDE_NAME_LATIN_PART` (0 = `464f696`,
+  `tests/test_name_latin_part_off_golden.py`). Décompte à blanc : `ops/mixed_script_names.py`.
 - **Une réponse TRONQUÉE n'est jamais rejouée à l'identique (V2-112, `claude_enrich.
   _json_retry`)** : Barcelone (8/12), estancos `stop_reason=max_tokens` quatre fois sur
   quatre, le second essai repartait avec le même plafond — guide retenu sans fin (V2-107),
